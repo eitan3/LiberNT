@@ -1332,6 +1332,8 @@ static void fill_driver_format(EDataFlow flow, DWORD index, WAVEFORMATEXTENSIBLE
             formats = caps.u.WaveOutCaps.dwFormats;
         }
     }
+    return TRUE;
+}
 
     if (query_oem_format(flow, index, fmt))
         return;
