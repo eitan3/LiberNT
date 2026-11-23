@@ -30,6 +30,7 @@ add_executable(mmdevapi_apitest
     deviceenum.c
     deviceremoval.c
     devicetopology.c
+    endpointdriver.c
     endpointvolume.c
     exclusivestream.c
     renderendpoint.c
