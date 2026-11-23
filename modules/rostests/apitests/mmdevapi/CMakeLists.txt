@@ -31,6 +31,7 @@ add_executable(mmdevapi_apitest
     deviceformat.c
     deviceremoval.c
     devicetopology.c
+    endpointdriver.c
     endpointvolume.c
     exclusivestream.c
     notifylock.c

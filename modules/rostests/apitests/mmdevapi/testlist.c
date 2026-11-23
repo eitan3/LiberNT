@@ -13,6 +13,7 @@ extern void func_defaultdevice(void);
 extern void func_deviceenum(void);
 extern void func_deviceformat(void);
 extern void func_deviceremoval(void);
+extern void func_endpointdriver(void);
 extern void func_devicetopology(void);
 extern void func_endpointvolume(void);
 extern void func_exclusivestream(void);
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "deviceformat", func_deviceformat },
     { "deviceremoval", func_deviceremoval },
     { "devicetopology", func_devicetopology },
+    { "endpointdriver", func_endpointdriver },
     { "endpointvolume", func_endpointvolume },
     { "exclusivestream", func_exclusivestream },
     { "notifylock", func_notifylock },
