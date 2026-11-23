@@ -9,6 +9,7 @@
 #include <apitest.h>
 
 extern void func_capturestream(void);
+extern void func_defaultdevice(void);
 extern void func_deviceenum(void);
 extern void func_deviceremoval(void);
 extern void func_devicetopology(void);
@@ -27,6 +28,7 @@ extern void func_wdmaudbroker(void);
 const struct test winetest_testlist[] =
 {
     { "capturestream", func_capturestream },
+    { "defaultdevice", func_defaultdevice },
     { "deviceenum", func_deviceenum },
     { "deviceremoval", func_deviceremoval },
     { "devicetopology", func_devicetopology },
