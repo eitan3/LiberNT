@@ -12,6 +12,7 @@ list(APPEND SOURCE
     bluetooth.cpp
     hotplug.cpp
     ejectballoon.cpp
+    microphone.cpp
     mouse.cpp
     power.cpp
     volume.cpp

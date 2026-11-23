@@ -34,6 +34,7 @@ add_executable(mmdevapi_apitest
     endpointdriver.c
     endpointvolume.c
     exclusivestream.c
+    micprivacy.c
     renderendpoint.c
     renderstream.c
     sandboxaudio.c
