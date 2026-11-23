@@ -224,6 +224,7 @@ KMT_TESTFUNC Test_NhltParser;
 KMT_TESTFUNC Test_Policy;
 KMT_TESTFUNC Test_SofIpc4;
 KMT_TESTFUNC Test_Disco;
+KMT_TESTFUNC Test_Softplg;
 KMT_TESTFUNC Test_KsCreateItemSlot;
 KMT_TESTFUNC Test_KsDispatchFileObject;
 KMT_TESTFUNC Test_HalRealTimeClock;
@@ -709,6 +710,7 @@ const KMT_TEST TestList[] =
     { "Policy",                             Test_Policy },
     { "SofIpc4",                            Test_SofIpc4 },
     { "Disco",                              Test_Disco },
+    { "Softplg",                            Test_Softplg },
     { "KsCreateItemSlot",                   Test_KsCreateItemSlot },
     { "KsDispatchFileObject",               Test_KsDispatchFileObject },
     { "HalRealTimeClock",                   Test_HalRealTimeClock },
