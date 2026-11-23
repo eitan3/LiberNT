@@ -22,6 +22,7 @@
 
 #include "reactos_capture_engine.h"
 #include "reactos_render_engine.h"
+#include "pcm_sample.h"
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))

@@ -23,6 +23,7 @@ list(APPEND SOURCE
     reactos_volume_notify.c
     libernt_wdmaud.c
     mmdevapi_private.h
+    pcm_sample.h
     unixlib.h
     precomp.h
     ${CMAKE_CURRENT_BINARY_DIR}/mmdevapi_stubs.c)

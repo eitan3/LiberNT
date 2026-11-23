@@ -57,6 +57,7 @@ option(HOST_TEST_SETUP "Build native setup tests" ON)
 option(HOST_TEST_KDNET "Build native network debugger tests" ON)
 option(HOST_TEST_REDIRECTION "Build native window redirection tests" ON)
 option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
+option(HOST_TEST_AUDIOFMT "Build native audio format rule tests" ON)
 option(HOST_TEST_PCMCIA "Build native PCMCIA bus driver tests" ON)
 option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
 option(HOST_TEST_COMPOSITION "Build native window surface tests" ON)
@@ -129,6 +130,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_APPLEAGX)
     add_subdirectory(appleagx)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_AUDIOFMT)
+    add_subdirectory(audiofmt)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NDIS)

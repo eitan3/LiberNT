@@ -41,6 +41,7 @@
 #include "reactos_render_engine.h"
 #include "reactos_oem_format.h"
 #include "reactos_wavert.h"
+#include "pcm_sample.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 
@@ -2352,9 +2353,6 @@ failed:
     return FALSE;
 }
 
-static INT32 read_pcm_sample(const BYTE *data, WORD bits, WORD valid_bits);
-static void write_pcm_sample(BYTE *data, WORD bits, WORD valid_bits,
-                             INT32 value);
 
 /* Grows one of the stream's frame buffers in place. Shared by every buffer the
    stream owns so the overflow guard and growth policy exist in one place. */
