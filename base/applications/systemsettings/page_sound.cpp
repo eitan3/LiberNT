@@ -211,8 +211,7 @@ static VolumeWatch OutputWatch, InputWatch;
 static void
 SetPreferredAudio(EDataFlow flow, const std::wstring &id)
 {
-    WriteString(HKEY_CURRENT_USER, L"Software\\Wine\\Drivers\\wdmaud.drv",
-                flow == eRender ? L"DefaultOutput" : L"DefaultInput", id);
+    MMDevSetDefaultEndpoint(flow, eConsole, id.c_str());
 }
 
 static void
