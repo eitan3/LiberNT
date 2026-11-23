@@ -1088,6 +1088,43 @@ static BOOL query_preferred_wave_format(EDataFlow flow, DWORD index,
     return TRUE;
 }
 
+/*
+ * Whether the driver accepts an exact format, asked through the KS data
+ * intersection. S_OK when it does, S_FALSE when it refuses it and a failure
+ * code when it cannot be asked (an older wdmaud without the IOCTL): callers
+ * fall back to the legacy capability flags then.
+ */
+static HRESULT query_wave_format_supported(EDataFlow flow, DWORD index,
+                                           const WAVEFORMATEX *format)
+{
+    WDMAUD_DEVICE_INFO info;
+    WORD cbSize;
+
+    if (!format)
+        return E_INVALIDARG;
+    cbSize = format->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+             format->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX) ?
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX) : 0;
+
+    ZeroMemory(&info, sizeof(info));
+    info.DeviceType = device_type_from_flow(flow);
+    info.DeviceIndex = index;
+    memcpy(&info.u.WaveFormatExtensible, format, sizeof(WAVEFORMATEX));
+    if (cbSize)
+        memcpy((BYTE *)&info.u.WaveFormatExtensible + sizeof(WAVEFORMATEX),
+               (const BYTE *)format + sizeof(WAVEFORMATEX), cbSize);
+    info.u.WaveFormatEx.cbSize = cbSize;
+
+    if (!wdmaud_ioctl(IOCTL_QUERY_WAVE_FORMAT, &info))
+    {
+        DWORD error = GetLastError();
+
+        return error == ERROR_NOT_SUPPORTED ? AUDCLNT_E_UNSUPPORTED_FORMAT :
+               HRESULT_FROM_WIN32(error ? error : ERROR_GEN_FAILURE);
+    }
+    return info.Flags ? S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
+}
+
 static DWORD query_endpoint_state(EDataFlow flow, DWORD index)
 {
     WDMAUD_DEVICE_INFO info;

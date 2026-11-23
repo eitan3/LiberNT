@@ -397,6 +397,11 @@ Control(
         /* operation succeeded */
         return MM_STATUS_SUCCESS;
     }
+    else if (Status == STATUS_NOT_SUPPORTED || Status == STATUS_NO_MATCH)
+    {
+        /* the driver answered and said no */
+        return MM_STATUS_NOT_IMPLEMENTED;
+    }
     else
     {
         DPRINT("Failed with %lx\n", Status);
