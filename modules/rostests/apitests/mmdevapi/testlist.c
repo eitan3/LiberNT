@@ -33,6 +33,7 @@ extern void func_limiter(void);
 extern void func_softwarevolume(void);
 extern void func_volumenotify(void);
 extern void func_wdmaudbroker(void);
+extern void func_waveformat(void);
 
 const struct test winetest_testlist[] =
 {
@@ -61,5 +62,6 @@ const struct test winetest_testlist[] =
     { "softwarevolume", func_softwarevolume },
     { "volumenotify", func_volumenotify },
     { "wdmaudbroker", func_wdmaudbroker },
+    { "waveformat", func_waveformat },
     { 0, 0 }
 };

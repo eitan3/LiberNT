@@ -50,6 +50,7 @@ typedef struct
         WAVEINCAPSW  WaveInCaps;
         MIDIINCAPSW  MidiInCaps;
         MIDIOUTCAPSW MidiOutCaps;
+        KSDATARANGE_AUDIO WaveDataRange;
         ULONGLONG    Position;
         struct
         {
