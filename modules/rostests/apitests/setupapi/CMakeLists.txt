@@ -22,6 +22,7 @@ list(APPEND SOURCE
     PackageRootDevice.c
     DriverFeatureScore.c
     DriverFilesNeedReboot.c
+    DriverPackageFinishInstall.c
     DriverFilesNeedsSection.c
     DriverInfoDetailIds.c
     DriverPackageIncludes.c
