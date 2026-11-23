@@ -266,6 +266,7 @@ AddAudioRows(PageBuilder &page, EDataFlow flow, bool mute)
     IAudioEndpointVolume *volume;
     float level = 0.0f;
     BOOL muted = FALSE;
+    bool muteSupported = false;
     int selected;
     bool output = flow == eRender;
 
@@ -286,7 +287,8 @@ AddAudioRows(PageBuilder &page, EDataFlow flow, bool mute)
     if (volume)
     {
         volume->GetMasterVolumeLevelScalar(&level);
-        volume->GetMute(&muted);
+        /* A device without a mute control keeps its mute switch off, as on Windows */
+        muteSupported = SUCCEEDED(volume->GetMute(&muted));
         volume->Release();
     }
     {
@@ -317,32 +319,7 @@ AddAudioRows(PageBuilder &page, EDataFlow flow, bool mute)
                         volume->SetMute(value != 0, &OwnVolumeChange);
                         volume->Release();
                     }
-                }).Enabled = volume != NULL;
-    return true;
-}
-
-static void
-AddAudioGroup(PageBuilder &page, EDataFlow flow)
-{
-    std::vector<std::wstring> names;
-    bool output = flow == eRender;
-
-    page.Group(Str(output ? IDS_OUTPUT : IDS_INPUT));
-    if (page.Indexing)
-    {
-        page.Choice(Str(output ? IDS_OUTPUT_DEVICE : IDS_INPUT_DEVICE), std::wstring(),
-                    output ? L"speaker_2_20_regular" : L"mic_20_regular", names, -1, nullptr);
-        page.Slider(Str(IDS_VOLUME), std::wstring(), NULL, 0, 100, 0, nullptr);
-        return;
-    }
-    if (!AddAudioRows(page, flow, true))
-        page.Text(Str(output ? IDS_NO_OUTPUT : IDS_NO_INPUT));
-}
-
-bool
-AddOutputAudioRows(PageBuilder &page)
-{
-    return AddAudioRows(page, eRender, false);
+                }).Enabled = muteSupported;
 }
 
 struct AudioApp
