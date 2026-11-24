@@ -60,6 +60,7 @@ option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
 option(HOST_TEST_AUDIOFMT "Build native audio format rule tests" ON)
 option(HOST_TEST_DSPPATH "Build native Intel SST audio path rule tests" ON)
 option(HOST_TEST_DSPPARSERS "Build native Intel SST IPC4 and DisCo parser tests" ON)
+option(HOST_TEST_FWLOAD "Build native Intel SST firmware loader boot tests" ON)
 option(HOST_TEST_PCMCIA "Build native PCMCIA bus driver tests" ON)
 option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
 option(HOST_TEST_COMPOSITION "Build native window surface tests" ON)
@@ -144,6 +145,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_DSPPARSERS)
     add_subdirectory(dspparsers)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_FWLOAD)
+    add_subdirectory(fwload)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NDIS)
