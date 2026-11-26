@@ -184,16 +184,6 @@ PropertyHandler_SpeakerGeometry(IN PPCPROPERTY_REQUEST PropertyRequest)
 
 #define HDA_DEFAULT_LEVEL (-6 * 0x10000)
 
-typedef struct _HDA_AMPS
-{
-    PULONG Nids;
-    PULONG Indices;
-    ULONG Count;
-    ULONG Input;
-    ULONG Channels;
-    AMPLIFIER_CAPABILITIES Caps;
-} HDA_AMPS, *PHDA_AMPS;
-
 static
 NTSTATUS
 HdaGetCaptureAmps(
@@ -204,32 +194,32 @@ HdaGetCaptureAmps(
     OUT PULONG Count,
     OUT PAMPLIFIER_CAPABILITIES Caps);
 
+/* The amplifiers a topology's volume and mute act on: the DACs' output amps, or the capture amps at the connection that reaches the jack */
 static
 NTSTATUS
-HdaGetMasterAmps(
+HdaGetTopologyAmps(
     IN CMiniportTopology *Miniport,
-    OUT PHDA_AMPS Amps)
+    IN CFunctionGroupNode *Node,
+    OUT PHDA_AMP_SET Set)
 {
-    CFunctionGroupNode *Node = Miniport->GetNode();
     PULONG Nodes = NULL;
     ULONG Total = 0, Found = 0, Index;
     AMPLIFIER_CAPABILITIES Probe;
     PNODE_CONTEXT Context;
     NTSTATUS Status;
 
-    ASSERT(Node);
-    RtlZeroMemory(Amps, sizeof(*Amps));
-    Amps->Input = Miniport->IsCapture() ? 1 : 0;
-    Amps->Channels = 1;
+    RtlZeroMemory(Set, sizeof(*Set));
+    Set->Input = Miniport->IsCapture() ? 1 : 0;
+    Set->Channels = 1;
 
     /* A capture topology acts on the input amplifiers of the converters whose connection reaches its jack */
-    if (Amps->Input)
+    if (Set->Input)
     {
-        Status = HdaGetCaptureAmps(Miniport, Node, &Amps->Nids, &Amps->Indices, &Amps->Count, &Amps->Caps);
+        Status = HdaGetCaptureAmps(Miniport, Node, &Set->Nids, &Set->Indices, &Set->Count, &Set->Caps);
         if (!NT_SUCCESS(Status))
             return Status;
-        Context = Node->FindNodeId(Amps->Nids[0]);
-        Amps->Channels = (Context && Context->ChannelCount >= 2) ? 2 : 1;
+        Context = Node->FindNodeId(Set->Nids[0]);
+        Set->Channels = (Context && Context->ChannelCount >= 2) ? 2 : 1;
         return STATUS_SUCCESS;
     }
 
@@ -242,12 +232,12 @@ HdaGetMasterAmps(
         Context = Node->FindNodeId(Nodes[Index]);
         if (Context && Context->Digital)
             continue;
-        if (!NT_SUCCESS(Node->GetAmplifierDetails(Nodes[Index], Amps->Input, &Probe)))
+        if (!NT_SUCCESS(Node->GetAmplifierDetails(Nodes[Index], 0, &Probe)))
             continue;
         if (!Found)
         {
-            Amps->Caps = Probe;
-            Amps->Channels = (Context && Context->ChannelCount >= 2) ? 2 : 1;
+            Set->Caps = Probe;
+            Set->Channels = (Context && Context->ChannelCount >= 2) ? 2 : 1;
         }
         Nodes[Found++] = Nodes[Index];
     }
@@ -259,17 +249,21 @@ HdaGetMasterAmps(
         return STATUS_NOT_SUPPORTED;
     }
 
-    ASSERT(Amps->Channels == 1 || Amps->Channels == 2);
-    Amps->Nids = Nodes;
-    Amps->Count = Found;
+    ASSERT(Set->Channels == 1 || Set->Channels == 2);
+    Set->Nids = Nodes;
+    Set->Count = Found;
     return STATUS_SUCCESS;
 }
 
 /*
- * The input amplifiers of the capture path of a capture topology: the input
- * converters whose connection, directly or through a selector, reaches the
- * topology's jack pin (HDA 7.3.4.1: the input amp of the converter carries the
- * capture gain and mute). The caller frees Nids and Indices with TAG_HDAUDIO.
+ * The input amplifiers of the capture path of a capture topology: the
+ * Audio Input converters (widget type 0x01, HDA 7.3.4.1) whose connection,
+ * directly or through a selector or a mixer, reaches the topology's jack
+ * pin, at the connection that does (capture_amps.c HdaCaptureAmpsSelect, the
+ * driver's own rule over the group's widgets): the input amp of a converter
+ * at that connection carries the capture gain and mute (R1-10). The set is
+ * found once at the miniport's initialization (R1-12), so the walk is never
+ * a request's. The caller frees Nids and Indices with TAG_HDAUDIO.
  */
 static
 NTSTATUS
@@ -281,78 +275,52 @@ HdaGetCaptureAmps(
     OUT PULONG Count,
     OUT PAMPLIFIER_CAPABILITIES Caps)
 {
-    PULONG Adcs = NULL, Pins = NULL, FoundNids = NULL, FoundIndices = NULL;
-    ULONG AdcCount = 0, PinCount = 0, Found = 0, AdcIndex, ConnectionIndex, PinId, Reachable;
+    PHDA_WIDGET Widgets = NULL;
+    PHDA_CAPTURE_AMP Selected = NULL;
+    PULONG FoundNids = NULL, FoundIndices = NULL;
+    ULONG WidgetCount, SelectedCount, Found = 0, I;
     AMPLIFIER_CAPABILITIES Probe;
-    PNODE_CONTEXT AdcContext;
     NTSTATUS Status;
 
     if (!Miniport->GetPinCount())
         return STATUS_NOT_SUPPORTED;
-    PinId = Miniport->GetPinId(0);
-
-    Status = Node->GetNodesWithType(0x02, &AdcCount, &Adcs);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Status = Node->GetNodesWithType(0x04, &PinCount, &Pins);
-    if (!NT_SUCCESS(Status))
+    Widgets = (PHDA_WIDGET)ExAllocatePoolZero(NonPagedPool, sizeof(HDA_WIDGET) * HDA_WIDGETS_MAX, TAG_HDAUDIO);
+    Selected = (PHDA_CAPTURE_AMP)ExAllocatePoolZero(NonPagedPool, sizeof(HDA_CAPTURE_AMP) * HDA_WIDGETS_MAX, TAG_HDAUDIO);
+    if (!Widgets || !Selected)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Done;
-
-    FoundNids = (PULONG)ExAllocatePoolZero(NonPagedPool, sizeof(ULONG) * AdcCount, TAG_HDAUDIO);
-    FoundIndices = (PULONG)ExAllocatePoolZero(NonPagedPool, sizeof(ULONG) * AdcCount, TAG_HDAUDIO);
+    }
+    WidgetCount = Node->GetWidgets(Widgets, HDA_WIDGETS_MAX);
+    SelectedCount = HdaCaptureAmpsSelect(Widgets, WidgetCount, (UCHAR)Miniport->GetPinId(0), Selected, HDA_WIDGETS_MAX);
+    if (!SelectedCount)
+    {
+        Status = STATUS_NOT_SUPPORTED;
+        goto Done;
+    }
+    FoundNids = (PULONG)ExAllocatePoolZero(NonPagedPool, sizeof(ULONG) * SelectedCount, TAG_HDAUDIO);
+    FoundIndices = (PULONG)ExAllocatePoolZero(NonPagedPool, sizeof(ULONG) * SelectedCount, TAG_HDAUDIO);
     if (!FoundNids || !FoundIndices)
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Done;
     }
-
-    for (AdcIndex = 0; AdcIndex < AdcCount; AdcIndex++)
+    /* a converter without an input amplifier at that connection makes no capture gain */
+    for (I = 0; I < SelectedCount; I++)
     {
-        if (!NT_SUCCESS(Node->GetAmplifierDetails(Adcs[AdcIndex], 1, &Probe)))
+        if (!NT_SUCCESS(Node->GetAmplifierDetails(Selected[I].Converter, 1, &Probe)))
             continue;
-
-        AdcContext = Node->FindNodeId(Adcs[AdcIndex]);
-        if (!AdcContext)
-            continue;
-
-        /* The converter's connection that leads to the jack, directly or through a selector */
-        for (ConnectionIndex = 0; ConnectionIndex < AdcContext->ConnectionCount; ConnectionIndex++)
-        {
-            ULONG Connection = AdcContext->Connections[ConnectionIndex];
-
-            if (Connection == PinId)
-            {
-                Reachable = 1;
-            }
-            else
-            {
-                PNODE_CONTEXT Connected = Node->FindNodeId(Connection);
-
-                if (!Connected)
-                    continue;
-                Status = Miniport->GetAdapter()->IsInputNodeConnectedToPin(
-                    (PVOID)Node, AdcContext->Digital, Connection, PinId, PinCount, &Reachable);
-                if (!NT_SUCCESS(Status))
-                    goto Done;
-            }
-            if (!Reachable)
-                continue;
-
-            if (!Found)
-                *Caps = Probe;
-            FoundNids[Found] = Adcs[AdcIndex];
-            FoundIndices[Found] = ConnectionIndex;
-            Found++;
-            break;
-        }
+        if (!Found)
+            *Caps = Probe;
+        FoundNids[Found] = Selected[I].Converter;
+        FoundIndices[Found] = Selected[I].Connection;
+        Found++;
     }
-
     if (!Found)
     {
         Status = STATUS_NOT_SUPPORTED;
         goto Done;
     }
-
     *Nids = FoundNids;
     *Indices = FoundIndices;
     *Count = Found;
@@ -365,23 +333,23 @@ Done:
         ExFreePoolWithTag(FoundIndices, TAG_HDAUDIO);
     if (FoundNids)
         ExFreePoolWithTag(FoundNids, TAG_HDAUDIO);
-    if (Pins)
-        ExFreePoolWithTag(Pins, TAG_HDAUDIO);
-    if (Adcs)
-        ExFreePoolWithTag(Adcs, TAG_HDAUDIO);
+    if (Selected)
+        ExFreePoolWithTag(Selected, TAG_HDAUDIO);
+    if (Widgets)
+        ExFreePoolWithTag(Widgets, TAG_HDAUDIO);
     return Status;
 }
 
-static
+/* A set's arrays go back to the pool and the set is empty again */
 VOID
-HdaFreeAmps(
-    IN PHDA_AMPS Amps)
+HdaFreeAmpSet(
+    IN PHDA_AMP_SET Set)
 {
-    if (Amps->Indices)
-        ExFreePoolWithTag(Amps->Indices, TAG_HDAUDIO);
-    if (Amps->Nids)
-        ExFreePoolWithTag(Amps->Nids, TAG_HDAUDIO);
-    RtlZeroMemory(Amps, sizeof(*Amps));
+    if (Set->Indices)
+        ExFreePoolWithTag(Set->Indices, TAG_HDAUDIO);
+    if (Set->Nids)
+        ExFreePoolWithTag(Set->Nids, TAG_HDAUDIO);
+    RtlZeroMemory(Set, sizeof(*Set));
 }
 
 /* The amplifier Index of the set on its right or left channel; an input amplifier is the one of its connection */
@@ -389,29 +357,27 @@ static
 NTSTATUS
 HdaGetAmp(
     IN CFunctionGroupNode *Node,
-    IN PHDA_AMPS Amps,
+    IN PHDA_AMP_SET Set,
     IN ULONG Index,
     IN ULONG Right,
     OUT PUCHAR Mute,
     OUT PUCHAR Gain)
 {
-    return Node->GetAmplifierGainMute(Amps->Nids[Index], Amps->Input, Right, Amps->Input ? Amps->Indices[Index] : 0, Mute, Gain);
+    return Node->GetAmplifierGainMute(Set->Nids[Index], Set->Input, Right, Set->Input ? Set->Indices[Index] : 0, Mute, Gain);
 }
 
 static
 NTSTATUS
 HdaSetAmp(
     IN CFunctionGroupNode *Node,
-    IN PHDA_AMPS Amps,
+    IN PHDA_AMP_SET Set,
     IN ULONG Index,
     IN ULONG Right,
     IN UCHAR Mute,
     IN UCHAR Gain)
 {
-    return Node->SetAmplifierGainMute(Amps->Nids[Index], Amps->Input, Right, Amps->Input ? Amps->Indices[Index] : 0, Mute, Gain);
+    return Node->SetAmplifierGainMute(Set->Nids[Index], Set->Input, Right, Set->Input ? Set->Indices[Index] : 0, Mute, Gain);
 }
-
-static
 LONG
 HdaGetRequestChannel(IN PPCPROPERTY_REQUEST PropertyRequest)
 {
@@ -537,7 +503,7 @@ static
 NTSTATUS
 HdaSetChannelGain(
     IN CFunctionGroupNode *Node,
-    IN PHDA_AMPS Amps,
+    IN PHDA_AMP_SET Amps,
     IN ULONG Channel,
     IN UCHAR Gain)
 {
@@ -562,7 +528,7 @@ static
 NTSTATUS
 HdaSetMute(
     IN CFunctionGroupNode *Node,
-    IN PHDA_AMPS Amps,
+    IN PHDA_AMP_SET Amps,
     IN UCHAR Mute)
 {
     NTSTATUS Status = STATUS_SUCCESS;
@@ -583,43 +549,66 @@ HdaSetMute(
 }
 
 VOID
+HDAUDIO_InitAmplifiers(
+    IN CMiniportTopology *Miniport)
+{
+    CFunctionGroupNode *Node = Miniport->GetNode();
+    HDA_AMP_SET Set;
+
+    RtlZeroMemory(&Set, sizeof(Set));
+    /* the amplifiers of the topology's volume and mute are the codec's for its life: found once here, kept in the miniport, and no request walks the widgets, asks the codec for a pin's capabilities or allocates (R1-12) */
+    HdaFreeAmpSet(Miniport->GetAmps());
+    if (!Node || !NT_SUCCESS(HdaGetTopologyAmps(Miniport, Node, &Set)))
+    {
+        HdaFreeAmpSet(&Set);
+        return;
+    }
+    *Miniport->GetAmps() = Set;
+}
+
+/*
+ * The settings a topology's volume and mute saved, restored into the
+ * codec's amplifiers at the topology's start: the master's for a render
+ * topology, the capture's for a capture one (R1-11), through the set the
+ * initialization found.
+ */
+VOID
 HDAUDIO_RestoreMasterSettings(
     IN CMiniportTopology *Miniport)
 {
     CFunctionGroupNode *Node = Miniport->GetNode();
+    PHDA_AMP_SET Amps = Miniport->GetAmps();
     PREGISTRYKEY Key = NULL;
-    HDA_AMPS Amps;
     ULONG Channel, Value;
 
-    if (!Node || !NT_SUCCESS(HdaGetMasterAmps(Miniport, &Amps)))
+    if (!Node || !Amps->Count)
         return;
     if (!NT_SUCCESS(HdaOpenSettingsKey(Miniport, &Key)))
         Key = NULL;
 
-    if (Amps.Caps.NumSteps)
+    if (Amps->Caps.NumSteps)
     {
-        for (Channel = 0; Channel < Amps.Channels; Channel++)
+        for (Channel = 0; Channel < Amps->Channels; Channel++)
         {
             /* Windows 11's HD Audio class driver reports -6 dB for a codec amp with no saved level and leaves its gain as is */
             if (!Key || !HdaQuerySetting(Key, HdaSettingName(Miniport, FALSE, Channel), &Value) ||
-                (LONG)Value < HdaLevelFromGain(0, &Amps.Caps) || (LONG)Value > HdaLevelFromGain(Amps.Caps.NumSteps, &Amps.Caps))
+                (LONG)Value < HdaLevelFromGain(0, &Amps->Caps) || (LONG)Value > HdaLevelFromGain(Amps->Caps.NumSteps, &Amps->Caps))
             {
-                Value = (ULONG)max(HDA_DEFAULT_LEVEL, HdaLevelFromGain(0, &Amps.Caps));
-                Value = (ULONG)min((LONG)Value, HdaLevelFromGain(Amps.Caps.NumSteps, &Amps.Caps));
+                Value = (ULONG)max(HDA_DEFAULT_LEVEL, HdaLevelFromGain(0, &Amps->Caps));
+                Value = (ULONG)min((LONG)Value, HdaLevelFromGain(Amps->Caps.NumSteps, &Amps->Caps));
                 Miniport->SetLevel(Channel, (LONG)Value);
             }
-            else if (NT_SUCCESS(HdaSetChannelGain(Node, &Amps, Channel, HdaGainFromLevel((LONG)Value, &Amps.Caps))))
+            else if (NT_SUCCESS(HdaSetChannelGain(Node, Amps, Channel, HdaGainFromLevel((LONG)Value, &Amps->Caps))))
             {
                 Miniport->SetLevel(Channel, (LONG)Value);
             }
         }
     }
-    if (Amps.Caps.MuteCapable && Key && HdaQuerySetting(Key, HdaSettingName(Miniport, TRUE, 0), &Value))
-        HdaSetMute(Node, &Amps, Value ? 1 : 0);
+    if (Amps->Caps.MuteCapable && Key && HdaQuerySetting(Key, HdaSettingName(Miniport, TRUE, 0), &Value))
+        HdaSetMute(Node, Amps, Value ? 1 : 0);
 
     if (Key)
         Key->Release();
-    HdaFreeAmps(&Amps);
 }
 
 static
@@ -656,23 +645,21 @@ PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest)
         return STATUS_INVALID_PARAMETER;
 
     CFunctionGroupNode *Node = Miniport->GetNode();
-    HDA_AMPS Amps;
-    NTSTATUS Status = HdaGetMasterAmps(Miniport, &Amps);
-    if (!NT_SUCCESS(Status) || !Amps.Caps.NumSteps)
+    /* the amplifiers the initialization found (HDAUDIO_InitAmplifiers): no walk, no codec verb but the gain's own, no allocation (R1-12) */
+    PHDA_AMP_SET Amps = Miniport->GetAmps();
+    if (!Amps->Count || !Amps->Caps.NumSteps)
     {
-        if (NT_SUCCESS(Status))
-            HdaFreeAmps(&Amps);
         Miniport->Release();
         return STATUS_NOT_SUPPORTED;
     }
 
-    LONG Step = HdaStepLevel(&Amps.Caps);
+    LONG Step = HdaStepLevel(&Amps->Caps);
     LONG Channel = HdaGetRequestChannel(PropertyRequest);
     ULONG Index;
+    NTSTATUS Status;
 
-    if (Channel >= (LONG)Amps.Channels || Channel < -1)
+    if (Channel >= (LONG)Amps->Channels || Channel < -1)
     {
-        HdaFreeAmps(&Amps);
         Miniport->Release();
         return STATUS_INVALID_PARAMETER;
     }
@@ -685,7 +672,7 @@ PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest)
 
             Desc->AccessFlags = KSPROPERTY_TYPE_BASICSUPPORT | KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET;
             Desc->DescriptionSize = sizeof(KSPROPERTY_DESCRIPTION) + sizeof(KSPROPERTY_MEMBERSHEADER) +
-                                    Amps.Channels * sizeof(KSPROPERTY_STEPPING_LONG);
+                                    Amps->Channels * sizeof(KSPROPERTY_STEPPING_LONG);
             Desc->PropTypeSet.Set = KSPROPTYPESETID_General;
             Desc->PropTypeSet.Id = VT_I4;
             Desc->PropTypeSet.Flags = 0;
@@ -699,14 +686,14 @@ PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest)
 
                 Members->MembersFlags = KSPROPERTY_MEMBER_STEPPEDRANGES;
                 Members->MembersSize = sizeof(KSPROPERTY_STEPPING_LONG);
-                Members->MembersCount = Amps.Channels;
+                Members->MembersCount = Amps->Channels;
                 Members->Flags = KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL;
-                for (Index = 0; Index < Amps.Channels; Index++)
+                for (Index = 0; Index < Amps->Channels; Index++)
                 {
                     Range[Index].SteppingDelta = Step;
                     Range[Index].Reserved = 0;
-                    Range[Index].Bounds.SignedMinimum = HdaLevelFromGain(0, &Amps.Caps);
-                    Range[Index].Bounds.SignedMaximum = HdaLevelFromGain(Amps.Caps.NumSteps, &Amps.Caps);
+                    Range[Index].Bounds.SignedMinimum = HdaLevelFromGain(0, &Amps->Caps);
+                    Range[Index].Bounds.SignedMaximum = HdaLevelFromGain(Amps->Caps.NumSteps, &Amps->Caps);
                 }
                 PropertyRequest->ValueSize = Desc->DescriptionSize;
             }
@@ -735,9 +722,9 @@ PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest)
     {
         LONG Level = *(PLONG)PropertyRequest->Value;
         ULONG First = Channel < 0 ? 0 : (ULONG)Channel;
-        ULONG Last = Channel < 0 ? Amps.Channels : (ULONG)Channel + 1;
+        ULONG Last = Channel < 0 ? Amps->Channels : (ULONG)Channel + 1;
 
-        if (Level < HdaLevelFromGain(0, &Amps.Caps) || Level > HdaLevelFromGain(Amps.Caps.NumSteps, &Amps.Caps))
+        if (Level < HdaLevelFromGain(0, &Amps->Caps) || Level > HdaLevelFromGain(Amps->Caps.NumSteps, &Amps->Caps))
             Status = STATUS_INVALID_PARAMETER;
         else
             Status = STATUS_SUCCESS;
@@ -745,7 +732,7 @@ PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest)
         KeWaitForSingleObject(Miniport->GetLevelLock(), Executive, KernelMode, FALSE, NULL);
         for (Index = First; Index < Last && NT_SUCCESS(Status); Index++)
         {
-            Status = HdaSetChannelGain(Node, &Amps, Index, HdaGainFromLevel(Level, &Amps.Caps));
+            Status = HdaSetChannelGain(Node, Amps, Index, HdaGainFromLevel(Level, &Amps->Caps));
             if (NT_SUCCESS(Status))
                 Miniport->SetLevel(Index, Level);
         }
@@ -758,7 +745,6 @@ PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest)
         Status = STATUS_NOT_SUPPORTED;
     }
 
-    HdaFreeAmps(&Amps);
     Miniport->Release();
     return Status;
 }
@@ -778,21 +764,19 @@ PropertyHandler_Mute(IN PPCPROPERTY_REQUEST PropertyRequest)
         return STATUS_INVALID_PARAMETER;
 
     CFunctionGroupNode *Node = Miniport->GetNode();
-    HDA_AMPS Amps;
-    NTSTATUS Status = HdaGetMasterAmps(Miniport, &Amps);
-    if (!NT_SUCCESS(Status) || !Amps.Caps.MuteCapable)
+    /* the amplifiers the initialization found (HDAUDIO_InitAmplifiers): no walk, no codec verb but the mute's own, no allocation (R1-12) */
+    PHDA_AMP_SET Amps = Miniport->GetAmps();
+    if (!Amps->Count || !Amps->Caps.MuteCapable)
     {
-        if (NT_SUCCESS(Status))
-            HdaFreeAmps(&Amps);
         Miniport->Release();
         return STATUS_NOT_SUPPORTED;
     }
 
     LONG Channel = HdaGetRequestChannel(PropertyRequest);
+    NTSTATUS Status;
 
-    if (Channel >= (LONG)Amps.Channels || Channel < -1)
+    if (Channel >= (LONG)Amps->Channels || Channel < -1)
     {
-        HdaFreeAmps(&Amps);
         Miniport->Release();
         return STATUS_INVALID_PARAMETER;
     }
@@ -807,7 +791,7 @@ PropertyHandler_Mute(IN PPCPROPERTY_REQUEST PropertyRequest)
     {
         UCHAR Mute, Gain;
 
-        Status = HdaGetAmp(Node, &Amps, 0, 0, &Mute, &Gain);
+        Status = HdaGetAmp(Node, Amps, 0, 0, &Mute, &Gain);
         if (NT_SUCCESS(Status))
         {
             *(PBOOL)PropertyRequest->Value = Mute ? TRUE : FALSE;
@@ -818,7 +802,7 @@ PropertyHandler_Mute(IN PPCPROPERTY_REQUEST PropertyRequest)
     {
         UCHAR Mute = *(PBOOL)PropertyRequest->Value ? 1 : 0;
 
-        Status = HdaSetMute(Node, &Amps, Mute);
+        Status = HdaSetMute(Node, Amps, Mute);
         if (NT_SUCCESS(Status))
             HdaSaveSetting(Miniport, HdaSettingName(Miniport, TRUE, 0), Mute);
     }
@@ -827,7 +811,6 @@ PropertyHandler_Mute(IN PPCPROPERTY_REQUEST PropertyRequest)
         Status = STATUS_NOT_SUPPORTED;
     }
 
-    HdaFreeAmps(&Amps);
     Miniport->Release();
     return Status;
 }
