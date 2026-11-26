@@ -63,6 +63,7 @@ option(HOST_TEST_DSPPARSERS "Build native Intel SST IPC4 and DisCo parser tests"
 option(HOST_TEST_FWLOAD "Build native Intel SST firmware loader boot tests" ON)
 option(HOST_TEST_IPC "Build native Intel SST IPC4 transport tests" ON)
 option(HOST_TEST_DSPPCM "Build native Intel SST DSP endpoint driver tests" ON)
+option(HOST_TEST_HDAUDIO "Build native HDAudio codec driver capture amplifier selection tests" ON)
 option(HOST_TEST_DSPLOOP "Build native Intel SST DSP endpoint loop comparison tests" ON)
 option(HOST_TEST_PCMCIA "Build native PCMCIA bus driver tests" ON)
 option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
@@ -160,6 +161,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_DSPPCM)
     add_subdirectory(dsppcm)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_HDAUDIO)
+    add_subdirectory(hdaudio)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_DSPLOOP)
