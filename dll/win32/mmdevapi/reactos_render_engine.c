@@ -1189,6 +1189,7 @@ create_local_endpoint(
     endpoint->format = *format;
     endpoint->limiter_gain = 1.0f;
     endpoint->transport_ops = *transport_ops;
+    endpoint->dither = (pcm_dither)PCM_DITHER_INIT;
     if (!get_current_process_start_time(&endpoint->process_start_time))
         ZeroMemory(&endpoint->process_start_time, sizeof(endpoint->process_start_time));
 
