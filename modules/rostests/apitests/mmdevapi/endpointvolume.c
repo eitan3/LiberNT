@@ -4,8 +4,10 @@
  * PURPOSE:     KS volume nodes and IAudioEndpointVolume ranges, channels, defaults and taper
  * COPYRIGHT:   Copyright 2026 Ostap Brehin <osbre@protonmail.com>
  */
+
 #define COBJMACROS
 #include <apitest.h>
+#include <apitest_expected.h>
 #include <math.h>
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
@@ -403,6 +405,7 @@ START_TEST(endpointvolume)
     IMMDevice *device;
     EDataFlow flow;
     ULONG i;
+    UINT Exercised = 0;
     HRESULT hr;
 
     find_nodes();
@@ -419,10 +422,11 @@ START_TEST(endpointvolume)
         {
             if (FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, flow, eConsole, &device)))
             {
-                skip("No default endpoint for flow %u\n", flow);
+                apitest_missing("No default endpoint for flow %u\n", flow);
                 continue;
             }
             TestEndpointVolume(device, flow);
+            Exercised++;
             IMMDevice_Release(device);
         }
         IMMDeviceEnumerator_Release(enumerator);
@@ -430,4 +434,5 @@ START_TEST(endpointvolume)
     CoUninitialize();
     for (i = 0; i < node_count; i++)
         if (!i || nodes[i].filter != nodes[i - 1].filter) CloseHandle(nodes[i].filter);
+    ApitestSummary("endpointvolume", Exercised, 2, "flows' endpoint volume exercised");
 }

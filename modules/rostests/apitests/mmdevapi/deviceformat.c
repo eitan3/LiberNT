@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include <apitest_expected.h>
 
 #define COBJMACROS
 #include <windows.h>
@@ -243,6 +244,7 @@ TestChoice(IMMDevice *Device, LPCWSTR Id, EDataFlow Flow)
 done:
     ok(MMDevSetDeviceFormat(Id, HadChoice ? &Saved : NULL) == ERROR_SUCCESS, "cannot restore the choice\n");
     CoTaskMemFree(Mix);
+    return Exercised;
 }
 
 static VOID
@@ -278,6 +280,7 @@ START_TEST(deviceformat)
     IMMDeviceEnumerator *Enumerator = NULL;
     IMMDevice *Device;
     EDataFlow Flow;
+    UINT Exercised = 0;
     HRESULT hr;
 
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -288,13 +291,14 @@ START_TEST(deviceformat)
     {
         if (FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, Flow, eConsole, &Device)))
         {
-            skip("No default endpoint for flow %u\n", Flow);
+            apitest_missing("No default endpoint for flow %u\n", Flow);
             continue;
         }
-        TestEndpoint(Device, Flow);
+        Exercised += TestEndpoint(Device, Flow) != FALSE;
         IMMDevice_Release(Device);
     }
     if (Enumerator)
         IMMDeviceEnumerator_Release(Enumerator);
     CoUninitialize();
+    ApitestSummary("deviceformat", Exercised, 2, "default endpoints' format path exercised");
 }
