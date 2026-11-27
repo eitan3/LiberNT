@@ -343,6 +343,7 @@ HDA_FreeDmaEngine(
 		return STATUS_INVALID_DEVICE_REQUEST;
 	}
 
+	InterlockedExchange(&stream->notificationPending, FALSE);
 	WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
 
 	/* The next owner of the engine must not signal the events of this one */
