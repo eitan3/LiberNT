@@ -767,8 +767,9 @@ IwlRxHwInit(
         Status = IwlBusReadPrph64(&Bus, RFH_Q_URBD_STTS_WPTR_LSB(0));
         IwlReleaseNicAccess(Adapter);
     }
-    DPRINT1("IWLBE: rx hw: dma_cfg 0x%08lx active 0x%08lx frbd 0x%016llx urbd 0x%016llx stts 0x%016llx\n",
-            DmaCfg, Active, Free, Used, Status);
+    DPRINT1("IWLBE: rx hw: dma_cfg 0x%08lx active 0x%08lx frbd 0x%016llx urbd 0x%016llx stts 0x%016llx; interrupt %s\n",
+            DmaCfg, Active, Free, Used, Status,
+            Adapter->MsiMessages ? "MSI" : Adapter->HasInterrupt ? "line based" : "none, polling");
     return TRUE;
 }
 
@@ -1272,13 +1273,11 @@ IwlServiceRx(
 
 static
 BOOLEAN
-NTAPI
-IwlInterrupt(
-    _In_ NDIS_HANDLE MiniportInterruptContext,
+IwlIsr(
+    _In_ PIWL_ADAPTER Adapter,
     _Out_ PBOOLEAN QueueDefaultInterruptDpc,
     _Out_ PULONG TargetProcessors)
 {
-    PIWL_ADAPTER Adapter = MiniportInterruptContext;
     ULONG Causes, Fh;
 
     *QueueDefaultInterruptDpc = FALSE;
@@ -1300,6 +1299,40 @@ IwlInterrupt(
 }
 
 static
+BOOLEAN
+NTAPI
+IwlInterrupt(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _Out_ PBOOLEAN QueueDefaultInterruptDpc,
+    _Out_ PULONG TargetProcessors)
+{
+    return IwlIsr(MiniportInterruptContext, QueueDefaultInterruptDpc, TargetProcessors);
+}
+
+/* The message (MSI) form: one message for this device, so the id is the same every time */
+static
+BOOLEAN
+NTAPI
+IwlMessageInterrupt(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ ULONG MessageId,
+    _Out_ PBOOLEAN QueueDefaultInterruptDpc,
+    _Out_ PULONG TargetProcessors)
+{
+    UNREFERENCED_PARAMETER(MessageId);
+
+    return IwlIsr(MiniportInterruptContext, QueueDefaultInterruptDpc, TargetProcessors);
+}
+
+static
+VOID
+IwlDpc(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    KeSetEvent(&Adapter->WorkerEvent, IO_NETWORK_INCREMENT, FALSE);
+}
+
+static
 VOID
 NTAPI
 IwlInterruptDpc(
@@ -1308,13 +1341,47 @@ IwlInterruptDpc(
     _In_ PVOID ReceiveThrottleParameters,
     _In_ PVOID NdisReserved2)
 {
-    PIWL_ADAPTER Adapter = MiniportInterruptContext;
-
     UNREFERENCED_PARAMETER(MiniportDpcContext);
     UNREFERENCED_PARAMETER(ReceiveThrottleParameters);
     UNREFERENCED_PARAMETER(NdisReserved2);
 
-    KeSetEvent(&Adapter->WorkerEvent, IO_NETWORK_INCREMENT, FALSE);
+    IwlDpc(MiniportInterruptContext);
+}
+
+static
+VOID
+NTAPI
+IwlMessageInterruptDpc(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ ULONG MessageId,
+    _In_ PVOID MiniportDpcContext,
+    _In_ PVOID ReceiveThrottleParameters,
+    _In_ PVOID NdisReserved2)
+{
+    UNREFERENCED_PARAMETER(MessageId);
+    UNREFERENCED_PARAMETER(MiniportDpcContext);
+    UNREFERENCED_PARAMETER(ReceiveThrottleParameters);
+    UNREFERENCED_PARAMETER(NdisReserved2);
+
+    IwlDpc(MiniportInterruptContext);
+}
+
+static
+VOID
+IwlMaskInterrupt(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    if (Adapter->Registers)
+        IwlWrite32(Adapter, CSR_INT_MASK, 0);
+}
+
+static
+VOID
+IwlUnmaskInterrupt(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    if (Adapter->Registers)
+        IwlWrite32(Adapter, CSR_INT_MASK, Adapter->IntMask);
 }
 
 static
@@ -1323,10 +1390,7 @@ NTAPI
 IwlDisableInterrupt(
     _In_ NDIS_HANDLE MiniportInterruptContext)
 {
-    PIWL_ADAPTER Adapter = MiniportInterruptContext;
-
-    if (Adapter->Registers)
-        IwlWrite32(Adapter, CSR_INT_MASK, 0);
+    IwlMaskInterrupt(MiniportInterruptContext);
 }
 
 static
@@ -1335,12 +1399,35 @@ NTAPI
 IwlEnableInterrupt(
     _In_ NDIS_HANDLE MiniportInterruptContext)
 {
-    PIWL_ADAPTER Adapter = MiniportInterruptContext;
-
-    if (Adapter->Registers)
-        IwlWrite32(Adapter, CSR_INT_MASK, Adapter->IntMask);
+    IwlUnmaskInterrupt(MiniportInterruptContext);
 }
 
+static
+VOID
+NTAPI
+IwlDisableMessageInterrupt(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ ULONG MessageId)
+{
+    UNREFERENCED_PARAMETER(MessageId);
+
+    IwlMaskInterrupt(MiniportInterruptContext);
+}
+
+static
+VOID
+NTAPI
+IwlEnableMessageInterrupt(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ ULONG MessageId)
+{
+    UNREFERENCED_PARAMETER(MessageId);
+
+    IwlUnmaskInterrupt(MiniportInterruptContext);
+}
+
+/* Ask for the message interrupt the INF enables (MSISupported); NDIS answers with the
+ * connection it made in InterruptType, so the log names the mode the device runs in. */
 NDIS_STATUS
 IwlRegisterInterrupt(
     _In_ PIWL_ADAPTER Adapter)
@@ -1362,13 +1449,43 @@ IwlRegisterInterrupt(
     Characteristics.InterruptDpcHandler = IwlInterruptDpc;
     Characteristics.DisableInterruptHandler = IwlDisableInterrupt;
     Characteristics.EnableInterruptHandler = IwlEnableInterrupt;
+    Characteristics.MsiSupported = TRUE;
+    Characteristics.MsiSyncWithAllMessages = TRUE;
+    Characteristics.MessageInterruptHandler = IwlMessageInterrupt;
+    Characteristics.MessageInterruptDpcHandler = IwlMessageInterruptDpc;
+    Characteristics.DisableMessageInterruptHandler = IwlDisableMessageInterrupt;
+    Characteristics.EnableMessageInterruptHandler = IwlEnableMessageInterrupt;
 
     Status = NdisMRegisterInterruptEx(Adapter->MiniportAdapterHandle, Adapter, &Characteristics,
                                       &Adapter->InterruptHandle);
     if (Status != NDIS_STATUS_SUCCESS)
     {
+        DPRINT1("IWLBE: MSI registration failed 0x%08lx, trying the line interrupt\n", Status);
+        Characteristics.MsiSupported = FALSE;
+        Characteristics.MsiSyncWithAllMessages = FALSE;
+        Characteristics.MessageInterruptHandler = NULL;
+        Characteristics.MessageInterruptDpcHandler = NULL;
+        Characteristics.DisableMessageInterruptHandler = NULL;
+        Characteristics.EnableMessageInterruptHandler = NULL;
+        Status = NdisMRegisterInterruptEx(Adapter->MiniportAdapterHandle, Adapter, &Characteristics,
+                                          &Adapter->InterruptHandle);
+    }
+
+    if (Status != NDIS_STATUS_SUCCESS)
+    {
         DPRINT1("IWLBE: interrupt registration failed 0x%08lx, polling only\n", Status);
         Adapter->InterruptHandle = NULL;
+    }
+    else if (Characteristics.InterruptType == NDIS_CONNECT_MESSAGE_BASED &&
+             Characteristics.MessageInfoTable)
+    {
+        Adapter->MsiMessages = Characteristics.MessageInfoTable->MessageCount;
+        DPRINT1("IWLBE: interrupt registered: MSI, %lu message(s)\n", Adapter->MsiMessages);
+    }
+    else
+    {
+        Adapter->MsiMessages = 0;
+        DPRINT1("IWLBE: interrupt registered: line based\n");
     }
     return NDIS_STATUS_SUCCESS;
 }

@@ -35,6 +35,17 @@ CopyFiles       = iwl.CopyFiles
 [iwl.ndi.Services]
 AddService = iwlbe, 2, iwl.Service, iwl.EventLog
 
+; One message-signalled interrupt: the firmware's notifications are an MSI the driver enables
+; in the device (UREG_CHICK), so the PCI bus is asked for MSI rather than a line.
+[iwl.ndi.HW]
+AddReg = iwl.Interrupt.Reg
+
+[iwl.Interrupt.Reg]
+HKR, Interrupt Management,,0x00000010
+HKR, Interrupt Management\MessageSignaledInterruptProperties,,0x00000010
+HKR, Interrupt Management\MessageSignaledInterruptProperties,MSISupported,0x00010001,1
+HKR, Interrupt Management\MessageSignaledInterruptProperties,MessageNumberLimit,0x00010001,1
+
 [iwl.reg]
 HKR, ,                   *IfType,    0x00010001, 71
 HKR, ,                   *MediaType, 0x00010001, 16
