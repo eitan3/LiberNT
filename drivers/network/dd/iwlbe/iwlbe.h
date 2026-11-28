@@ -514,6 +514,10 @@ NTSTATUS
 IwlAllocateRings(
     _In_ PIWL_ADAPTER Adapter);
 
+BOOLEAN
+IwlRxHwInit(
+    _In_ PIWL_ADAPTER Adapter);
+
 VOID
 IwlFreeRings(
     _In_ PIWL_ADAPTER Adapter);
