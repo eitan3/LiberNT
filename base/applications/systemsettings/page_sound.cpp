@@ -231,7 +231,8 @@ AudioDevices(EDataFlow flow, std::vector<std::wstring> &ids, std::vector<std::ws
         preferred->GetId(&preferredId);
         preferred->Release();
     }
-    if (SUCCEEDED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &collection)))
+    /* A jack with nothing plugged is listed too, as not connected (LEG-1): it is no default while it is unplugged */
+    if (SUCCEEDED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE | DEVICE_STATE_UNPLUGGED, &collection)))
     {
         collection->GetCount(&count);
         for (UINT i = 0; i < count; i++)
@@ -240,10 +241,20 @@ AudioDevices(EDataFlow flow, std::vector<std::wstring> &ids, std::vector<std::ws
             LPWSTR id = NULL;
             if (SUCCEEDED(collection->Item(i, &device)) && SUCCEEDED(device->GetId(&id)))
             {
-                if (preferredId && !wcscmp(id, preferredId))
+                DWORD state = DEVICE_STATE_ACTIVE;
+                std::wstring name = AudioName(device);
+
+                device->GetState(&state);
+                if (state == DEVICE_STATE_UNPLUGGED)
+                {
+                    std::wstring notConnected = Str(IDS_AUDIO_NOT_CONNECTED);
+                    if (!notConnected.empty())
+                        name += L" (" + notConnected + L")";
+                }
+                else if (preferredId && !wcscmp(id, preferredId))
                     *selected = (int)ids.size();
                 ids.push_back(id);
-                names.push_back(AudioName(device));
+                names.push_back(name);
                 CoTaskMemFree(id);
             }
             if (device)
@@ -253,6 +264,25 @@ AudioDevices(EDataFlow flow, std::vector<std::wstring> &ids, std::vector<std::ws
     }
     CoTaskMemFree(preferredId);
     enumerator->Release();
+}
+
+/* Whether the endpoint is active now: a jack that is unplugged takes no choice */
+static bool
+AudioEndpointActive(const std::wstring &id)
+{
+    IMMDeviceEnumerator *enumerator = AudioEnumerator();
+    IMMDevice *device = NULL;
+    DWORD state = 0;
+    bool active = false;
+
+    if (enumerator && SUCCEEDED(enumerator->GetDevice(id.c_str(), &device)))
+    {
+        active = SUCCEEDED(device->GetState(&state)) && state == DEVICE_STATE_ACTIVE;
+        device->Release();
+    }
+    if (enumerator)
+        enumerator->Release();
+    return active;
 }
 
 static IAudioEndpointVolume *
