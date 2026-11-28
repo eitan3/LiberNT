@@ -6,6 +6,7 @@
  */
 
 #include "iwlbe.h"
+#include "iwlboot.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -433,7 +434,9 @@ IwlAllocateRings(
 
     for (Chunk = 0; Chunk < IWL_RB_CHUNKS; Chunk++)
     {
-        if (!IwlAllocDma(Adapter, &Adapter->RxChunks[Chunk], IWL_RB_PER_CHUNK * IWL_RB_SIZE, TRUE))
+        /* The device writes frames into these and the CPU reads them without a flush:
+         * cached memory would hand back stale cache lines */
+        if (!IwlAllocDma(Adapter, &Adapter->RxChunks[Chunk], IWL_RB_PER_CHUNK * IWL_RB_SIZE, FALSE))
             return STATUS_INSUFFICIENT_RESOURCES;
         for (i = 0; i < IWL_RB_PER_CHUNK; i++)
         {
@@ -648,6 +651,127 @@ IwlBuildContextInfo(
     return STATUS_SUCCESS;
 }
 
+/* The adapter's registers behind the bus the boot sequences use. The peripheral
+ * callbacks write the HBUS registers directly: their caller holds NIC access. */
+static
+VOID
+IwlBusWrite32(
+    _In_ PVOID Context,
+    _In_ unsigned int Offset,
+    _In_ unsigned int Value)
+{
+    IwlWrite32((PIWL_ADAPTER)Context, Offset, Value);
+}
+
+static
+unsigned int
+IwlBusRead32(
+    _In_ PVOID Context,
+    _In_ unsigned int Offset)
+{
+    return IwlRead32((PIWL_ADAPTER)Context, Offset);
+}
+
+static
+VOID
+IwlBusWrite8(
+    _In_ PVOID Context,
+    _In_ unsigned int Offset,
+    _In_ unsigned char Value)
+{
+    PIWL_ADAPTER Adapter = Context;
+
+    WRITE_REGISTER_UCHAR((volatile PUCHAR)(Adapter->Registers + Offset), Value);
+}
+
+static
+VOID
+IwlBusWritePrph(
+    _In_ PVOID Context,
+    _In_ unsigned int Address,
+    _In_ unsigned int Value)
+{
+    PIWL_ADAPTER Adapter = Context;
+
+    IwlWrite32(Adapter, HBUS_TARG_PRPH_WADDR, (Address & 0xFFFFFF) | (3UL << 24));
+    IwlWrite32(Adapter, HBUS_TARG_PRPH_WDAT, Value);
+}
+
+static
+unsigned int
+IwlBusReadPrph(
+    _In_ PVOID Context,
+    _In_ unsigned int Address)
+{
+    PIWL_ADAPTER Adapter = Context;
+
+    IwlWrite32(Adapter, HBUS_TARG_PRPH_RADDR, (Address & 0xFFFFFF) | (3UL << 24));
+    return IwlRead32(Adapter, HBUS_TARG_PRPH_RDAT);
+}
+
+static
+int
+IwlBusGrabNicAccess(
+    _In_ PVOID Context)
+{
+    return IwlGrabNicAccess((PIWL_ADAPTER)Context) ? 1 : 0;
+}
+
+static
+VOID
+IwlBusReleaseNicAccess(
+    _In_ PVOID Context)
+{
+    IwlReleaseNicAccess((PIWL_ADAPTER)Context);
+}
+
+static
+VOID
+IwlAdapterBus(
+    _Out_ PIWL_BUS Bus,
+    _In_ PIWL_ADAPTER Adapter)
+{
+    Bus->Context = Adapter;
+    Bus->Write32 = IwlBusWrite32;
+    Bus->Read32 = IwlBusRead32;
+    Bus->Write8 = IwlBusWrite8;
+    Bus->WritePrph = IwlBusWritePrph;
+    Bus->ReadPrph = IwlBusReadPrph;
+    Bus->GrabNicAccess = IwlBusGrabNicAccess;
+    Bus->ReleaseNicAccess = IwlBusReleaseNicAccess;
+}
+
+/* Program the receive engine (iwlboot.h) and read back what it took */
+BOOLEAN
+IwlRxHwInit(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    IWL_BUS Bus;
+    ULONGLONG Free = 0, Used = 0, Status = 0;
+    ULONG DmaCfg = 0, Active = 0;
+
+    IwlAdapterBus(&Bus, Adapter);
+    if (!IwlRxHwProgram(&Bus, IwlDmaAddress(&Adapter->RxFreeBd), IwlDmaAddress(&Adapter->RxUsedBd),
+                        IwlDmaAddress(&Adapter->RxStatus)))
+    {
+        DPRINT1("IWLBE: receive engine not programmed, NIC access timed out\n");
+        return FALSE;
+    }
+
+    if (IwlGrabNicAccess(Adapter))
+    {
+        DmaCfg = IwlBusReadPrph(&Bus, RFH_RXF_DMA_CFG);
+        Active = IwlBusReadPrph(&Bus, RFH_RXF_RXQ_ACTIVE);
+        Free = IwlBusReadPrph64(&Bus, RFH_Q_FRBDCB_BA_LSB(0));
+        Used = IwlBusReadPrph64(&Bus, RFH_Q_URBDCB_BA_LSB(0));
+        Status = IwlBusReadPrph64(&Bus, RFH_Q_URBD_STTS_WPTR_LSB(0));
+        IwlReleaseNicAccess(Adapter);
+    }
+    DPRINT1("IWLBE: rx hw: dma_cfg 0x%08lx active 0x%08lx frbd 0x%016llx urbd 0x%016llx stts 0x%016llx\n",
+            DmaCfg, Active, Free, Used, Status);
+    return TRUE;
+}
+
 NTSTATUS
 IwlKickFirmware(
     _In_ PIWL_ADAPTER Adapter)
@@ -668,12 +792,14 @@ IwlKickFirmware(
             return Status;
     }
 
-    IwlWrite32(Adapter, CSR_INT_COALESCING, IWL_HOST_INT_TIMEOUT_DEF);
     IwlResetRx(Adapter);
     IwlResetTxRing(&Adapter->CmdQueue);
     Adapter->CmdQueue.Id = IWL_CMD_QUEUE;
     Adapter->CmdQueue.Ready = TRUE;
     IwlSetBits(Adapter, CSR_MAC_SHADOW_REG_CTRL, CSR_MAC_SHADOW_ALL);
+
+    /* The receive engine takes the rings and the coalescing default before the firmware does */
+    IwlRxHwInit(Adapter);
 
     IwlFreeFirmwareDram(Adapter);
     IwlFreePnvmDram(Adapter);

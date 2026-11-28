@@ -50,6 +50,35 @@
 #define HBUS_TARG_PRPH_RDAT             0x450
 #define HBUS_TARG_WRPTR                 0x460
 
+/* Receive DMA engine (the host side of the RX queues: the free and used buffer
+ * descriptor rings the firmware's received frames flow through). Register numbers and
+ * field values re-declared from Linux iwlwifi iwl-fh.h (GPL-2.0 OR BSD-3-Clause);
+ * definitions only, no text copied. The per-queue registers step by queue number. */
+#define RFH_Q0_FRBDCB_BA_LSB            0xA08000  /* free ring base, 64-bit */
+#define RFH_Q_FRBDCB_BA_LSB(q)          (RFH_Q0_FRBDCB_BA_LSB + (q) * 8)
+#define RFH_Q0_FRBDCB_WIDX              0xA08080  /* free ring write index */
+#define RFH_Q_FRBDCB_WIDX(q)            (RFH_Q0_FRBDCB_WIDX + (q) * 4)
+#define RFH_Q0_FRBDCB_RIDX              0xA080C0  /* free ring read index */
+#define RFH_Q_FRBDCB_RIDX(q)            (RFH_Q0_FRBDCB_RIDX + (q) * 4)
+#define RFH_Q0_URBDCB_BA_LSB            0xA08100  /* used ring base, 64-bit */
+#define RFH_Q_URBDCB_BA_LSB(q)          (RFH_Q0_URBDCB_BA_LSB + (q) * 8)
+#define RFH_Q0_URBDCB_WIDX              0xA08180  /* used ring write index */
+#define RFH_Q_URBDCB_WIDX(q)            (RFH_Q0_URBDCB_WIDX + (q) * 4)
+#define RFH_Q0_URBD_STTS_WPTR_LSB       0xA08200  /* where the engine posts its write pointer, 64-bit */
+#define RFH_Q_URBD_STTS_WPTR_LSB(q)     (RFH_Q0_URBD_STTS_WPTR_LSB + (q) * 8)
+#define RFH_RXF_DMA_CFG                 0xA09820
+#define RFH_RXF_DMA_RB_SIZE_4K          (0x4 << 16)
+#define RFH_RXF_DMA_RBDCB_SIZE_512      (0x9 << 20)
+#define RFH_RXF_DMA_MIN_RB_4_8          (3 << 24)
+#define RFH_RXF_DMA_DROP_TOO_LARGE      IWL_BIT(26)
+#define RFH_DMA_EN_ENABLE_VAL           IWL_BIT(31)
+#define RFH_RXF_RXQ_ACTIVE              0xA0980C
+#define RFH_GEN_CFG                     0xA09800
+#define RFH_GEN_CFG_SERVICE_DMA_SNOOP   IWL_BIT(0)
+#define RFH_GEN_CFG_RFH_DMA_SNOOP       IWL_BIT(1)
+#define RFH_GEN_CFG_RB_CHUNK_SIZE_128   (1 << 4)
+#define RFH_GEN_CFG_DEFAULT_RXQ_NUM_0   0
+
 #define CSR_HW_IF_CONFIG_NIC_READY      IWL_BIT(22)
 #define CSR_HW_IF_CONFIG_PREPARE        IWL_BIT(27)
 #define CSR_HW_IF_CONFIG_HAP_WAKE       IWL_BIT(19)
