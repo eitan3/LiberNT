@@ -657,7 +657,9 @@ IwlBuildContextInfo(
 }
 
 /* The adapter's registers behind the bus the boot sequences use. The peripheral
- * callbacks write the HBUS registers directly: their caller holds NIC access. */
+ * callbacks write the HBUS registers directly: their caller holds NIC access. They
+ * are reached only through the bus (the inlines of iwlboot.h pass Bus->Context);
+ * the iwlbe.bus_glue host test fails any other use. */
 static
 VOID
 IwlBusWrite32(
@@ -704,7 +706,7 @@ IwlBusWritePrph(
 
 static
 unsigned int
-IwlBusReadPrph(
+IwlBusReadPrphCb(
     _In_ PVOID Context,
     _In_ unsigned int Address)
 {
@@ -741,7 +743,7 @@ IwlAdapterBus(
     Bus->Read32 = IwlBusRead32;
     Bus->Write8 = IwlBusWrite8;
     Bus->WritePrph = IwlBusWritePrph;
-    Bus->ReadPrph = IwlBusReadPrph;
+    Bus->ReadPrph = IwlBusReadPrphCb;
     Bus->GrabNicAccess = IwlBusGrabNicAccess;
     Bus->ReleaseNicAccess = IwlBusReleaseNicAccess;
 }
@@ -765,9 +767,10 @@ IwlRxHwInit(
 
     if (IwlGrabNicAccess(Adapter))
     {
-        /* The register callbacks take the ADAPTER as their context (Bus.Context), not the bus itself */
-        DmaCfg = IwlBusReadPrph(Adapter, RFH_RXF_DMA_CFG);
-        Active = IwlBusReadPrph(Adapter, RFH_RXF_RXQ_ACTIVE);
+        /* Read back through the bus: the callbacks take the context the bus carries (the
+         * adapter), and only the bus may call them (iwlbe.bus_glue) */
+        DmaCfg = IwlBusReadPrph(&Bus, RFH_RXF_DMA_CFG);
+        Active = IwlBusReadPrph(&Bus, RFH_RXF_RXQ_ACTIVE);
         Free = IwlBusReadPrph64(&Bus, RFH_Q_FRBDCB_BA_LSB(0));
         Used = IwlBusReadPrph64(&Bus, RFH_Q_URBDCB_BA_LSB(0));
         Status = IwlBusReadPrph64(&Bus, RFH_Q_URBD_STTS_WPTR_LSB(0));
