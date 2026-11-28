@@ -821,3 +821,4 @@
 #define IDS_AUDIO_FORMAT_DESC           891
 #define IDS_FORMAT_IN_CONTAINER         892
 #define IDS_FORMAT_PLAIN                893
+#define IDS_AUDIO_NOT_CONNECTED         894
