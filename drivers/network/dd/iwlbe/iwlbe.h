@@ -175,6 +175,7 @@ typedef struct _IWL_ADAPTER
     IWL_FIRMWARE Fw;
     IWL_DMA FwDram[IWL_FW_MAX_SECTIONS * 3];
     ULONG FwDramCount;
+    ULONG FwDramImageCount;
     IWL_DMA ImlDma;
     IWL_DMA ContextInfo;
     IWL_DMA PrphInfo;

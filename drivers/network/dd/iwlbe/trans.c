@@ -356,6 +356,23 @@ IwlFreeFirmwareDram(
     for (i = 0; i < Adapter->FwDramCount; i++)
         IwlFreeDma(Adapter, &Adapter->FwDram[i]);
     Adapter->FwDramCount = 0;
+    Adapter->FwDramImageCount = 0;
+    IwlFreeDma(Adapter, &Adapter->ImlDma);
+}
+
+/* At ALIVE the boot ROM has copied the LMAC and UMAC image and the IML; the paging
+ * sections after them are read by the running firmware and stay until the device stops
+ * (pcie/ctxt-info.c iwl_pcie_init_fw_sec keeps dram->paging apart from dram->fw for
+ * this reason; trans-gen2.c iwl_trans_pcie_gen2_fw_alive frees only the latter) */
+static
+VOID
+IwlFreeLoadedImage(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    ULONG i;
+
+    for (i = 0; i < Adapter->FwDramImageCount; i++)
+        IwlFreeDma(Adapter, &Adapter->FwDram[i]);
     IwlFreeDma(Adapter, &Adapter->ImlDma);
 }
 
@@ -612,6 +629,8 @@ IwlBuildContextInfo(
         if (!IwlCopySection(Adapter, &Fw->Sections[Lmac + 1 + i], &UmacAddr[i]))
             return STATUS_INSUFFICIENT_RESOURCES;
     }
+    /* The image entries end here; the paging entries after them outlive ALIVE */
+    Adapter->FwDramImageCount = Adapter->FwDramCount;
     for (i = 0; i < Paging; i++)
     {
         if (!IwlCopySection(Adapter, &Fw->Sections[Lmac + Umac + 2 + i], &PagingAddr[i]))
@@ -825,7 +844,7 @@ VOID
 IwlFirmwareAlive(
     _In_ PIWL_ADAPTER Adapter)
 {
-    IwlFreeFirmwareDram(Adapter);
+    IwlFreeLoadedImage(Adapter);
     Adapter->Loading = FALSE;
     Adapter->FirmwareAlive = TRUE;
     IwlEnableInterrupts(Adapter, CSR_INT_RUNTIME_MASK);
