@@ -40,6 +40,7 @@
 #include "reactos_render_engine.h"
 #include "reactos_wavert.h"
 #include "pcm_sample.h"
+#include "endpoint_props.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 
@@ -908,21 +909,9 @@ static void fill_endpoint_ids(struct get_endpoint_ids_params *params)
 
 static DWORD channel_mask_from_count(WORD channels)
 {
-    switch (channels)
-    {
-        case 1:
-            return KSAUDIO_SPEAKER_MONO;
-        case 2:
-            return KSAUDIO_SPEAKER_STEREO;
-        case 4:
-            return KSAUDIO_SPEAKER_QUAD;
-        case 6:
-            return KSAUDIO_SPEAKER_5POINT1;
-        case 8:
-            return KSAUDIO_SPEAKER_7POINT1;
-        default:
-            return KSAUDIO_SPEAKER_DIRECTOUT;
-    }
+    DWORD mask;
+
+    return endpoint_physical_speakers(channels, &mask) ? mask : KSAUDIO_SPEAKER_DIRECTOUT;
 }
 
 static void set_pcm_format(WAVEFORMATEXTENSIBLE *fmt, DWORD samples_per_sec, WORD bits_per_sample, WORD channels);
@@ -1102,18 +1091,95 @@ static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
     return buffer;
 }
 
+/* The endpoint properties the driver's side answers: devenum.c's devicepath_key and the form
+ * factor and physical speakers of sdk/include/psdk/mmdeviceapi.idl (PKEY_AudioEndpoint_FormFactor,
+ * PKEY_AudioEndpoint_PhysicalSpeakers) from the wave connector the endpoint's pin resolves to, and the
+ * device interface's wave filter path with the "{2}." prefix as Windows 11 reports it */
+
+/* Whether a property key is Key */
+static BOOL is_property_key(const PROPERTYKEY *prop, const PROPERTYKEY *key)
+{
+    return prop->pid == key->pid && IsEqualGUID(&prop->fmtid, &key->fmtid);
+}
+
 static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
 {
+    static const PROPERTYKEY devicepath_key = {
+        {0xb3f8fa53, 0x0004, 0x438e, {0x90, 0x03, 0x51, 0xa4, 0x6e, 0x13, 0x9b, 0xfc}}, 2
+    };
+    static const PROPERTYKEY formfactor_key = {
+        {0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}}, 0
+    };
+    static const PROPERTYKEY speakers_key = {
+        {0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}}, 3
+    };
     static const PROPERTYKEY deviceinterface_key = {
         {0x233164c8, 0x1b2c, 0x4c7d, {0xbc, 0x68, 0xb6, 0x71, 0x68, 0x7a, 0x25, 0x67}}, 1
     };
     static const WCHAR prefix[] = L"{2}.";
+
+    PROPVARIANT *value = params->value;
+    WAVEFORMATEXTENSIBLE format;
     EDataFlow flow;
-    DWORD index;
+    DWORD answer, index;
     WCHAR *path;
+    ULONG pin;
     unsigned int size;
+    HRESULT hr;
 
     assert(params && params->prop && params->value && params->buffer_size);
+
+    if (is_property_key(params->prop, &devicepath_key))
+    {
+        hr = reactos_wave_connector(params->guid, &path, &pin);
+        if (FAILED(hr))
+            return hr;
+        size = (lstrlenW(path) + 1) * sizeof(WCHAR);
+        /* the caller allocates the string's buffer and asks again */
+        if (params->buffer && *params->buffer_size >= size)
+        {
+            memcpy(params->buffer, path, size);
+            value->vt = VT_LPWSTR;
+            value->pwszVal = params->buffer;
+            hr = S_OK;
+        }
+        else
+        {
+            hr = E_NOT_SUFFICIENT_BUFFER;
+        }
+        free(path);
+        *params->buffer_size = size;
+        return hr;
+    }
+
+    if (is_property_key(params->prop, &formfactor_key))
+    {
+        hr = reactos_wave_connector(params->guid, &path, &pin);
+        if (SUCCEEDED(hr))
+        {
+            hr = endpoint_form_factor(path, params->flow, &answer) ? S_OK : E_NOTIMPL;
+            if (hr == S_OK)
+            {
+                value->vt = VT_UI4;
+                value->ulVal = answer;
+            }
+            free(path);
+        }
+        return hr;
+    }
+
+    if (is_property_key(params->prop, &speakers_key))
+    {
+        if (reactos_driver_device_format(params->device, params->flow, &format) &&
+            endpoint_physical_speakers(format.Format.nChannels, &answer))
+        {
+            value->vt = VT_UI4;
+            value->ulVal = answer;
+            return S_OK;
+        }
+        return E_NOTIMPL;
+    }
+
     if (!IsEqualGUID(&params->prop->fmtid, &deviceinterface_key.fmtid) || params->prop->pid != deviceinterface_key.pid ||
         !parse_device_name(params->device, &flow, &index) || is_loopback_device_name(params->device) ||
         flow != params->flow)
@@ -1130,8 +1196,8 @@ static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
     }
     swprintf(params->buffer, size / sizeof(WCHAR), L"%ls%ls", prefix, path);
     free(path);
-    params->value->vt = VT_LPWSTR;
-    params->value->pwszVal = params->buffer;
+    value->vt = VT_LPWSTR;
+    value->pwszVal = params->buffer;
     return S_OK;
 }
 
