@@ -77,6 +77,16 @@ IwlBootGetLe16(
     return (unsigned int)Data[0] | ((unsigned int)Data[1] << 8);
 }
 
+static inline
+void
+IwlBootZero(
+    unsigned char *Data,
+    unsigned int Length)
+{
+    while (Length--)
+        *Data++ = 0;
+}
+
 /* A 64-bit peripheral write is the low dword then the high dword (iwl-fh.h, iwl-prph.h). */
 static inline
 void
@@ -87,6 +97,77 @@ IwlBusWritePrph64(
 {
     Bus->WritePrph(Bus->Context, Address, (unsigned int)Value);
     Bus->WritePrph(Bus->Context, Address + 4, (unsigned int)(Value >> 32));
+}
+
+/*
+ * The peripheral scratch the boot ROM reads (struct iwl_prph_scratch of Linux iwlwifi
+ * fw/api/ctxt-info-v2.h, GPL-2.0 OR BSD-3-Clause; the byte offsets are IWL_PS_* of
+ * iwlhw.h): the version block (the hardware revision as the MAC id, the size in dwords),
+ * the control flags (4 K receive buffers, the multi-queue mode and its 256-byte format),
+ * the free ring address, and the DRAM addresses of the LMAC, UMAC and paging sections.
+ * The caller has copied the sections and passes their addresses in image order.
+ */
+static inline
+void
+IwlBootPrphScratch(
+    unsigned char *Scratch,
+    unsigned int HwRevision,
+    unsigned long long FreeRing,
+    const unsigned long long *Lmac,
+    unsigned int LmacCount,
+    const unsigned long long *Umac,
+    unsigned int UmacCount,
+    const unsigned long long *Paging,
+    unsigned int PagingCount)
+{
+    unsigned int i;
+
+    IwlBootZero(Scratch, IWL_PS_SIZE);
+    IwlBootPutLe16(Scratch + IWL_PS_VERSION, HwRevision & 0xFFFF);
+    IwlBootPutLe16(Scratch + IWL_PS_VERSION + 2, 0);
+    IwlBootPutLe16(Scratch + IWL_PS_VERSION + 4, IWL_PS_SIZE / 4);
+    IwlBootPutLe32(Scratch + IWL_PS_CONTROL,
+                   IWL_PS_RB_SIZE_4K | IWL_PS_MTR_MODE | IWL_PS_MTR_FORMAT_256B);
+    IwlBootPutLe64(Scratch + IWL_PS_RBD, FreeRing);
+    for (i = 0; i < LmacCount && i < IWL_CI_DRAM_ENTRIES; i++)
+        IwlBootPutLe64(Scratch + IWL_PS_DRAM_LMAC + 8 * i, Lmac[i]);
+    for (i = 0; i < UmacCount && i < IWL_CI_DRAM_ENTRIES; i++)
+        IwlBootPutLe64(Scratch + IWL_PS_DRAM_UMAC + 8 * i, Umac[i]);
+    for (i = 0; i < PagingCount && i < IWL_CI_DRAM_ENTRIES; i++)
+        IwlBootPutLe64(Scratch + IWL_PS_DRAM_VIRTUAL + 8 * i, Paging[i]);
+}
+
+/*
+ * The context information the boot ROM reads (struct iwl_context_info_v2 of the same
+ * header; the byte offsets are IWL_CI2_* of iwlhw.h): the peripheral info page and the
+ * scratch, its size without the FSEQ part, the three RX index pointers (the host's head
+ * and the two tails the hardware insists on having), and the command and receive rings.
+ */
+static inline
+void
+IwlBootContextInfo(
+    unsigned char *Info,
+    unsigned long long PrphInfo,
+    unsigned long long PrphScratch,
+    unsigned long long CrHead,
+    unsigned long long TrTail,
+    unsigned long long CrTail,
+    unsigned long long MtrBase,
+    unsigned long long McrBase,
+    unsigned int MtrSize,
+    unsigned int McrSize)
+{
+    IwlBootZero(Info, IWL_CI2_SIZE);
+    IwlBootPutLe64(Info + IWL_CI2_PRPH_INFO, PrphInfo);
+    IwlBootPutLe64(Info + IWL_CI2_CR_HEAD, CrHead);
+    IwlBootPutLe64(Info + IWL_CI2_TR_TAIL, TrTail);
+    IwlBootPutLe64(Info + IWL_CI2_CR_TAIL, CrTail);
+    IwlBootPutLe64(Info + IWL_CI2_MTR_BASE, MtrBase);
+    IwlBootPutLe64(Info + IWL_CI2_MCR_BASE, McrBase);
+    IwlBootPutLe16(Info + IWL_CI2_MTR_SIZE, MtrSize);
+    IwlBootPutLe16(Info + IWL_CI2_MCR_SIZE, McrSize);
+    IwlBootPutLe64(Info + IWL_CI2_PRPH_SCRATCH, PrphScratch);
+    IwlBootPutLe32(Info + IWL_CI2_PRPH_SCRATCH_SIZE, IWL_PS_SIZE_COMMON);
 }
 
 static inline
