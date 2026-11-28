@@ -14,7 +14,9 @@
 /*
  * The register access a sequence needs. The peripheral (PRPH) callbacks run with NIC
  * access already held by the sequence: GrabNicAccess succeeded and ReleaseNicAccess has
- * not run yet. Write8 reaches the one-byte control and status registers.
+ * not run yet. Write8 reaches the one-byte control and status registers. Every callback
+ * takes the context the bus carries, so a sequence reaches the registers only through
+ * the bus (the IwlBus* inlines below), never by calling a callback itself.
  */
 typedef struct _IWL_BUS
 {
@@ -168,6 +170,15 @@ IwlBootContextInfo(
     IwlBootPutLe16(Info + IWL_CI2_MCR_SIZE, McrSize);
     IwlBootPutLe64(Info + IWL_CI2_PRPH_SCRATCH, PrphScratch);
     IwlBootPutLe32(Info + IWL_CI2_PRPH_SCRATCH_SIZE, IWL_PS_SIZE_COMMON);
+}
+
+static inline
+unsigned int
+IwlBusReadPrph(
+    PIWL_BUS Bus,
+    unsigned int Address)
+{
+    return Bus->ReadPrph(Bus->Context, Address);
 }
 
 static inline
