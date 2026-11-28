@@ -746,8 +746,9 @@ IwlRxHwInit(
 
     if (IwlGrabNicAccess(Adapter))
     {
-        DmaCfg = IwlBusReadPrph(&Bus, RFH_RXF_DMA_CFG);
-        Active = IwlBusReadPrph(&Bus, RFH_RXF_RXQ_ACTIVE);
+        /* The register callbacks take the ADAPTER as their context (Bus.Context), not the bus itself */
+        DmaCfg = IwlBusReadPrph(Adapter, RFH_RXF_DMA_CFG);
+        Active = IwlBusReadPrph(Adapter, RFH_RXF_RXQ_ACTIVE);
         Free = IwlBusReadPrph64(&Bus, RFH_Q_FRBDCB_BA_LSB(0));
         Used = IwlBusReadPrph64(&Bus, RFH_Q_URBDCB_BA_LSB(0));
         Status = IwlBusReadPrph64(&Bus, RFH_Q_URBD_STTS_WPTR_LSB(0));
