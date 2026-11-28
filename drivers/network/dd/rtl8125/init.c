@@ -598,9 +598,10 @@ DriverEntry(
     NDIS_STATUS Status;
 
     NdisZeroMemory(&Characteristics, sizeof(Characteristics));
+    /* NDIS 6.1 and later refuse a revision 1 header with NDIS_STATUS_BAD_CHARACTERISTICS. */
     Characteristics.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_DRIVER_CHARACTERISTICS;
-    Characteristics.Header.Revision = NDIS_MINIPORT_DRIVER_CHARACTERISTICS_REVISION_1;
-    Characteristics.Header.Size = NDIS_SIZEOF_MINIPORT_DRIVER_CHARACTERISTICS_REVISION_1;
+    Characteristics.Header.Revision = NDIS_MINIPORT_DRIVER_CHARACTERISTICS_REVISION_2;
+    Characteristics.Header.Size = NDIS_SIZEOF_MINIPORT_DRIVER_CHARACTERISTICS_REVISION_2;
     Characteristics.MajorNdisVersion = NDIS_MINIPORT_MAJOR_VERSION;
     Characteristics.MinorNdisVersion = NDIS_MINIPORT_MINOR_VERSION;
     Characteristics.MajorDriverVersion = RT25_DRIVER_VERSION >> 8;
@@ -623,6 +624,10 @@ DriverEntry(
     Status = NdisMRegisterMiniportDriver(DriverObject, RegistryPath, NULL, &Characteristics, &Rt25DriverHandle);
     if (Status != NDIS_STATUS_SUCCESS)
         DPRINT1("RTL8125: NdisMRegisterMiniportDriver failed 0x%08lx\n", Status);
+    else
+        DPRINT1("RTL8125: registered with NDIS %lu.%02lu, characteristics header revision %lu\n",
+                (ULONG)Characteristics.MajorNdisVersion, (ULONG)Characteristics.MinorNdisVersion,
+                (ULONG)Characteristics.Header.Revision);
 
     return Status;
 }
