@@ -786,8 +786,12 @@ IwlKickFirmware(
     Adapter->CmdQueue.Ready = TRUE;
     IwlSetBits(Adapter, CSR_MAC_SHADOW_REG_CTRL, CSR_MAC_SHADOW_ALL);
 
-    /* The receive engine takes the rings and the coalescing default before the firmware does */
+    /* The receive engine takes the rings and the coalescing default before the firmware does,
+     * and the device learns of the posted buffers before it starts: the ALIVE notification
+     * itself needs a free buffer (pcie/rx.c iwl_pcie_rx_init writes the write pointer right
+     * after the engine init) */
     IwlRxHwInit(Adapter);
+    IwlRestockRx(Adapter);
 
     IwlFreeFirmwareDram(Adapter);
     IwlFreePnvmDram(Adapter);
