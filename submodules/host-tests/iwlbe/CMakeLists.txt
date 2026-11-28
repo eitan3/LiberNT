@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     iwlbe boot builders and register sequences on a fake bus
+# PURPOSE:     iwlbe boot builders and register sequences on a fake bus, and the bus glue guard
 # COPYRIGHT:   Copyright 2026 The LiberNT contributors
 
 set(IWLBE_DIR ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/iwlbe)
@@ -23,3 +23,12 @@ target_compile_definitions(iwlbe_fwparse PRIVATE
     IWL_UCODE_IMAGE="${IWLBE_DIR}/fw/iwlwifi-gl-c0-fm-c0-c109.ucode")
 target_compile_options(iwlbe_fwparse PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.fwparse COMMAND iwlbe_fwparse)
+
+# the driver's register callbacks are reached only through the bus: the fake bus above
+# ignores its context and cannot see a direct call with the wrong one
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME iwlbe.bus_glue
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/bus-glue-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
