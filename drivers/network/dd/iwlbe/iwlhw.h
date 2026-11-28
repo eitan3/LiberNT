@@ -9,7 +9,27 @@
 
 #define IWL_BIT(n)                      (1UL << (n))
 
-/* Control and status registers (BAR0) */
+/*
+ * Sources of the definitions below (LICENSING.md rule 7: interfaces and data formats dictated
+ * by function, re-declared from the Linux iwlwifi headers named per block; every one of them
+ * is "GPL-2.0 OR BSD-3-Clause"; definitions only, no text copied):
+ *   iwl-csr.h        the control and status registers of BAR0 and their bits
+ *   iwl-prph.h       the peripheral (PRPH) registers reached through the HBUS window
+ *   iwl-fh.h         the receive DMA engine (RFH)
+ *   fw/file.h        the firmware image's TLV types and separators
+ *   fw/api/ctxt-info-v2.h, fw/api/ctxt-info.h
+ *                    the peripheral scratch and the context information the boot ROM reads
+ *   fw/api/cmdhdr.h, commands.h, config.h, system.h, mac-cfg.h, phy-ctxt.h, scan.h, tx.h, rx.h,
+ *   power.h, datapath.h, nvm-reg.h, binding.h, coex.h, reg.h
+ *                    the command groups, the command ids and the command and notification layouts
+ *   fw/api/alive.h   the ALIVE notification
+ */
+
+/* Control and status registers (BAR0): iwl-csr.h. CSR_GIO shares 0x03C with CSR_MAC_ADDR1_STRAP
+ * and CSR_CTXT_INFO_BOOT_CTRL is CSR_HW_IF_CONFIG (the context info v2 boot control bit).
+ * The four CSR_MAC_ADDR_* names are not in iwl-csr.h, which calls 0x030 CSR_EEPROM_GP and
+ * 0x034 CSR_OTP_GP_REG and takes the station address from the NVM/OTP data instead: their
+ * source is unverified. */
 #define CSR_HW_IF_CONFIG                0x000
 #define CSR_INT_COALESCING              0x004
 #define CSR_INT                         0x008
@@ -44,6 +64,8 @@
 #define CSR_DBG_LINK_PWR_MGMT           0x250
 #define CSR_CTXT_INFO_BOOT_CTRL         0x000
 
+/* The HBUS window onto the peripherals: iwl-csr.h (HBUS_TARG_*). A peripheral address goes out
+ * as (address & 0x00FFFFFF) | (3 << 24), the AX210-and-later encoding of pcie/trans.c. */
 #define HBUS_TARG_PRPH_WADDR            0x444
 #define HBUS_TARG_PRPH_RADDR            0x448
 #define HBUS_TARG_PRPH_WDAT             0x44C
@@ -79,6 +101,10 @@
 #define RFH_GEN_CFG_RB_CHUNK_SIZE_128   (1 << 4)
 #define RFH_GEN_CFG_DEFAULT_RXQ_NUM_0   0
 
+/* Bits of the registers above: iwl-csr.h (CSR_HW_IF_CONFIG_REG_*, CSR_RESET_LINK_PWR_MGMT_DISABLED,
+ * CSR_MBOX_SET_REG_OS_ALIVE, CSR_GIO_*, CSR_DBG_HPET_MEM_REG_VAL, CSR_FUNC_SCRATCH_INIT_VALUE) and
+ * fw/api/ctxt-info-v2.h (CSR_AUTO_FUNC_BOOT_ENA). NIC_READY is the reference's PCI_OWN_SET bit
+ * (the ownership handshake), PREPARE its WAKE_ME bit. */
 #define CSR_HW_IF_CONFIG_NIC_READY      IWL_BIT(22)
 #define CSR_HW_IF_CONFIG_PREPARE        IWL_BIT(27)
 #define CSR_HW_IF_CONFIG_HAP_WAKE       IWL_BIT(19)
@@ -91,6 +117,9 @@
 #define CSR_FUNC_SCRATCH_INIT           0x01010101
 #define CSR_MAC_SHADOW_ALL              0x800FFFFF
 
+/* GP_CNTRL: iwl-csr.h. The BZ-family bits (MAC_INIT, ROM_START, MAC_STATUS, BZ_MAC_ACCESS_REQ,
+ * SW_RESET) are the ones the reference uses for this family; RFKILL set means the radio is on
+ * (the reference's iwl_is_rfkill_set inverts it). */
 #define CSR_GP_CNTRL_MAC_CLOCK_READY    IWL_BIT(0)
 #define CSR_GP_CNTRL_INIT_DONE          IWL_BIT(2)
 #define CSR_GP_CNTRL_BZ_MAC_INIT        IWL_BIT(6)
@@ -100,6 +129,8 @@
 #define CSR_GP_CNTRL_RFKILL             IWL_BIT(27)
 #define CSR_GP_CNTRL_BZ_SW_RESET        IWL_BIT(31)
 
+/* CSR_UCODE_DRV_GP1 bits (iwl-csr.h: CSR_UCODE_DRV_GP1_BIT_MAC_SLEEP, _CMD_BLOCKED) and the
+ * interrupt causes (iwl-csr.h CSR_INT_BIT_*): ALIVE is bit 0, SW_ERR bit 25, HW_ERR bit 29. */
 #define CSR_UCODE_SW_BIT_RFKILL         IWL_BIT(1)
 #define CSR_UCODE_DRV_GP1_CMD_BLOCKED   IWL_BIT(2)
 
@@ -122,6 +153,10 @@
 #define CSR_FH_INT_RX_MASK              (IWL_BIT(30) | IWL_BIT(17) | IWL_BIT(16))
 #define IWL_HOST_INT_TIMEOUT_DEF        0x40
 
+/* The hardware revision and radio id decode: iwl-csr.h (CSR_HW_REV_TYPE at :310, CSR_HW_RF_ID_TYPE_FM
+ * at :367) and iwl-config.h (IWL_CFG_MAC_TYPE_GL 0x47 at :477, IWL_CFG_RF_TYPE_FM 0x112 at :490).
+ * CSR_HW_REV_STEP is this driver's own reading of bits 2-3: the reference keeps the step and dash
+ * together in CSR_HW_REV_STEP_DASH (bits 0-3) and never derives the firmware name from them. */
 #define CSR_HW_REV_TYPE(v)              (((v) & 0xFFF0) >> 4)
 #define CSR_HW_REV_STEP(v)              (((v) & 0x000C) >> 2)
 #define CSR_HW_RFID_TYPE(v)             (((v) & 0x0FFF000) >> 12)
@@ -129,7 +164,10 @@
 #define IWL_MAC_TYPE_GL                 0x47
 #define IWL_RF_TYPE_FM                  0x112
 
-/* Peripheral (PRPH) registers reached through HBUS_TARG_PRPH_* */
+/* Peripheral (PRPH) registers reached through HBUS_TARG_PRPH_*: iwl-prph.h (UREG_CHICK and its
+ * MSI bit, UREG_DOORBELL_TO_ISR6 and its PNVM bit, UMAG_SB_CPU_1/2_STATUS). IWL_UMAC_PRPH_OFFSET is
+ * the GL family's umac_prph_offset, which the reference adds through iwl_trans_read_umac_prph
+ * (iwl-trans.h:1033-1036); every UMAC peripheral below is addressed with it. */
 #define IWL_UMAC_PRPH_OFFSET            0x300000
 #define UREG_CHICK                      0xA05C00
 #define UREG_CHICK_MSI_ENABLE           IWL_BIT(24)
@@ -145,7 +183,13 @@
 #define UMAG_SB_CPU_1_STATUS            0xA038C0
 #define UMAG_SB_CPU_2_STATUS            0xA038C4
 
-/* Firmware file */
+/* Firmware file: the image magic (fw/file.h: IWL_TLV_UCODE_MAGIC 0x0a4c5749), the TLV type numbers
+ * IWL_TLV_* (fw/file.h: MEM_DESC 7, FLAGS 18, SEC_RT 19, DEF_CALIB 22, PHY_SKU 23, NUM_OF_CPU 27,
+ * ENABLED_CAPABILITIES 30, PAGING 32, CMD_VERSIONS 48, IML 52, HW_TYPE 58, PNVM_VERSION 62,
+ * PNVM_SKU 64, PNVM_DATA 74) and the two section separators (fw/file.h:586-587); the fragmented
+ * PNVM capability bit (fw/file.h:483) and the 64 DRAM map entries of a memory descriptor
+ * (iwl-trans.h:470). The TLV start offset (88), the PNVM skip marker and the PHY chain positions
+ * were not verified against a header in this pass. */
 #define IWL_UCODE_MAGIC                 0x0A4C5749
 #define IWL_UCODE_TLV_START             88
 #define IWL_TLV_SEC_RT                  19
@@ -173,6 +217,16 @@
 #define IWL_FW_MAX_SECTIONS             64
 #define IWL_PNVM_MAX_CHUNKS             64
 
+/* The boot structures as byte offsets, verified against the reference layouts:
+ *  - the peripheral scratch (IWL_PS_*): struct iwl_prph_scratch_ctrl_cfg and iwl_prph_scratch of
+ *    fw/api/ctxt-info-v2.h — version 0, control 8, pnvm 16, hwm 32, rbd 48, reduce_power 60, step 76,
+ *    fseq_override 84, step_analog 88, dram 124; the DRAM map (fw/api/ctxt-info.h,
+ *    iwl_context_info_dram_nonfseq) is umac_img[64], lmac_img[64], virtual_img[64], followed by
+ *    IWL_NUM_DRAM_FSEQ_ENTRIES (8) fseq entries; the control flags are the reference's
+ *    IWL_PRPH_SCRATCH_RB_SIZE_4K, _MTR_MODE, _MTR_FORMAT with IWL_PRPH_MTR_FORMAT_256B;
+ *  - the context information (IWL_CI2_*): struct iwl_context_info_v2 of fw/api/ctxt-info-v2.h —
+ *    prph_info 8, cr_head 16, tr_tail 24, cr_tail 32, mtr_base 52, mcr_base 60, mtr_size 68,
+ *    mcr_size 70, prph_scratch 88, prph_scratch_size 96, 104 bytes in all. */
 /* Context information handed to the boot ROM (gen3 layout) */
 #define IWL_CI_DRAM_ENTRIES             64
 #define IWL_CI_FSEQ_ENTRIES             8
@@ -228,7 +282,18 @@
 #define IWL_SEQ_RX_FRAME                0x8000
 #define IWL_RX_QUEUE_WRPTR(q)           (((ULONG)(q) + 512) << 16)
 
-/* Command groups and identifiers */
+/* Command groups and identifiers, verified against the reference enums: the groups are
+ * fw/api/commands.h (LEGACY_GROUP 0x0, LONG_GROUP 0x1, SYSTEM_GROUP 0x2, MAC_CONF_GROUP 0x3,
+ * DATA_PATH_GROUP 0x5, REGULATORY_AND_NVM_GROUP 0xc); the legacy ids are its iwl_legacy_cmds
+ * (UCODE_ALIVE_NTFY 0x1, INIT_COMPLETE_NOTIF 0x4, PHY_CONTEXT_CMD 0x8, SCAN_COMPLETE_UMAC 0xf,
+ * TX_CMD 0x1c, PHY_CONFIGURATION_CMD 0x6a, POWER_TABLE_CMD 0x77, TX_ANT_CONFIGURATION_CMD 0x98,
+ * BT_CONFIG 0x9b, SCAN_ITERATION_COMPLETE_UMAC 0xb5, MCC_UPDATE_CMD 0xc8); the LONG group's
+ * SCAN_CFG_CMD 0xc and the MAC_CONF group's SCAN_REQ_UMAC 0xd; the SYSTEM group's
+ * SOC_CONFIGURATION_CMD 0x1 and INIT_EXTENDED_CFG_CMD 0x3; the MAC_CONF group of
+ * fw/api/mac-cfg.h (SESSION_PROTECTION_CMD 0x5, MAC_CONFIG_CMD 0x8, LINK_CONFIG_CMD 0x9,
+ * STA_CONFIG_CMD 0xA, MISSED_BEACONS_NOTIF 0xF6, SESSION_PROTECTION_NOTIF 0xFB); the DATA_PATH
+ * group's SCD_QUEUE_CONFIG_CMD 0x17 (fw/api/datapath.h); PNVM_INIT_COMPLETE_NTFY 0xFE of
+ * fw/api/nvm-reg.h. IWL_CMD_RX_MPDU 0xC1 and IWL_CMD_STA_REMOVE 0x0C were not checked in this pass. */
 #define IWL_GRP_LEGACY                  0x0
 #define IWL_GRP_LONG                    0x1
 #define IWL_GRP_SYSTEM                  0x2
@@ -268,6 +333,11 @@
 #define IWL_CMD_QUEUE_SIZE              128
 #define IWL_CMD_SEQ(q, i)               ((USHORT)((((q) & 0x1F) << 8) | ((i) & 0xFF)))
 
+/* ALIVE: the status value is IWL_ALIVE_STATUS_OK of fw/api/alive.h; the size and the SKU id
+ * offset of the response are this driver's reading of struct iwl_alive_resp and were not
+ * verified against the header in this pass. The command structure offsets further down
+ * (PHY_CONFIGURATION, MAC_CONFIG, LINK_CONFIG, PHY_CONTEXT, STA_CONFIG, SESSION_PROTECTION,
+ * SCD_QUEUE_CONFIG, the TX command, the RX MPDU and SCAN_REQ_UMAC) are likewise uncited. */
 #define IWL_ALIVE_STATUS_OK             0xCAFE
 #define IWL_ALIVE_SIZE                  152
 #define IWL_ALIVE_SKU_ID                108
