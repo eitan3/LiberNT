@@ -18,6 +18,13 @@ target_include_directories(ndis_rtl8125 PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/driv
 target_compile_options(ndis_rtl8125 PRIVATE -Wall -Wextra)
 add_test(NAME ndis.rtl8125 COMMAND ndis_rtl8125)
 
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ndis.miniport_characteristics
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/miniport-characteristics-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+
 add_executable(afd_sendwindow afd/sendwindow-test.c
     ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/sendwindow.c)
 target_include_directories(afd_sendwindow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/afd)
