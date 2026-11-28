@@ -23,6 +23,7 @@
 
 static unsigned char *Image;
 static ULONG ImageLength;
+static NTSTATUS Status;
 
 static void PutLe32(unsigned char *Data, ULONG Value)
 {
@@ -35,6 +36,7 @@ static void PutLe32(unsigned char *Data, ULONG Value)
 static void LoadImage(void)
 {
     FILE *File = fopen(IWL_UCODE_IMAGE, "rb");
+    size_t Read;
 
     assert(File != NULL);
     fseek(File, 0, SEEK_END);
@@ -42,7 +44,8 @@ static void LoadImage(void)
     fseek(File, 0, SEEK_SET);
     Image = malloc(ImageLength);
     assert(Image != NULL);
-    assert(fread(Image, 1, ImageLength, File) == ImageLength);
+    Read = fread(Image, 1, ImageLength, File);
+    assert(Read == ImageLength);
     fclose(File);
 }
 
@@ -66,7 +69,8 @@ static void TestInTreeImage(void)
     memset(&Fw, 0, sizeof(Fw));
     Fw.File = Image;
     Fw.FileLength = ImageLength;
-    assert(IwlParseFirmware(&Fw) == STATUS_SUCCESS);
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS);
 
     /* the header, the counts a first boot on real hardware printed, and the image's own facts */
     assert(Fw.Version == 109);
@@ -125,9 +129,12 @@ static void TestPnvmOfTheImage(void)
     assert(Chunks[1].Data - Image == 0x1b39d4 + 1720 + 8 + 4);
 
     /* another SKU, or another radio, gives nothing */
-    assert(IwlParsePnvm(Image + 0x1b39d4, 295636, Other, 0x47, 0x112, Chunks) == 0);
-    assert(IwlParsePnvm(Image + 0x1b39d4, 295636, Sku, 0x47, 0x113, Chunks) == 0);
-    assert(IwlParsePnvm(Image + 0x1b39d4, 295636, Sku, 0x46, 0x112, Chunks) == 0);
+    Count = IwlParsePnvm(Image + 0x1b39d4, 295636, Other, 0x47, 0x112, Chunks);
+    assert(Count == 0);
+    Count = IwlParsePnvm(Image + 0x1b39d4, 295636, Sku, 0x47, 0x113, Chunks);
+    assert(Count == 0);
+    Count = IwlParsePnvm(Image + 0x1b39d4, 295636, Sku, 0x46, 0x112, Chunks);
+    assert(Count == 0);
     for (i = 0; i < IWL_PNVM_MAX_CHUNKS; i++) assert(Chunks[i].Length == 0 || Chunks[i].Length > 4);
 
     /* the tenth SKU of the container is found too: the scan goes on past the earlier ones */
@@ -168,8 +175,10 @@ static void TestPnvmSyntheticContainer(void)
     assert(Count == 1);
     assert(Chunks[0].Length == 8 && Chunks[0].Offset == 0xDEADBEEF);
     assert(memcmp(Chunks[0].Data, "CHUNK001", 8) == 0);
-    assert(IwlParsePnvm(Container, sizeof(Container), Other, 0x47, 0x112, Chunks) == 0); /* the third word differs */
-    assert(IwlParsePnvm(Container, sizeof(Container), Sku, 0x47, 0x113, Chunks) == 0);
+    Count = IwlParsePnvm(Container, sizeof(Container), Other, 0x47, 0x112, Chunks);
+    assert(Count == 0);                                           /* the third word differs */
+    Count = IwlParsePnvm(Container, sizeof(Container), Sku, 0x47, 0x113, Chunks);
+    assert(Count == 0);
     printf("pnvm: a synthetic container: three SKU words, the offset word kept, a skipped chunk dropped\n");
 }
 
@@ -183,10 +192,12 @@ static void TestRulesWithSyntheticImages(void)
     /* a bad magic is refused */
     memset(Small, 0, sizeof(Small));
     Fw.File = Small; Fw.FileLength = sizeof(Small);
-    assert(IwlParseFirmware(&Fw) == STATUS_INVALID_IMAGE_FORMAT);
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_INVALID_IMAGE_FORMAT);
     /* a file shorter than the header is refused */
     Fw.FileLength = IWL_UCODE_TLV_START - 1;
-    assert(IwlParseFirmware(&Fw) == STATUS_INVALID_IMAGE_FORMAT);
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_INVALID_IMAGE_FORMAT);
 
     /* a TLV whose length runs past the file is refused, even with a valid IML before it */
     memset(Small, 0, sizeof(Small));
@@ -198,7 +209,8 @@ static void TestRulesWithSyntheticImages(void)
     PutLe32(Small + 100, IWL_TLV_SEC_RT);                     /* the IML's 2 bytes pad to 4 */
     PutLe32(Small + 104, 40);                                 /* 8 + 40 > 120 - 108 */
     PutLe32(Small + 108, 0);
-    assert(IwlParseFirmware(&Fw) == STATUS_INVALID_IMAGE_FORMAT);
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_INVALID_IMAGE_FORMAT);
 
     /* a section without an IML is refused */
     memset(Small, 0, sizeof(Small));
@@ -206,7 +218,8 @@ static void TestRulesWithSyntheticImages(void)
     PutLe32(Small + IWL_UCODE_TLV_START, IWL_TLV_SEC_RT);
     PutLe32(Small + IWL_UCODE_TLV_START + 4, 4);
     PutLe32(Small + IWL_UCODE_TLV_START + 8, 0);
-    assert(IwlParseFirmware(&Fw) == STATUS_INVALID_IMAGE_FORMAT);
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_INVALID_IMAGE_FORMAT);
 
     /* alignment: a 1-byte section payload is padded to 4 before the next TLV */
     memset(Small, 0, sizeof(Small));
@@ -232,7 +245,8 @@ static void TestRulesWithSyntheticImages(void)
     PutLe32(Small + Offset + 4, 8);
     PutLe32(Small + Offset + 8, 99);
     PutLe32(Small + Offset + 12, 1);
-    assert(IwlParseFirmware(&Fw) == STATUS_SUCCESS);
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS);
     assert(Fw.SectionCount == 1 && Fw.Sections[0].Offset == 0x1234 && Fw.Sections[0].Length == 1);
     assert(Fw.Sections[0].Data[0] == 0x5A);
     assert(Fw.ImlLength == 2 && Fw.Iml[0] == 0x06 && Fw.Iml[1] == 0x50);
