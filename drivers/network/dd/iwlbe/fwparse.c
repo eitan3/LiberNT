@@ -5,7 +5,9 @@
  * COPYRIGHT:   Copyright 2026 The LiberNT contributors
  */
 
-#include "iwlbe.h"
+#include <ntddk.h>
+#include "iwlhw.h"
+#include "iwlfw.h"
 
 static
 ULONG

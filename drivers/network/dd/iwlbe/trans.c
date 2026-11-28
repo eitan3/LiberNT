@@ -589,10 +589,8 @@ IwlBuildContextInfo(
     _In_ PIWL_ADAPTER Adapter)
 {
     const IWL_FIRMWARE *Fw = &Adapter->Fw;
-    PUCHAR Scratch = Adapter->PrphScratch.Va;
-    PUCHAR Info = Adapter->ContextInfo.Va;
+    ULONGLONG LmacAddr[IWL_CI_DRAM_ENTRIES], UmacAddr[IWL_CI_DRAM_ENTRIES], PagingAddr[IWL_CI_DRAM_ENTRIES];
     ULONG Lmac, Umac, Paging, i;
-    ULONGLONG Address;
 
     Lmac = IwlCountSections(Fw, 0);
     Umac = IwlCountSections(Fw, Lmac + 1);
@@ -604,44 +602,32 @@ IwlBuildContextInfo(
         return STATUS_INVALID_IMAGE_FORMAT;
     }
 
-    RtlZeroMemory(Scratch, Adapter->PrphScratch.Length);
-    IwlPutLe16(Scratch + IWL_PS_VERSION, Adapter->HwRev & 0xFFFF);
-    IwlPutLe16(Scratch + IWL_PS_VERSION + 2, 0);
-    IwlPutLe16(Scratch + IWL_PS_VERSION + 4, IWL_PS_SIZE / 4);
-    IwlPutLe32(Scratch + IWL_PS_CONTROL, IWL_PS_RB_SIZE_4K | IWL_PS_MTR_MODE | IWL_PS_MTR_FORMAT_256B);
-    IwlPutLe64(Scratch + IWL_PS_RBD, IwlDmaAddress(&Adapter->RxFreeBd));
-
     for (i = 0; i < Lmac; i++)
     {
-        if (!IwlCopySection(Adapter, &Fw->Sections[i], &Address))
+        if (!IwlCopySection(Adapter, &Fw->Sections[i], &LmacAddr[i]))
             return STATUS_INSUFFICIENT_RESOURCES;
-        IwlPutLe64(Scratch + IWL_PS_DRAM_LMAC + 8 * i, Address);
     }
     for (i = 0; i < Umac; i++)
     {
-        if (!IwlCopySection(Adapter, &Fw->Sections[Lmac + 1 + i], &Address))
+        if (!IwlCopySection(Adapter, &Fw->Sections[Lmac + 1 + i], &UmacAddr[i]))
             return STATUS_INSUFFICIENT_RESOURCES;
-        IwlPutLe64(Scratch + IWL_PS_DRAM_UMAC + 8 * i, Address);
     }
     for (i = 0; i < Paging; i++)
     {
-        if (!IwlCopySection(Adapter, &Fw->Sections[Lmac + Umac + 2 + i], &Address))
+        if (!IwlCopySection(Adapter, &Fw->Sections[Lmac + Umac + 2 + i], &PagingAddr[i]))
             return STATUS_INSUFFICIENT_RESOURCES;
-        IwlPutLe64(Scratch + IWL_PS_DRAM_VIRTUAL + 8 * i, Address);
     }
 
     RtlZeroMemory(Adapter->PrphInfo.Va, Adapter->PrphInfo.Length);
-    RtlZeroMemory(Info, Adapter->ContextInfo.Length);
-    IwlPutLe64(Info + IWL_CI2_PRPH_INFO, IwlDmaAddress(&Adapter->PrphInfo));
-    IwlPutLe64(Info + IWL_CI2_PRPH_SCRATCH, IwlDmaAddress(&Adapter->PrphScratch));
-    IwlPutLe32(Info + IWL_CI2_PRPH_SCRATCH_SIZE, IWL_PS_SIZE_COMMON);
-    IwlPutLe64(Info + IWL_CI2_CR_HEAD, IwlDmaAddress(&Adapter->RxStatus));
-    IwlPutLe64(Info + IWL_CI2_TR_TAIL, IwlDmaAddress(&Adapter->PrphInfo) + PAGE_SIZE / 2);
-    IwlPutLe64(Info + IWL_CI2_CR_TAIL, IwlDmaAddress(&Adapter->PrphInfo) + 3 * PAGE_SIZE / 4);
-    IwlPutLe64(Info + IWL_CI2_MTR_BASE, IwlDmaAddress(&Adapter->CmdQueue.Tfds));
-    IwlPutLe64(Info + IWL_CI2_MCR_BASE, IwlDmaAddress(&Adapter->RxUsedBd));
-    IwlPutLe16(Info + IWL_CI2_MTR_SIZE, IwlLog2(IWL_CMD_QUEUE_SIZE) - 3);
-    IwlPutLe16(Info + IWL_CI2_MCR_SIZE, IwlLog2(IWL_RX_RING_SIZE));
+    IwlBootPrphScratch(Adapter->PrphScratch.Va, Adapter->HwRev, IwlDmaAddress(&Adapter->RxFreeBd),
+                       LmacAddr, Lmac, UmacAddr, Umac, PagingAddr, Paging);
+    IwlBootContextInfo(Adapter->ContextInfo.Va,
+                       IwlDmaAddress(&Adapter->PrphInfo), IwlDmaAddress(&Adapter->PrphScratch),
+                       IwlDmaAddress(&Adapter->RxStatus),
+                       IwlDmaAddress(&Adapter->PrphInfo) + PAGE_SIZE / 2,
+                       IwlDmaAddress(&Adapter->PrphInfo) + 3 * PAGE_SIZE / 4,
+                       IwlDmaAddress(&Adapter->CmdQueue.Tfds), IwlDmaAddress(&Adapter->RxUsedBd),
+                       IwlLog2(IWL_CMD_QUEUE_SIZE) - 3, IwlLog2(IWL_RX_RING_SIZE));
 
     if (!IwlAllocDma(Adapter, &Adapter->ImlDma, Fw->ImlLength, FALSE))
         return STATUS_INSUFFICIENT_RESOURCES;
