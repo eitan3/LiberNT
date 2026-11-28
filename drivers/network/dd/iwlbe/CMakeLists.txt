@@ -21,7 +21,8 @@ list(APPEND SOURCE
     oid.c
     iwlbe.h
     iwlfw.h
-    iwlhw.h)
+    iwlhw.h
+    iwlboot.h)
 
 include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
 
