@@ -161,11 +161,16 @@ IwlWaitAlive(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    /* Where the boot stands shortly after the ROM start, whether or not ALIVE has come */
+    IwlSleep(IWL_BOOT_STATE_DELAY_MS);
+    IwlLogBootState(Adapter, "300 ms");
+
     Status = IwlWaitNotification(Adapter, IWL_ALIVE_TIMEOUT_MS);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("IWLBE: no ALIVE from firmware (0x%08lx), CPU1 0x%08lx CPU2 0x%08lx\n", Status,
-                IwlReadPrph(Adapter, UMAG_SB_CPU_1_STATUS), IwlReadPrph(Adapter, UMAG_SB_CPU_2_STATUS));
+        Adapter->Loading = FALSE;
+        DPRINT1("IWLBE: no ALIVE from firmware (0x%08lx)\n", Status);
+        IwlLogBootState(Adapter, "no ALIVE");
         return Status;
     }
 

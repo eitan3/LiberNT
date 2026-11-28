@@ -379,6 +379,7 @@ IwlStopDevice(
 
     Adapter->FirmwareAlive = FALSE;
     Adapter->DeviceEnabled = FALSE;
+    Adapter->Loading = FALSE;
     IwlDisableInterrupts(Adapter);
     Adapter->IntMask = 0;
     IwlClearBits(Adapter, CSR_GP_CNTRL, CSR_GP_CNTRL_BZ_MAC_INIT);
@@ -692,6 +693,12 @@ IwlKickFirmware(
     IwlSetBits(Adapter, CSR_CTXT_INFO_BOOT_CTRL, CSR_AUTO_FUNC_BOOT_ENA);
 
     IwlWrite32(Adapter, CSR_FUNC_SCRATCH, CSR_FUNC_SCRATCH_INIT);
+
+    Adapter->LastLoadCauses = 0;
+    InterlockedExchange(&Adapter->LoadTraceLines, 0);
+    Adapter->KickTick.QuadPart = KeQueryInterruptTime();
+    Adapter->Loading = TRUE;
+    KeMemoryBarrier();
     IwlSetBits(Adapter, CSR_GP_CNTRL, CSR_GP_CNTRL_BZ_ROM_START);
     return STATUS_SUCCESS;
 }
@@ -701,6 +708,7 @@ IwlFirmwareAlive(
     _In_ PIWL_ADAPTER Adapter)
 {
     IwlFreeFirmwareDram(Adapter);
+    Adapter->Loading = FALSE;
     Adapter->FirmwareAlive = TRUE;
     IwlEnableInterrupts(Adapter, CSR_INT_RUNTIME_MASK);
 }
@@ -1262,11 +1270,36 @@ IwlReportError(
         return;
 
     Adapter->FirmwareDead = TRUE;
-    DPRINT1("IWLBE: firmware error, causes 0x%08lx GP_CNTRL 0x%08lx CPU1 0x%08lx CPU2 0x%08lx\n",
-            Causes, IwlRead32(Adapter, CSR_GP_CNTRL),
-            IwlReadPrph(Adapter, UMAG_SB_CPU_1_STATUS), IwlReadPrph(Adapter, UMAG_SB_CPU_2_STATUS));
+    Adapter->Loading = FALSE;
+    DPRINT1("IWLBE: firmware error, causes 0x%08lx GP_CNTRL 0x%08lx\n",
+            Causes, IwlRead32(Adapter, CSR_GP_CNTRL));
+    IwlLogBootState(Adapter, "error");
     KeSetEvent(&Adapter->CommandDone, IO_NETWORK_INCREMENT, FALSE);
     KeSetEvent(&Adapter->NotifEvent, IO_NETWORK_INCREMENT, FALSE);
+}
+
+/* The secure boot CPU status is a UMAC peripheral: the reference driver reads it through
+ * its UMAC accessor, which adds the 0x300000 offset; without it the read lands elsewhere. */
+VOID
+IwlLogBootState(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ PCSTR Reason)
+{
+    ULONG Stage = 0, Ipc = 0, Sleep = 0;
+
+    if (Adapter->PrphInfo.Va)
+    {
+        Stage = IwlLe32((PUCHAR)Adapter->PrphInfo.Va + IWL_PI_BOOT_STAGE);
+        Ipc = IwlLe32((PUCHAR)Adapter->PrphInfo.Va + IWL_PI_IPC_STATUS);
+        Sleep = IwlLe32((PUCHAR)Adapter->PrphInfo.Va + IWL_PI_SLEEP_NOTIF);
+    }
+    DPRINT1("IWLBE: boot state (%s): secboot1 0x%08lx secboot2 0x%08lx stage 0x%08lx "
+            "ipc 0x%08lx sleep 0x%08lx iml_resp 0x%08lx ucode_load 0x%08lx\n",
+            Reason,
+            IwlReadPrph(Adapter, UMAG_SB_CPU_1_STATUS + IWL_UMAC_PRPH_OFFSET),
+            IwlReadPrph(Adapter, UMAG_SB_CPU_2_STATUS + IWL_UMAC_PRPH_OFFSET),
+            Stage, Ipc, Sleep, IwlRead32(Adapter, CSR_IML_RESP_ADDR),
+            IwlReadPrph(Adapter, UREG_UCODE_LOAD_STATUS + IWL_UMAC_PRPH_OFFSET));
 }
 
 static
@@ -1276,7 +1309,7 @@ IwlWorkerThread(
     _In_ PVOID Context)
 {
     PIWL_ADAPTER Adapter = Context;
-    LARGE_INTEGER Timeout;
+    LARGE_INTEGER Timeout, Now;
     ULONG Causes, Polled, Fh;
 
     Timeout.QuadPart = -(LONGLONG)IWL_WORKER_POLL_MS * 10000;
@@ -1290,6 +1323,7 @@ IwlWorkerThread(
         if (Adapter->Registers && Adapter->DeviceEnabled)
         {
             Polled = IwlRead32(Adapter, CSR_INT);
+            Fh = 0;
             if (Polled && Polled != 0xFFFFFFFF)
             {
                 Fh = IwlRead32(Adapter, CSR_FH_INT_STATUS);
@@ -1300,6 +1334,20 @@ IwlWorkerThread(
             else if (Polled == 0xFFFFFFFF)
             {
                 Causes |= CSR_INT_BIT_HW_ERR;
+            }
+
+            /* While the firmware boots, one line per new interrupt cause set, bounded */
+            if (Adapter->Loading && Causes && Causes != Adapter->LastLoadCauses)
+            {
+                Adapter->LastLoadCauses = Causes;
+                if (InterlockedIncrement(&Adapter->LoadTraceLines) <= IWL_LOAD_TRACE_MAX)
+                {
+                    Now.QuadPart = KeQueryInterruptTime();
+                    DPRINT1("IWLBE: load: int 0x%08lx fh 0x%08lx cr_tail %lu gp1 0x%08lx %lu ms\n",
+                            Causes, Fh, IwlLe16(Adapter->RxStatus.Va) & 0xFFF,
+                            IwlRead32(Adapter, CSR_UCODE_DRV_GP1),
+                            (ULONG)((Now.QuadPart - Adapter->KickTick.QuadPart) / 10000));
+                }
             }
 
             if (Causes & CSR_INT_BIT_ALIVE)

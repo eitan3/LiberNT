@@ -37,6 +37,8 @@
 #define CSR_CTXT_INFO_ADDR              0x118
 #define CSR_IML_DATA_ADDR               0x120
 #define CSR_IML_SIZE_ADDR               0x128
+/* The ROM's answer to the image load; re-declared from Linux iwlwifi fw/api/ctxt-info-v2.h (GPL-2.0 OR BSD-3-Clause) */
+#define CSR_IML_RESP_ADDR               0x12C
 #define CSR_MAC_SHADOW_REG_CTRL         0x0A8
 #define CSR_DBG_HPET_MEM                0x240
 #define CSR_DBG_LINK_PWR_MGMT           0x250
@@ -104,6 +106,13 @@
 #define UREG_CHICK_MSI_ENABLE           IWL_BIT(24)
 #define UREG_DOORBELL_TO_ISR6           0xA05C04
 #define UREG_DOORBELL_TO_ISR6_PNVM      IWL_BIT(20)
+/* UREG_UCODE_LOAD_STATUS: the boot progress the ROM/IML mirrors; re-declared from Linux iwlwifi
+ * iwl-prph.h (GPL-2.0 OR BSD-3-Clause). The prph info mirrors (the page whose address the context
+ * information carries) are struct iwl_prph_info of fw/api/ctxt-info-v2.h (GPL-2.0 OR BSD-3-Clause). */
+#define UREG_UCODE_LOAD_STATUS          0xA05C40
+#define IWL_PI_BOOT_STAGE               0
+#define IWL_PI_IPC_STATUS               4
+#define IWL_PI_SLEEP_NOTIF              8
 #define UMAG_SB_CPU_1_STATUS            0xA038C0
 #define UMAG_SB_CPU_2_STATUS            0xA038C4
 

@@ -47,6 +47,8 @@
 #define IWL_CMD_TIMEOUT_MS              2000
 #define IWL_ALIVE_TIMEOUT_MS            2000
 #define IWL_INIT_TIMEOUT_MS             2000
+#define IWL_BOOT_STATE_DELAY_MS         300
+#define IWL_LOAD_TRACE_MAX              40
 #define IWL_NOTIF_MAX                   256
 #define IWL_CMD_BUFFERS                 2
 #define IWL_CMD_BUFFER_SIZE             4096
@@ -164,6 +166,10 @@ typedef struct _IWL_ADAPTER
     volatile BOOLEAN FirmwareDead;
     volatile LONG PendingCauses;
     ULONG IntMask;
+    LARGE_INTEGER KickTick;
+    volatile BOOLEAN Loading;
+    volatile LONG LoadTraceLines;
+    ULONG LastLoadCauses;
 
     IWL_FIRMWARE Fw;
     IWL_DMA FwDram[IWL_FW_MAX_SECTIONS * 3];
@@ -515,6 +521,11 @@ IwlFreeRings(
 NTSTATUS
 IwlKickFirmware(
     _In_ PIWL_ADAPTER Adapter);
+
+VOID
+IwlLogBootState(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ PCSTR Reason);
 
 VOID
 IwlFirmwareAlive(
