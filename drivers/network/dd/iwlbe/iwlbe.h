@@ -159,6 +159,7 @@ typedef struct _IWL_ADAPTER
     NDIS_PHYSICAL_ADDRESS RegisterPhysical;
     ULONG RegisterLength;
     BOOLEAN HasInterrupt;
+    ULONG MsiMessages;
     ULONG HwRev;
     ULONG HwRfId;
     volatile BOOLEAN DeviceEnabled;
