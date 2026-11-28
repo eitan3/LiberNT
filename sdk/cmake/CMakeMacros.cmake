@@ -409,15 +409,13 @@ endif()
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
     function(concatenate_files _output _file1)
-        file(TO_NATIVE_PATH "${_output}" _real_output)
-        file(TO_NATIVE_PATH "${_file1}" _file_list)
+        set(_file_list "$<SHELL_PATH:${_file1}>")
         foreach(_file ${ARGN})
-            file(TO_NATIVE_PATH "${_file}" _real_file)
-            set(_file_list "${_file_list} + ${_real_file}")
+            set(_file_list "${_file_list} + $<SHELL_PATH:${_file}>")
         endforeach()
         add_custom_command(
             OUTPUT ${_output}
-            COMMAND cmd.exe /C "copy /Y /B ${_file_list} ${_real_output} > nul"
+            COMMAND cmd.exe /C "copy /Y /B ${_file_list} $<SHELL_PATH:${_output}> > nul"
             DEPENDS ${_file1} ${ARGN})
     endfunction()
 else()
@@ -492,6 +490,7 @@ function(add_kernel_ubsan TARGET)
     if(ENABLE_KERNEL_UBSAN)
         target_compile_options(${TARGET} PRIVATE
             "$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=shift,integer-divide-by-zero,signed-integer-overflow,bounds,bool,enum,vla-bound,builtin,float-cast-overflow,nonnull-attribute,returns-nonnull-attribute,pointer-overflow;-fno-autolink>")
+        target_compile_definitions(${TARGET} PRIVATE KERNEL_UBSAN)
         if(KERNEL_UBSAN_NULL)
             target_compile_options(${TARGET} PRIVATE
                 "$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=null;-fno-autolink>")
