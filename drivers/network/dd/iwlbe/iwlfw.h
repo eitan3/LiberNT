@@ -7,6 +7,9 @@
 
 #pragma once
 
+/* The driver's own record of a firmware image: not an interface, the file's TLV stream is
+ * (iwlhw.h's IWL_TLV_* numbers, fw/file.h). A section is a run of the file's bytes with the
+ * offset word the image puts before it; the CPU and paging separators are sections too. */
 typedef struct _IWL_SECTION
 {
     ULONG Offset;
