@@ -15,6 +15,7 @@
 #include "iwlhw.h"
 #include "iwlfw.h"
 #include "iwldisc.h"
+#include "iwlcap.h"
 
 #define IWL_TAG                         'lwIB'
 

@@ -17,6 +17,8 @@ C_ASSERT(IWL_DISC_PENDING == (ULONG)NDIS_STATUS_PENDING);
 C_ASSERT(IWL_DISC_FAILURE == (ULONG)NDIS_STATUS_FAILURE);
 C_ASSERT(IWL_DISC_INVALID_STATE == (ULONG)NDIS_STATUS_INVALID_STATE);
 
+/* OID_DOT11_EXTSTA_CAPABILITY, in windot11.h's field order (iwlcap.h). */
+static const ULONG IwlExtStaCapabilitySizes[] = { IWL_EXTSTA_CAPABILITY_SIZES };
 
 NDIS_OID IwlSupportedOids[] =
 {
@@ -51,6 +53,7 @@ NDIS_OID IwlSupportedOids[] =
     OID_DOT11_MPDU_MAX_LENGTH,
     OID_DOT11_OPERATION_MODE_CAPABILITY,
     OID_DOT11_CURRENT_OPERATION_MODE,
+    OID_DOT11_EXTSTA_CAPABILITY,
     OID_DOT11_CURRENT_PACKET_FILTER,
     OID_DOT11_CURRENT_PHY_TYPE,
     OID_DOT11_SUPPORTED_PHY_TYPES,
@@ -194,6 +197,29 @@ IwlDot11Query(
             RtlZeroMemory(&Mode, sizeof(Mode));
             Mode.uCurrentOpMode = Adapter->OperationMode;
             return IwlQueryBuffer(Request, &Mode, sizeof(Mode));
+        }
+
+        case OID_DOT11_EXTSTA_CAPABILITY:
+        {
+            DOT11_EXTSTA_CAPABILITY Capability;
+            const ULONG *Sizes = IwlExtStaCapabilitySizes;
+
+            RtlZeroMemory(&Capability, sizeof(Capability));
+            Capability.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+            Capability.Header.Revision = DOT11_EXTSTA_CAPABILITY_REVISION_1;
+            Capability.Header.Size = sizeof(Capability);
+            C_ASSERT(RTL_NUMBER_OF(IwlExtStaCapabilitySizes) == 10);
+            Capability.uScanSSIDListSize = Sizes[0];
+            Capability.uDesiredBSSIDListSize = Sizes[1];
+            Capability.uDesiredSSIDListSize = Sizes[2];
+            Capability.uExcludedMacAddressListSize = Sizes[3];
+            Capability.uPrivacyExemptionListSize = Sizes[4];
+            Capability.uKeyMappingTableSize = Sizes[5];
+            Capability.uDefaultKeyTableSize = Sizes[6];
+            Capability.uWEPKeyValueMaxLength = Sizes[7];
+            Capability.uPMKIDCacheSize = Sizes[8];
+            Capability.uMaxNumPerSTADefaultKeyTables = Sizes[9];
+            return IwlQueryBuffer(Request, &Capability, sizeof(Capability));
         }
 
 
@@ -933,6 +959,37 @@ IwlOidMethod(
         case OID_DOT11_DISCONNECT_REQUEST:
             return IwlSetDisconnectRequest(Adapter, Request);
 
+        case OID_DOT11_RESET_REQUEST:
+        {
+            PDOT11_RESET_REQUEST Reset = Request->DATA.METHOD_INFORMATION.InformationBuffer;
+            PDOT11_STATUS_INDICATION Confirm = Request->DATA.METHOD_INFORMATION.InformationBuffer;
+
+            /* nwifi (msm.c NwifiMsmReturnLowerToInit) reads DOT11_STATUS_INDICATION back
+             * from the request buffer and takes ndisStatus as the reset's outcome. */
+            if (Request->DATA.METHOD_INFORMATION.InputBufferLength < sizeof(DOT11_RESET_REQUEST))
+            {
+                Request->DATA.METHOD_INFORMATION.BytesNeeded = sizeof(DOT11_RESET_REQUEST);
+                return NDIS_STATUS_INVALID_LENGTH;
+            }
+            if (Request->DATA.METHOD_INFORMATION.OutputBufferLength < sizeof(DOT11_STATUS_INDICATION))
+            {
+                Request->DATA.METHOD_INFORMATION.BytesNeeded = sizeof(DOT11_STATUS_INDICATION);
+                return NDIS_STATUS_BUFFER_OVERFLOW;
+            }
+
+            NdisAcquireSpinLock(&Adapter->Lock);
+            Adapter->HaveDesiredSsid = FALSE;
+            Adapter->HaveDesiredBssid = FALSE;
+            NdisReleaseSpinLock(&Adapter->Lock);
+            IwlQueueCommand(Adapter, IwlCommandDisconnect);
+
+            DPRINT1("IWLBE: reset request type %lu -> INIT\n", Reset->dot11ResetType);
+            Request->DATA.METHOD_INFORMATION.BytesRead = sizeof(DOT11_RESET_REQUEST);
+            Confirm->uStatusType = DOT11_STATUS_RESET_CONFIRM;
+            Confirm->ndisStatus = NDIS_STATUS_SUCCESS;
+            Request->DATA.METHOD_INFORMATION.BytesWritten = sizeof(DOT11_STATUS_INDICATION);
+            return NDIS_STATUS_SUCCESS;
+        }
 
         default:
             return NDIS_STATUS_NOT_SUPPORTED;
