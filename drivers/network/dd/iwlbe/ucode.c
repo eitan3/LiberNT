@@ -267,6 +267,9 @@ IwlLoadPnvm(
     Status = IwlWaitNotification(Adapter, IWL_PNVM_TIMEOUT_MS);
     if (!NT_SUCCESS(Status))
         DPRINT1("IWLBE: PNVM was not accepted 0x%08lx\n", Status);
+    else
+        DPRINT1("IWLBE: PNVM accepted, %ld frames so far\n",
+                InterlockedCompareExchange(&Adapter->RxFrameLines, 0, 0));
     return Status;
 }
 
