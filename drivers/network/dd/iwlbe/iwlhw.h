@@ -155,7 +155,11 @@
                                          CSR_INT_BIT_WAKEUP | CSR_INT_BIT_RESET_DONE | CSR_INT_BIT_ALIVE | \
                                          CSR_INT_BIT_RX_PERIODIC | CSR_INT_BIT_CT_KILL)
 #define CSR_INT_LOAD_MASK               (CSR_INT_BIT_ALIVE | CSR_INT_BIT_FH_RX)
-#define CSR_FH_INT_RX_MASK              (IWL_BIT(30) | IWL_BIT(17) | IWL_BIT(16))
+/* CSR_FH_INT_STATUS receive channels (iwl-csr.h:223-224): RX_CHNL1 bit 17, RX_CHNL0 bit 16; the
+ * receive mask adds the high-priority bit 30 (iwl-csr.h:222, 228-230) */
+#define CSR_FH_INT_BIT_RX_CHNL1         IWL_BIT(17)
+#define CSR_FH_INT_BIT_RX_CHNL0         IWL_BIT(16)
+#define CSR_FH_INT_RX_MASK              (IWL_BIT(30) | CSR_FH_INT_BIT_RX_CHNL1 | CSR_FH_INT_BIT_RX_CHNL0)
 #define IWL_HOST_INT_TIMEOUT_DEF        0x40
 
 /* The hardware revision and radio id decode: iwl-csr.h (CSR_HW_REV_TYPE at :310, CSR_HW_RF_ID_TYPE_FM
