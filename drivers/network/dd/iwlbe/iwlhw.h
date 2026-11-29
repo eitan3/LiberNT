@@ -592,6 +592,9 @@
 #define IWL_LINK_MODIFY_PROTECT         IWL_BIT(2)
 #define IWL_LINK_MODIFY_QOS             IWL_BIT(3)
 #define IWL_LINK_MODIFY_BEACON          IWL_BIT(4)
+#define IWL_LINK_MODIFY_BSS_COLOR_DIS   IWL_BIT(6)   /* fw/api/mac-cfg.h:523 LINK_CONTEXT_MODIFY_BSS_COLOR_DISABLE:
+                                                      * in LINK_CONTEXT_MODIFY_ALL, which the reference sends
+                                                      * after the association without the active flag (mvm/mac80211.c:3845) */
 
 /* PHY_CONTEXT, 32 bytes: struct iwl_phy_context_cmd of fw/api/phy-ctxt.h:141-171, the layout of
  * _VER_3 to _VER_7 (the image declares 6): id_and_color 0, action 4, ci 8 (struct
