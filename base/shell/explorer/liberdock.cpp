@@ -21,9 +21,8 @@ using namespace LiberUI;
 #define LIBER_TRAY_PAD_X     8
 #define LIBER_TRAY_GAP       2
 #define LIBER_TRAY_SHADOW    0x59000000
-#define LIBER_DOCK_FIXED_CELLS 2
+#define LIBER_DOCK_FIXED_CELLS 1
 #define LIBER_CELL_START     (-1)
-#define LIBER_CELL_SEARCH    (-2)
 #define LIBER_TIMER_CLOCK    1
 #define LIBER_TIMER_REFRESH  2
 #define LIBER_TIMER_BACKDROP 3
@@ -142,14 +141,11 @@ protected:
         float lift = (float)LiberDock_HopOffset(m_Hop.Value(context.Now));
         if (m_Index == LIBER_CELL_START)
             PaintLogo(context, rc, (capsule ? 30.0f : (float)m_Metrics->Icon * 0.84f) * scale);
-        else
+        else if (m_Icon)
         {
-            float size = (m_Index == LIBER_CELL_SEARCH ? (capsule ? 24.0f : 20.0f) : (float)m_Metrics->Icon) * scale;
+            float size = (float)m_Metrics->Icon * scale;
             RectF icon = { rc.X + (rc.Width - size) / 2, rc.Y + (rc.Height - size) / 2 - lift, size, size };
-            if (m_Index == LIBER_CELL_SEARCH)
-                context.Painter.Icon(L"search_24_regular", icon, tokens.Color(LIBER_COLOR_TEXT1));
-            else if (m_Icon)
-                context.Painter.Image(m_Icon, icon);
+            context.Painter.Image(m_Icon, icon);
         }
 
         if (capsule && m_Running)
@@ -901,9 +897,6 @@ void CLiberDock::Refresh()
     m_Cells[0] = new CDockCell(this, LIBER_CELL_START, &m_Metrics);
     m_Cells[0]->Set(NULL, FALSE, LiberStart_IsOpen(), 0, L"Start");
     m_DockRoot->AddChild(m_Cells[0]);
-    m_Cells[1] = new CDockCell(this, LIBER_CELL_SEARCH, &m_Metrics);
-    m_Cells[1]->Set(NULL, FALSE, FALSE, 0, L"Search");
-    m_DockRoot->AddChild(m_Cells[1]);
     for (UINT i = 0; i < m_Count; i++)
     {
         CDockCell *cell = new CDockCell(this, (int)i, &m_Metrics);
@@ -1161,7 +1154,7 @@ void CLiberDock::ShowPreview()
 
 void CLiberDock::OnCellClick(int index, const RECT &bounds)
 {
-    if (index == LIBER_CELL_START || index == LIBER_CELL_SEARCH)
+    if (index == LIBER_CELL_START)
     {
         RECT rc = ScreenRect(m_DockSurface, bounds);
         LiberStart_Toggle(&rc);

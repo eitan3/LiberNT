@@ -505,8 +505,8 @@ static void TestCellRect()
 
     LiberDock_CellRect(&dock, 96, &g_Capsule, LIBER_DOCK_PAD_X, 0, &cell);
     CheckRect(cell, 408, 1018, 456, 1066, "the Start cell");
-    LiberDock_CellRect(&dock, 96, &g_Capsule, LIBER_DOCK_PAD_X, 2, &cell);
-    CheckRect(cell, 508, 1018, 556, 1066, "the first app cell follows Start and Search");
+    LiberDock_CellRect(&dock, 96, &g_Capsule, LIBER_DOCK_PAD_X, 1, &cell);
+    CheckRect(cell, 458, 1018, 506, 1066, "the first app cell follows Start");
     LiberDock_CellRect(&dock, 96, &g_Capsule, LIBER_DOCK_PAD_X, 4, &cell);
     ok(cell.right == dock.right - LIBER_DOCK_PAD_X, "the last cell ends at the dock padding: %ld\n", cell.right);
     ok(cell.bottom == dock.bottom - LIBER_DOCK_PAD_Y, "cells are centred vertically: %ld\n", cell.bottom);
