@@ -37,6 +37,13 @@ C_ASSERT(IWL_CMD_HEADER_GROUP(IWL_GRP_DATA_PATH) == 5 && IWL_CMD_HEADER_GROUP(IW
 C_ASSERT(IWL_ALIVE_SIZE == 152);
 C_ASSERT(IWL_ALIVE_STATUS_OK == 0xCAFE);
 C_ASSERT(IWL_ALIVE_SKU_ID == 4 + 2 * 48 + 16);
+/* the error-table addresses the driver records at ALIVE (iwlhw.h): error_event_table_ptr at 16 in
+ * each struct iwl_lmac_alive (alive.h:42, :52-60), error_info_addr at 8 in struct iwl_umac_alive
+ * (alive.h:64, :68-72), masked of FW_ADDR_CACHE_CONTROL (fw/img.h:127) */
+C_ASSERT(IWL_ALIVE_LMAC1_ERR_TABLE == 4 + 16);
+C_ASSERT(IWL_ALIVE_LMAC2_ERR_TABLE == 4 + 48 + 16);
+C_ASSERT(IWL_ALIVE_UMAC_ERR_TABLE == 4 + 2 * 48 + 8);
+C_ASSERT(IWL_FW_ADDR_CACHE_CONTROL == 0xC0000000);
 
 /* The commands the driver sends, at the command versions the image declares (its TLV 48), against
  * the reference structs of exactly those versions: sizes and the offsets the driver writes. */

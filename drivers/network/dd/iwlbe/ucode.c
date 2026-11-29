@@ -210,6 +210,7 @@ IwlWaitAlive(
     }
 
     AliveStatus = IwlLe16(Adapter->NotifData);
+    IwlNoteAliveErrorTables(Adapter);
     if (Adapter->NotifLength < IWL_ALIVE_SKU_ID + 12 || AliveStatus != IWL_ALIVE_STATUS_OK)
     {
         DPRINT1("IWLBE: firmware reported ALIVE status 0x%04x (%lu bytes)\n", AliveStatus, Adapter->NotifLength);
