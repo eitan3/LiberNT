@@ -43,8 +43,10 @@ VWifiInitFakeBssList(
     IN PVWIFI_ADAPTER Adapter)
 {
     PVWIFI_FAKE_BSS Bss;
+    ULONG i;
 
     Adapter->BssCount = 0;
+    Adapter->ScanSsid.uSSIDLength = 0;
 
     /* "ReactOS-Open": an open infrastructure AP on channel 1. */
     Bss = &Adapter->Bss[Adapter->BssCount++];
@@ -136,6 +138,28 @@ VWifiInitFakeBssList(
     Bss->RoamAfterConnect = TRUE;
     Bss->RoamFails = TRUE;
 
+    /* "HiddenNet": a hidden WPA2-PSK AP.  Its beacons carry an empty SSID IE and only a probe
+     * request naming it is answered, so the name is the fixture's alone; it is out of range until
+     * the IHV vendor command puts it on the air (OID_DOT11_NIC_SPECIFIC_EXTENSION). */
+    Bss = &Adapter->Bss[Adapter->BssCount++];
+    Bss->Bssid[0] = 0x02; Bss->Bssid[1] = 0x11; Bss->Bssid[2] = 0x22;
+    Bss->Bssid[3] = 0x33; Bss->Bssid[4] = 0x44; Bss->Bssid[5] = 0xbb;
+    Bss->BssType = dot11_BSS_type_infrastructure;
+    RtlCopyMemory(Bss->Ssid, VWIFI_HIDDEN_SSID, sizeof(VWIFI_HIDDEN_SSID) - 1);
+    Bss->SsidLength = sizeof(VWIFI_HIDDEN_SSID) - 1;
+    Bss->ChannelNumber = 6;
+    Bss->ChCenterFrequency = VWifiChannelToFrequency(6);    /* 2437 MHz */
+    Bss->Rssi = -52;
+    Bss->LinkQuality = 76;
+    Bss->CapabilityInformation = VWIFI_CAP_ESS | VWIFI_CAP_PRIVACY | VWIFI_CAP_SHORT_PREAMBLE;
+    Bss->AuthAlgorithm = DOT11_AUTH_ALGO_RSNA_PSK;
+    Bss->Passphrase = "    cccccccc    ";
+    Bss->Hidden = TRUE;
+    VWifiAuthInitBss(Bss);
+
+    for (i = 0; i < Adapter->BssCount; i++)
+        Adapter->Bss[i].InRange = !Adapter->Bss[i].Hidden;
+
     ASSERT(Adapter->BssCount <= VWIFI_MAX_BSS);
 }
 
@@ -153,13 +177,16 @@ VWifiBuildBeaconIes(
      * 1, 2, 5.5, 11 (basic) + 6, 9, 12, 18 Mbit/s. */
     static const UCHAR Rates[] = { 0x82, 0x84, 0x8B, 0x96, 0x0C, 0x12, 0x18, 0x24 };
     ULONG Offset = 0;
+    /* A hidden AP's beacon names nothing: the SSID IE is present and empty (IEEE 802.11
+     * 7.3.2.1: a zero-length SSID IE in a beacon means an AP that does not broadcast its SSID). */
+    ULONG SsidLength = Bss->Hidden ? 0 : Bss->SsidLength;
 
-    if (Offset + 2 + Bss->SsidLength > BufferLength)
+    if (Offset + 2 + SsidLength > BufferLength)
         return Offset;
     Buffer[Offset++] = VWIFI_IE_SSID;
-    Buffer[Offset++] = (UCHAR)Bss->SsidLength;
-    RtlCopyMemory(&Buffer[Offset], Bss->Ssid, Bss->SsidLength);
-    Offset += Bss->SsidLength;
+    Buffer[Offset++] = (UCHAR)SsidLength;
+    RtlCopyMemory(&Buffer[Offset], Bss->Ssid, SsidLength);
+    Offset += SsidLength;
 
     if (Offset + 2 + sizeof(Rates) > BufferLength)
         return Offset;
@@ -203,9 +230,14 @@ VWifiBuildBssList(
     PUCHAR Cursor;
     ULONG64 Now;
 
-    /* First pass: size the packed payload. */
+    /* First pass: size the packed payload (an out-of-range BSS is not on the air). */
     for (i = 0; i < Adapter->BssCount; i++)
     {
+        if (!Adapter->Bss[i].InRange)
+        {
+            IeLengths[i] = 0;
+            continue;
+        }
         IeLengths[i] = VWifiBuildBeaconIes(&Adapter->Bss[i], IeScratch,
                                            sizeof(IeScratch));
         PayloadSize += FIELD_OFFSET(DOT11_BSS_ENTRY, ucBuffer) + IeLengths[i];
@@ -235,6 +267,9 @@ VWifiBuildBssList(
         PDOT11_BSS_ENTRY Entry = (PDOT11_BSS_ENTRY)Cursor;
         ULONG IeLen = IeLengths[i];
 
+        if (!Src->InRange)
+            continue;
+
         RtlZeroMemory(Entry, FIELD_OFFSET(DOT11_BSS_ENTRY, ucBuffer));
         Entry->uPhyId = 0;
         Entry->PhySpecificInfo.uChCenterFrequency = Src->ChCenterFrequency;
@@ -258,7 +293,9 @@ VWifiBuildBssList(
 }
 
 /* Resolve the desired SSID/BSSID stored from the connect prologue to an index
- * into the fake BSS list, or -1 if no BSS matches. */
+ * into the fake BSS list, or -1 if no BSS matches.  A hidden BSS answers only
+ * a probe request that names it: it is selected by its name, never by a
+ * wildcard connect or a BSSID alone. */
 LONG
 VWifiFindDesiredBss(
     IN PVWIFI_ADAPTER Adapter)
@@ -274,6 +311,9 @@ VWifiFindDesiredBss(
     {
         PVWIFI_FAKE_BSS Bss = &Adapter->Bss[i];
 
+        if (!Bss->InRange)
+            continue;
+
         if (WantSsid)
         {
             if (Adapter->Dot11.DesiredSsid.uSSIDLength != Bss->SsidLength ||
@@ -282,6 +322,17 @@ VWifiFindDesiredBss(
             {
                 continue;
             }
+            if (Bss->Hidden)
+            {
+                DPRINT1("VWIFI: directed probe for '%.*s' -> hidden BSS %02x:%02x:%02x:%02x:%02x:%02x answers\n",
+                        (int)Bss->SsidLength, Bss->Ssid,
+                        Bss->Bssid[0], Bss->Bssid[1], Bss->Bssid[2],
+                        Bss->Bssid[3], Bss->Bssid[4], Bss->Bssid[5]);
+            }
+        }
+        else if (Bss->Hidden)
+        {
+            continue;
         }
 
         if (WantBssid &&
@@ -721,12 +772,42 @@ VWifiEngineWorker(
     {
         case VWifiJobScan:
         {
+            ULONG i;
+            DOT11_SSID ScanSsid;
+
             NdisAcquireSpinLock(&Adapter->Lock);
             if (Adapter->ConnState == VWifiScanning)
                 Adapter->ConnState = VWifiDisconnected;
+            ScanSsid = Adapter->ScanSsid;
             NdisReleaseSpinLock(&Adapter->Lock);
 
-            DPRINT1("VWIFI: scan complete -> SCAN_CONFIRM\n");
+            DPRINT1("VWIFI: scan complete -> SCAN_CONFIRM (%s '%.*s')\n",
+                    ScanSsid.uSSIDLength ? "probing for" : "broadcast",
+                    (int)ScanSsid.uSSIDLength, ScanSsid.ucSSID);
+
+            /* The hidden BSS is in the list of every scan (its beacons carry an
+             * empty SSID IE); it answers a probe request only when the scan names it. */
+            for (i = 0; i < Adapter->BssCount; i++)
+            {
+                PVWIFI_FAKE_BSS Bss = &Adapter->Bss[i];
+
+                if (!Bss->Hidden || !Bss->InRange)
+                    continue;
+                if (ScanSsid.uSSIDLength == Bss->SsidLength &&
+                    RtlCompareMemory(ScanSsid.ucSSID, Bss->Ssid, Bss->SsidLength) == Bss->SsidLength)
+                {
+                    DPRINT1("VWIFI: scan: hidden BSS %02x:%02x:%02x:%02x:%02x:%02x answers the directed probe, its SSID IE stays empty in the list\n",
+                            Bss->Bssid[0], Bss->Bssid[1], Bss->Bssid[2],
+                            Bss->Bssid[3], Bss->Bssid[4], Bss->Bssid[5]);
+                }
+                else
+                {
+                    DPRINT1("VWIFI: scan: hidden BSS %02x:%02x:%02x:%02x:%02x:%02x beacons only (empty SSID IE)\n",
+                            Bss->Bssid[0], Bss->Bssid[1], Bss->Bssid[2],
+                            Bss->Bssid[3], Bss->Bssid[4], Bss->Bssid[5]);
+                }
+            }
+
             VWifiIndicateScanConfirm(Adapter, NDIS_STATUS_SUCCESS);
 
             /* Complete the SCAN_REQUEST that returned NDIS_STATUS_PENDING. */
