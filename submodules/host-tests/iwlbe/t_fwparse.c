@@ -503,6 +503,62 @@ static void TestCmdVersionRules(void)
     printf("cmd version rules: a partial entry dropped, the fields in file order, 99 not declared, the cap held, the MCC header by version\n");
 }
 
+/* the error-table regions the image carries (TLV IWL_TLV_TYPE_REGIONS): the TCM and RCM tables at
+ * the addresses the image declares, as the reference's reader of the same file lists them
+ * (iwl-drv.c iwl_parse_dbg_tlv_assert_tables); the UMAC and LMAC ones come from ALIVE */
+static void TestErrorTableRegions(void)
+{
+    IWL_FIRMWARE Fw;
+    unsigned char Small[IWL_UCODE_TLV_START + 3 * (8 + IWL_REGION_SPECIAL_MEM_END) + 2 * (8 + 4)];
+    ULONG Offset;
+
+    memset(&Fw, 0, sizeof(Fw));
+    Fw.File = Image; Fw.FileLength = ImageLength;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS);
+    assert(Fw.TcmErrorTable[0] == 0x00301400 && Fw.TcmErrorTable[1] == 0x0030e000);
+    assert(Fw.RcmErrorTable[0] == 0x00302400 && Fw.RcmErrorTable[1] == 0x0030f000);
+
+    /* a region built here: the address is base + offset without the cache-control bits, a region of
+     * another type is not an error table, a TLV too short to hold a region is ignored */
+    memset(Small, 0, sizeof(Small));
+    PutLe32(Small + 4, IWL_UCODE_MAGIC);
+    Offset = IWL_UCODE_TLV_START;
+    PutLe32(Small + Offset, IWL_TLV_TYPE_REGIONS);
+    PutLe32(Small + Offset + 4, IWL_REGION_SPECIAL_MEM_END);
+    Small[Offset + 8 + IWL_REGION_TYPE] = IWL_REGION_SPECIAL_DEVICE_MEMORY;
+    Small[Offset + 8 + IWL_REGION_SUB_TYPE] = IWL_REGION_SUB_TCM2_ERROR_TABLE;
+    PutLe32(Small + Offset + 8 + IWL_REGION_SPECIAL_BASE, 0xC0301400);     /* the cache-control bits set */
+    PutLe32(Small + Offset + 8 + IWL_REGION_SPECIAL_OFFSET, 0xcc00);
+    Offset += 8 + IWL_REGION_SPECIAL_MEM_END;
+    PutLe32(Small + Offset, IWL_TLV_TYPE_REGIONS);                        /* a region of another type */
+    PutLe32(Small + Offset + 4, IWL_REGION_SPECIAL_MEM_END);
+    Small[Offset + 8 + IWL_REGION_TYPE] = 9;                              /* DEVICE_MEMORY */
+    Small[Offset + 8 + IWL_REGION_SUB_TYPE] = IWL_REGION_SUB_RCM1_ERROR_TABLE;
+    PutLe32(Small + Offset + 8 + IWL_REGION_SPECIAL_BASE, 0x00302400);
+    Offset += 8 + IWL_REGION_SPECIAL_MEM_END;
+    PutLe32(Small + Offset, IWL_TLV_TYPE_REGIONS);                        /* too short to hold a region */
+    PutLe32(Small + Offset + 4, IWL_REGION_SPECIAL_MEM_END - 1);
+    Small[Offset + 8 + IWL_REGION_TYPE] = IWL_REGION_SPECIAL_DEVICE_MEMORY;
+    Small[Offset + 8 + IWL_REGION_SUB_TYPE] = IWL_REGION_SUB_TCM1_ERROR_TABLE;
+    PutLe32(Small + Offset + 8 + IWL_REGION_SPECIAL_BASE, 0x12345678);
+    Offset += 8 + (((IWL_REGION_SPECIAL_MEM_END - 1) + 3) & ~3UL);
+    PutLe32(Small + Offset, IWL_TLV_IML);
+    PutLe32(Small + Offset + 4, 2);
+    Small[Offset + 8] = 0x06; Small[Offset + 9] = 0x50;
+    Offset += 8 + 4;
+    PutLe32(Small + Offset, IWL_TLV_SEC_RT);
+    PutLe32(Small + Offset + 4, 4);
+    Offset += 8 + 4;
+    memset(&Fw, 0, sizeof(Fw));
+    Fw.File = Small; Fw.FileLength = Offset;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS);
+    assert(Fw.TcmErrorTable[0] == 0 && Fw.TcmErrorTable[1] == 0x0030e000);
+    assert(Fw.RcmErrorTable[0] == 0 && Fw.RcmErrorTable[1] == 0);
+    printf("error tables: tcm 0x00301400/0x0030e000 rcm 0x00302400/0x0030f000 from the file; base+offset masked, other types and short regions ignored\n");
+}
+
 int main(void)
 {
     LoadImage();
@@ -513,7 +569,8 @@ int main(void)
     TestPcTableRules();
     TestCmdVersionsOfTheImage();
     TestCmdVersionRules();
-    printf("iwlbe fwparse: 7 tests passed\n");
+    TestErrorTableRegions();
+    printf("iwlbe fwparse: 8 tests passed\n");
     free(Image);
     return 0;
 }
