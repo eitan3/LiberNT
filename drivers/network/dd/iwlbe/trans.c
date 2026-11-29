@@ -2271,8 +2271,11 @@ IwlDispatchPacket(
     Payload = Packet + 8;
     PayloadLength = Length - 4;
 
-    if (InterlockedCompareExchange(&Adapter->Wait.Armed, 0, 0) &&
-        Group == Adapter->NotifGroup && Command == Adapter->NotifCommand)
+    /* a legacy notification is matched under group 0 and under the long group 1, as the reference's waiter
+     * does (fw/notif-wait.c:44-49: w->cmds[i] == rec_id || DEF_ID(w->cmds[i]) == rec_id) */
+    if (InterlockedCompareExchange(&Adapter->Wait.Armed, 0, 0) && Command == Adapter->NotifCommand &&
+        (Group == Adapter->NotifGroup ||
+         (Adapter->NotifGroup == IWL_GRP_LEGACY && Group == IWL_CMD_HEADER_GROUP(IWL_GRP_LEGACY))))
     {
         Adapter->NotifLength = min(PayloadLength, IWL_NOTIF_MAX);
         RtlCopyMemory(Adapter->NotifData, Payload, Adapter->NotifLength);
