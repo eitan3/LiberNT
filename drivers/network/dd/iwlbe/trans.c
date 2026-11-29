@@ -399,20 +399,22 @@ IwlApmInit(
     }
 
     IwlWritePrph(Adapter, UREG_CHICK + IWL_UMAC_PRPH_OFFSET, UREG_CHICK_MSI_ENABLE);
-    /* the interrupt-mode bit read back right after the write, with the kick still ahead; the load
-     * lines (IwlWorkerThread) read it at every new cause set, telling at which one it disappears.
-     * 0xa5a5a5a5 = the NIC access was not granted */
+    /* the interrupt-mode bit read back right after the write, with the kick still ahead: at the umac
+     * address the write went to and at the raw address without the offset (0xA05C00), under one hold;
+     * the load lines (IwlWorkerThread) read it at every new cause set, telling at which one it
+     * disappears.  0xa5a5a5a5 = the NIC access was not granted */
     {
         IWL_BUS Bus;
-        ULONG Chick = 0xA5A5A5A5;
+        ULONG Chick = 0xA5A5A5A5, ChickRaw = 0xA5A5A5A5;
 
         IwlAdapterBus(&Bus, Adapter);
         if (Bus.GrabNicAccess(Bus.Context))
         {
             Chick = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
+            ChickRaw = IwlBusReadPrph(&Bus, UREG_CHICK);
             Bus.ReleaseNicAccess(Bus.Context);
         }
-        DPRINT1("IWLBE: chick written: 0x%08lx\n", Chick);
+        DPRINT1("IWLBE: chick written: 0x%08lx raw 0x%08lx\n", Chick, ChickRaw);
     }
     /* the interrupt-cause table before the firmware boots (pcie/trans.c:1382) */
     IwlIctReset(Adapter);
