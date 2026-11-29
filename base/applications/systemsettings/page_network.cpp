@@ -562,7 +562,10 @@ AddNetworkProc(HWND dialog, UINT msg, WPARAM wParam, LPARAM lParam)
     return FALSE;
 }
 
-/* A dialog template in memory, as util.cpp's InputFields builds one (dialog units). */
+/* A dialog template in memory, as util.cpp's InputFields builds one (dialog units): after the fixed
+ * header come the menu word (0 = none) and the class word (0 = the dialog class), then the caption,
+ * the point size and the typeface, every string NUL-terminated Unicode as the loader reads it
+ * (user32 windows/dialog.c DIALOG_ParseTemplate32 and DIALOG_GetControl32: strlenW, never a count). */
 class DialogTemplate
 {
 public:
@@ -575,6 +578,8 @@ public:
         Word(0);
         Word(cx);
         Word(cy);
+        Word(0);
+        Word(0);
         String(title);
         Word(9);
         String(L"Segoe UI");
