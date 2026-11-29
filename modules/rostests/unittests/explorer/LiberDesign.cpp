@@ -48,6 +48,9 @@ static void CheckDefaults(const LIBER_DESIGN &design, const char *what)
     ok(design.Widgets == 1, "%s: widgets %lu\n", what, design.Widgets);
     ok(design.Direction == 0, "%s: direction %lu\n", what, design.Direction);
     ok(design.TrayPosition == 0, "%s: tray position %lu\n", what, design.TrayPosition);
+    ok(design.StartColumns == 6 && design.StartRows == 3, "%s: start grid %lux%lu\n", what, design.StartColumns,
+       design.StartRows);
+    ok(design.StartStyle == LIBER_DESIGN_START_LIBER, "%s: start style %lu\n", what, design.StartStyle);
     ok(design.UiFont[0] == 0, "%s: font %ls\n", what, design.UiFont);
 }
 
@@ -70,6 +73,9 @@ static void TestLoad(HKEY key)
     SetDword(key, L"Widgets", 0);
     SetDword(key, L"Direction", 1);
     SetDword(key, L"TrayPosition", 1);
+    SetDword(key, L"StartColumns", 8);
+    SetDword(key, L"StartRows", 5);
+    SetDword(key, L"StartStyle", 1);
     RegSetValueExW(key, L"UiFont", 0, REG_SZ, (const BYTE *)L"Verdana", sizeof(L"Verdana"));
     LiberDesign_Load(key, &design);
     ok(design.Experience == 1 && design.SurfaceTint == 2 && design.Accent == 9 && design.TaskbarStyle == 2 &&
@@ -77,6 +83,14 @@ static void TestLoad(HKEY key)
        design.TrayPosition == 1,
        "stored values are read back\n");
     ok(!wcscmp(design.UiFont, L"Verdana"), "font %ls\n", design.UiFont);
+    ok(design.StartColumns == 8 && design.StartRows == 5 && design.StartStyle == LIBER_DESIGN_START_CLASSIC,
+       "the largest start grid and the classic style are read back\n");
+    SetDword(key, L"StartColumns", 4);
+    SetDword(key, L"StartRows", 2);
+    SetDword(key, L"StartStyle", 0);
+    LiberDesign_Load(key, &design);
+    ok(design.StartColumns == 4 && design.StartRows == 2 && design.StartStyle == LIBER_DESIGN_START_LIBER,
+       "the smallest start grid and the Liber style are read back\n");
 
     SetDword(key, L"Experience", 7);
     SetDword(key, L"SurfaceTint", 3);
@@ -87,6 +101,9 @@ static void TestLoad(HKEY key)
     SetDword(key, L"Widgets", 5);
     SetDword(key, L"Direction", 2);
     SetDword(key, L"TrayPosition", 0xFFFFFFFF);
+    SetDword(key, L"StartColumns", 3);
+    SetDword(key, L"StartRows", 6);
+    SetDword(key, L"StartStyle", 2);
     RegSetValueExW(key, L"UiFont", 0, REG_SZ,
                    (const BYTE *)L"ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJ", sizeof(L"ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJ"));
     LiberDesign_Load(key, &design);
@@ -99,7 +116,16 @@ static void TestLoad(HKEY key)
     ok(design.Widgets == 1, "any nonzero widgets value means on, got %lu\n", design.Widgets);
     ok(design.Direction == 0, "unknown direction means left to right, got %lu\n", design.Direction);
     ok(design.TrayPosition == 0, "unknown tray position means the corner, got %lu\n", design.TrayPosition);
+    ok(design.StartColumns == 6, "too few columns mean the default, got %lu\n", design.StartColumns);
+    ok(design.StartRows == 3, "too many rows mean the default, got %lu\n", design.StartRows);
+    ok(design.StartStyle == LIBER_DESIGN_START_LIBER, "unknown start style means Liber, got %lu\n", design.StartStyle);
     ok(design.UiFont[0] == 0, "a font name longer than a face name is refused, got %ls\n", design.UiFont);
+
+    SetDword(key, L"StartColumns", 9);
+    SetDword(key, L"StartRows", 1);
+    LiberDesign_Load(key, &design);
+    ok(design.StartColumns == 6 && design.StartRows == 3,
+       "a grid just outside the range means the default, got %lux%lu\n", design.StartColumns, design.StartRows);
 
     RegSetValueExW(key, L"Experience", 0, REG_SZ, (const BYTE *)L"1", sizeof(L"1"));
     SetDword(key, L"UiFont", 1);
@@ -142,6 +168,15 @@ static void TestChanges(void)
     pending.TrayPosition = 1;
     ok(LiberDesign_Changes(&stored, &pending) == LIBER_DESIGN_CHANGE_TRAY, "tray position\n");
     pending = stored;
+    pending.StartColumns = 8;
+    ok(LiberDesign_Changes(&stored, &pending) == LIBER_DESIGN_CHANGE_START_COLUMNS, "start columns\n");
+    pending = stored;
+    pending.StartRows = 5;
+    ok(LiberDesign_Changes(&stored, &pending) == LIBER_DESIGN_CHANGE_START_ROWS, "start rows\n");
+    pending = stored;
+    pending.StartStyle = LIBER_DESIGN_START_CLASSIC;
+    ok(LiberDesign_Changes(&stored, &pending) == LIBER_DESIGN_CHANGE_START_STYLE, "start style\n");
+    pending = stored;
     wcscpy(pending.UiFont, L"Verdana");
     ok(LiberDesign_Changes(&stored, &pending) == LIBER_DESIGN_CHANGE_FONT, "font\n");
     wcscpy(stored.UiFont, L"VERDANA");
@@ -169,11 +204,16 @@ static void TestNotifications(void)
         { LIBER_DESIGN_CHANGE_TASKBAR, LIBER_DESIGN_NOTIFY_TASKBAR },
         { LIBER_DESIGN_CHANGE_ALIGNMENT, LIBER_DESIGN_NOTIFY_TASKBAR },
         { LIBER_DESIGN_CHANGE_WIDGETS, LIBER_DESIGN_NOTIFY_WIDGETS },
-        { LIBER_DESIGN_CHANGE_DIRECTION, LIBER_DESIGN_NOTIFY_TASKBAR | LIBER_DESIGN_NOTIFY_WIDGETS },
+        { LIBER_DESIGN_CHANGE_DIRECTION,
+          LIBER_DESIGN_NOTIFY_TASKBAR | LIBER_DESIGN_NOTIFY_WIDGETS | LIBER_DESIGN_NOTIFY_START },
         { LIBER_DESIGN_CHANGE_TRAY, LIBER_DESIGN_NOTIFY_TASKBAR },
+        { LIBER_DESIGN_CHANGE_START_COLUMNS, LIBER_DESIGN_NOTIFY_START },
+        { LIBER_DESIGN_CHANGE_START_ROWS, LIBER_DESIGN_NOTIFY_START },
+        { LIBER_DESIGN_CHANGE_START_STYLE, LIBER_DESIGN_NOTIFY_START },
+        { LIBER_DESIGN_CHANGE_START_COLUMNS | LIBER_DESIGN_CHANGE_START_ROWS, LIBER_DESIGN_NOTIFY_START },
         { LIBER_DESIGN_CHANGE_ALL, LIBER_DESIGN_NOTIFY_EXPERIENCE | LIBER_DESIGN_NOTIFY_COLORS |
                                    LIBER_DESIGN_NOTIFY_TASKBAR | LIBER_DESIGN_NOTIFY_WIDGETS |
-                                   LIBER_DESIGN_NOTIFY_COMPOSITOR },
+                                   LIBER_DESIGN_NOTIFY_COMPOSITOR | LIBER_DESIGN_NOTIFY_START },
     };
 
     for (UINT i = 0; i < _countof(Cases); i++)
@@ -207,7 +247,8 @@ static void TestStore(HKEY key)
     ok(HasValue(key, L"Experience") && HasValue(key, L"UiFont"), "the changed values are written\n");
     ok(!HasValue(key, L"Accent") && !HasValue(key, L"Widgets") && !HasValue(key, L"SurfaceTint") &&
        !HasValue(key, L"TaskbarStyle") && !HasValue(key, L"TaskbarAlignment") && !HasValue(key, L"WallpaperDim") &&
-       !HasValue(key, L"Direction") && !HasValue(key, L"TrayPosition"),
+       !HasValue(key, L"Direction") && !HasValue(key, L"TrayPosition") && !HasValue(key, L"StartColumns") &&
+       !HasValue(key, L"StartRows") && !HasValue(key, L"StartStyle"),
        "the unchanged values are left alone\n");
     LiberDesign_Load(key, &loaded);
     ok(LiberDesign_Changes(&loaded, &pending) == (LIBER_DESIGN_CHANGE_ACCENT | LIBER_DESIGN_CHANGE_WIDGETS),
@@ -215,10 +256,16 @@ static void TestStore(HKEY key)
 
     pending.Direction = 1;
     pending.TrayPosition = 1;
+    pending.StartColumns = 4;
+    pending.StartRows = 5;
+    pending.StartStyle = LIBER_DESIGN_START_CLASSIC;
     ok(LiberDesign_Store(key, &pending, LIBER_DESIGN_CHANGE_ALL) == ERROR_SUCCESS, "store all\n");
     LiberDesign_Load(key, &loaded);
     ok(LiberDesign_Changes(&loaded, &pending) == 0 && loaded.Direction == 1 && loaded.TrayPosition == 1,
        "everything was stored\n");
+    ok(loaded.StartColumns == 4 && loaded.StartRows == 5 && loaded.StartStyle == LIBER_DESIGN_START_CLASSIC,
+       "the start grid and style were stored, got %lux%lu style %lu\n", loaded.StartColumns, loaded.StartRows,
+       loaded.StartStyle);
     pending.UiFont[0] = 0;
     ok(LiberDesign_Store(key, &pending, LIBER_DESIGN_CHANGE_FONT) == ERROR_SUCCESS, "store the default font\n");
     LiberDesign_Load(key, &loaded);
@@ -239,20 +286,26 @@ static void TestRebase(void)
     stored.SurfaceTint = 2;
     stored.TrayPosition = 1;
     pending.Direction = 1;
+    pending.StartColumns = 8;
+    stored.StartRows = 5;
+    stored.StartStyle = LIBER_DESIGN_START_CLASSIC;
     wcscpy(stored.UiFont, L"Tahoma");
     LiberDesign_Rebase(&base, &stored, &pending);
     ok(pending.Experience == 1, "an edited value stays pending\n");
     ok(!wcscmp(pending.UiFont, L"Verdana"), "an edited font stays pending, got %ls\n", pending.UiFont);
     ok(pending.Direction == 1, "an edited direction stays pending\n");
-    ok(pending.Widgets == 0 && pending.SurfaceTint == 2 && pending.TrayPosition == 1,
+    ok(pending.StartColumns == 8, "edited start columns stay pending\n");
+    ok(pending.Widgets == 0 && pending.SurfaceTint == 2 && pending.TrayPosition == 1 && pending.StartRows == 5 &&
+       pending.StartStyle == LIBER_DESIGN_START_CLASSIC,
        "values the page did not edit follow the stored ones\n");
-    ok(LiberDesign_Changes(&stored, &pending) ==
-           (LIBER_DESIGN_CHANGE_EXPERIENCE | LIBER_DESIGN_CHANGE_FONT | LIBER_DESIGN_CHANGE_DIRECTION),
+    ok(LiberDesign_Changes(&stored, &pending) == (LIBER_DESIGN_CHANGE_EXPERIENCE | LIBER_DESIGN_CHANGE_FONT |
+                                                  LIBER_DESIGN_CHANGE_DIRECTION | LIBER_DESIGN_CHANGE_START_COLUMNS),
        "only the edits are pending, got 0x%x\n", LiberDesign_Changes(&stored, &pending));
 
     base = stored;
     stored.Experience = 1;
     stored.Direction = 1;
+    stored.StartColumns = 8;
     LiberDesign_Rebase(&base, &stored, &pending);
     ok(LiberDesign_Changes(&stored, &pending) == LIBER_DESIGN_CHANGE_FONT,
        "an edit that is now stored is no longer pending, got 0x%x\n", LiberDesign_Changes(&stored, &pending));

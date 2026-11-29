@@ -86,6 +86,8 @@ NotifyLiberDesign(UINT notify)
         SendLiberSetting(L"LiberTaskbar");
     if (notify & LIBER_DESIGN_NOTIFY_WIDGETS)
         SendLiberSetting(L"LiberWidgets");
+    if (notify & LIBER_DESIGN_NOTIFY_START)
+        SendLiberSetting(L"LiberStart");
     if (notify & LIBER_DESIGN_NOTIFY_COMPOSITOR)
         NotifyCompositor();
 }
@@ -207,6 +209,38 @@ BuildLiberDesign(PageBuilder &page)
     trays.push_back(Str(IDS_LIBER_TRAY_START));
     page.Choice(Str(IDS_LIBER_TRAY), Str(IDS_LIBER_TRAY_DESC), L"panel_bottom_20_regular", trays,
                 (int)design.TrayPosition, [](int index) { g_LiberPending.TrayPosition = index == 1 ? 1 : 0; });
+
+    std::vector<std::wstring> starts, columns, rows;
+    starts.push_back(Str(IDS_LIBER_START_STYLE_LIBER));
+    starts.push_back(Str(IDS_LIBER_START_STYLE_CLASSIC));
+    page.Choice(Str(IDS_LIBER_START_STYLE), Str(IDS_LIBER_START_STYLE_DESC), L"apps_list_20_regular", starts,
+                (int)design.StartStyle,
+                [](int index)
+                {
+                    g_LiberPending.StartStyle = index == 1 ? LIBER_DESIGN_START_CLASSIC : LIBER_DESIGN_START_LIBER;
+                });
+    for (DWORD count = LIBER_DESIGN_START_COLUMNS_MIN; count <= LIBER_DESIGN_START_COLUMNS_MAX; count++)
+        columns.push_back(Printf(L"%lu", count));
+    for (DWORD count = LIBER_DESIGN_START_ROWS_MIN; count <= LIBER_DESIGN_START_ROWS_MAX; count++)
+        rows.push_back(Printf(L"%lu", count));
+    SettingRow &columnRow = page.Choice(
+        Str(IDS_LIBER_START_COLUMNS), Str(IDS_LIBER_START_COLUMNS_DESC), L"apps_20_regular", columns,
+        (int)(design.StartColumns - LIBER_DESIGN_START_COLUMNS_MIN),
+        [](int index)
+        {
+            if (index >= 0 && index <= LIBER_DESIGN_START_COLUMNS_MAX - LIBER_DESIGN_START_COLUMNS_MIN)
+                g_LiberPending.StartColumns = LIBER_DESIGN_START_COLUMNS_MIN + (DWORD)index;
+        });
+    columnRow.Enabled = design.StartStyle == LIBER_DESIGN_START_LIBER;
+    SettingRow &rowRow = page.Choice(
+        Str(IDS_LIBER_START_ROWS), Str(IDS_LIBER_START_ROWS_DESC), L"apps_20_regular", rows,
+        (int)(design.StartRows - LIBER_DESIGN_START_ROWS_MIN),
+        [](int index)
+        {
+            if (index >= 0 && index <= LIBER_DESIGN_START_ROWS_MAX - LIBER_DESIGN_START_ROWS_MIN)
+                g_LiberPending.StartRows = LIBER_DESIGN_START_ROWS_MIN + (DWORD)index;
+        });
+    rowRow.Enabled = design.StartStyle == LIBER_DESIGN_START_LIBER;
 
     std::vector<std::wstring> dims;
     dims.push_back(Str(IDS_LIBER_DIM_NEUTRAL));
