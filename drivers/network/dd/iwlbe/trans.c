@@ -700,6 +700,7 @@ IwlResetRx(
      * firmware configured the receive engine */
     Adapter->RxRead = 0;
     Adapter->RxWrite = 0;
+    Adapter->RxInvalid = 0;
     Adapter->RxSkipFragment = FALSE;
 }
 
@@ -1303,7 +1304,7 @@ IwlLogRxAlias(
     IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: rx alias ");
     IwlAppendDec(Text, sizeof(Text), &Length, Milliseconds);
     IwlAppendText(Text, sizeof(Text), &Length, " ms: map closed 0x");
-    IwlAppendHex(Text, sizeof(Text), &Length, IwlLe16(Adapter->RxStatus.Va) & 0xFFF, 3);
+    IwlAppendHex(Text, sizeof(Text), &Length, IwlLe16(Adapter->RxStatus.Va), 3);
     IwlAppendText(Text, sizeof(Text), &Length, " used");
     for (i = 0; i < IWL_RX_ALIAS_ENTRIES; i++)
     {
@@ -1439,13 +1440,13 @@ IwlLogRxSample(
      * in that mode (MSIX_FH_INT_CAUSES_Q(0), pcie/rx.c:2324-2333), raw as the first-closed line
      * prints it */
     MsixFh = IwlRead32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD);
-    Closed = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
+    Closed = IwlLe16(Adapter->RxStatus.Va);
     if (!Adapter->RxIntSeen &&
         ((Fh & (CSR_FH_INT_BIT_RX_CHNL0 | CSR_FH_INT_BIT_RX_CHNL1)) || (Int & CSR_INT_BIT_FH_RX) ||
          (MsixFh & MSIX_FH_INT_CAUSES_Q(0))))
     {
         Adapter->RxIntSeen = TRUE;
-        DPRINT1("IWLBE: rx int first %lu ms: int 0x%08lx fh 0x%08lx msix-fh 0x%08lx closed 0x%03lx\n",
+        DPRINT1("IWLBE: rx int first %lu ms: int 0x%08lx fh 0x%08lx msix-fh 0x%08lx closed 0x%04lx\n",
                 Milliseconds, Int, Fh, MsixFh, Closed);
     }
 
@@ -1529,7 +1530,7 @@ IwlLogRxSample(
         Count = 0;
     if (Lines > 1)
     {
-        DPRINT1("IWLBE: rx closed %lu ms: closed 0x%03lx count %lu read 0x%03lx int 0x%08lx fh 0x%08lx\n",
+        DPRINT1("IWLBE: rx closed %lu ms: closed 0x%04lx count %lu read 0x%04lx int 0x%08lx fh 0x%08lx\n",
                 Milliseconds, Closed, Count, Read, Int, Fh);
         return;
     }
@@ -1541,7 +1542,7 @@ IwlLogRxSample(
         Chick = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
         Bus.ReleaseNicAccess(Bus.Context);
     }
-    DPRINT1("IWLBE: rx first closed %lu ms: closed 0x%03lx stts 0x%04lx count %lu read 0x%03lx used 0x%08lx 0x%08lx 0x%08lx 0x%08lx "
+    DPRINT1("IWLBE: rx first closed %lu ms: closed 0x%04lx stts 0x%04lx count %lu read 0x%04lx used 0x%08lx 0x%08lx 0x%08lx 0x%08lx "
             "int 0x%08lx fh 0x%08lx msix-hw 0x%08lx msix-fh 0x%08lx rfh 0x%08lx chick 0x%08lx msi-bit24 %s isr %lu dpc %lu\n",
             Milliseconds, Closed, IwlLe16(Adapter->RxStatus.Va), Count, Read,
             IwlLe32(Used), IwlLe32(Used + IWL_RX_USED_BD_SIZE), IwlLe32(Used + 2 * IWL_RX_USED_BD_SIZE),
@@ -1689,7 +1690,7 @@ IwlKickFirmware(
     Adapter->LastLoadCauses = 0;
     Adapter->LoadCausesSeen = 0;
     InterlockedExchange(&Adapter->IsrSeenCauses, 0);
-    Adapter->RxClosedSeen = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
+    Adapter->RxClosedSeen = IwlLe16(Adapter->RxStatus.Va);
     Adapter->ErrorTableLmac[0] = 0;
     Adapter->ErrorTableLmac[1] = 0;
     Adapter->ErrorTableUmac = 0;
@@ -2052,7 +2053,7 @@ IwlLogCommandTimeout(
     IWL_FW_ASSERT Assert;
     BOOLEAN Asserted;
 
-    Closed = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
+    Closed = IwlLe16(Adapter->RxStatus.Va);
     Read = Adapter->RxRead;
     Pending = (Closed - Read) & (IWL_RX_RING_SIZE - 1);
     if (Pending > IWL_RX_RING_SIZE / 2)
@@ -2570,9 +2571,12 @@ IwlServiceRx(
     ULONG Closed, Vid, Slot, Flag, Posted = 0;
     BOOLEAN Fragment;
 
-    /* the closed counter as the reference reads it: the status word's low 12 bits, then the ring's
-     * mask (pcie/rx.c iwl_pcie_rx_handle, 1520-1528) */
-    Closed = (IwlLe16(Adapter->RxStatus.Va) & 0xFFF) & (IWL_RX_RING_SIZE - 1);
+    /* the closed counter as the reference reads it for this family: the whole status word, the
+     * 0xfff mask being the older families' (pcie/internal.h iwl_get_closed_rb_stts, 205-217), then
+     * the ring's mask (pcie/rx.c iwl_pcie_rx_handle, 1520-1528).  A ring of 8192 needs all 16
+     * bits: with the counter cut to 12 the read pointer ran past it every 4096 frames and the
+     * service walked the ring's unwritten entries */
+    Closed = IwlLe16(Adapter->RxStatus.Va) & (IWL_RX_RING_SIZE - 1);
     KeMemoryBarrier();
 
     while (Adapter->RxRead != Closed)
@@ -2581,13 +2585,19 @@ IwlServiceRx(
         Vid = IwlLe16(Used + Slot * IWL_RX_USED_BD_SIZE);
         Flag = Used[Slot * IWL_RX_USED_BD_SIZE + 2];
         Fragment = (Flag & IWL_RX_CD_FRAGMENTED) != 0;
-        Adapter->RxRead = (Slot + 1) & (IWL_RX_RING_SIZE - 1);
 
+        /* the reference stops at an entry without a buffer and takes it again at the next pass
+         * (pcie/rx.c iwl_pcie_get_rxb, 1484-1487): it never walks on through the ring */
         if (Vid == 0 || Vid > IWL_RX_POSTED)
         {
-            DPRINT1("IWLBE: invalid receive buffer id %lu\n", Vid);
-            continue;
+            if ((Adapter->RxInvalid++ % 1024) == 0)
+                DPRINT1("IWLBE: invalid receive buffer id %lu at slot %lu (read %lu, closed %lu, %lu so far); "
+                        "the entry is taken again at the next interrupt\n",
+                        Vid, Slot, Adapter->RxRead, Closed, Adapter->RxInvalid);
+            break;
         }
+
+        Adapter->RxRead = (Slot + 1) & (IWL_RX_RING_SIZE - 1);
 
         if (Fragment || Adapter->RxSkipFragment)
             Adapter->RxSkipFragment = Fragment;
@@ -3205,7 +3215,7 @@ IwlLogBootSample(
             "stage 0x%08lx ipc 0x%08lx sleep 0x%08lx isr %lu dpc %lu\n",
             Milliseconds, IwlRead32(Adapter, CSR_INT), Adapter->LoadCausesSeen,
             IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD), IwlRead32(Adapter, CSR_UCODE_DRV_GP1),
-            IwlRead32(Adapter, CSR_IML_RESP_ADDR), IwlLe16(Adapter->RxStatus.Va) & 0xFFF, Stage, Ipc, Sleep,
+            IwlRead32(Adapter, CSR_IML_RESP_ADDR), IwlLe16(Adapter->RxStatus.Va), Stage, Ipc, Sleep,
             (ULONG)Adapter->IsrEntries, (ULONG)Adapter->DpcEntries);
 }
 
@@ -3410,7 +3420,7 @@ IwlWorkerThread(
                         Bus.ReleaseNicAccess(Bus.Context);
                     }
                     DPRINT1("IWLBE: load: int 0x%08lx isr-seen 0x%08lx fh 0x%08lx cr_tail %lu gp1 0x%08lx chick 0x%08lx %lu ms\n",
-                            Causes, (ULONG)Adapter->IsrSeenCauses, Fh, IwlLe16(Adapter->RxStatus.Va) & 0xFFF,
+                            Causes, (ULONG)Adapter->IsrSeenCauses, Fh, IwlLe16(Adapter->RxStatus.Va),
                             IwlRead32(Adapter, CSR_UCODE_DRV_GP1), Chick,
                             (ULONG)((Now.QuadPart - Adapter->KickTick.QuadPart) / 10000));
                 }
