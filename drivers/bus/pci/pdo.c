@@ -5623,6 +5623,31 @@ PdoStartDevice(
         }
     }
 
+    /* The parent bridge's command register as the firmware left it: a bridge without bus
+     * mastering drops everything its subordinate devices send, interrupt messages included.
+     * Read only; nothing is written here. */
+    if (FdoExtension && FdoExtension->ParentPdo && FdoExtension->ParentPdo->PciDevice)
+    {
+        PPCI_DEVICE Parent = FdoExtension->ParentPdo->PciDevice;
+        USHORT ParentCommand = 0;
+
+        if (PciHalReadConfig(Segment, Parent->BusNumber, Parent->SlotNumber.u.AsULONG, &ParentCommand,
+                             FIELD_OFFSET(PCI_COMMON_CONFIG, Command), sizeof(ParentCommand)) == sizeof(ParentCommand))
+        {
+            DPRINT1("PCI PDO: %u:%02x:%02x.%u parent %u:%02x:%02x.%u command 0x%04x bus-master %s\n",
+                    Segment,
+                    (UCHAR)DeviceExtension->PciDevice->BusNumber,
+                    DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber,
+                    DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber,
+                    Segment,
+                    (UCHAR)Parent->BusNumber,
+                    Parent->SlotNumber.u.bits.DeviceNumber,
+                    Parent->SlotNumber.u.bits.FunctionNumber,
+                    ParentCommand,
+                    (ParentCommand & PCI_ENABLE_BUS_MASTER) ? "enabled" : "disabled");
+        }
+    }
+
     PciPdoCacheMsiInfo(DeviceExtension);
     {
         DEVICE_POWER_STATE PreviousPowerState = PciGetPowerLevel(DeviceExtension->PciDevice);
