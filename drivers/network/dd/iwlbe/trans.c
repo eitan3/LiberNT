@@ -1962,26 +1962,81 @@ IwlAppendFwErrorTable(
 }
 
 /* The firmware marked dead: every later command is refused (IwlSendCommand) and the waiter of the
- * one in flight and the notification wait are released; the mark stays until a reset reloads the
+ * one in flight and the notification wait are released; the mark stays until the restart reloads the
  * firmware (IwlKickFirmware clears it).  A dead firmware gets no command, as the reference's
- * transport sends none once STATUS_TRANS_DEAD is set (pcie/trans.c iwl_trans_pcie_send_cmd) */
+ * transport sends none once STATUS_TRANS_DEAD is set (pcie/trans.c iwl_trans_pcie_send_cmd).  A
+ * restart is admitted against the policy and queued for the command thread (IwlQueueRestart); the
+ * mark is taken once, and the return says whether a restart followed it */
 static
-VOID
+BOOLEAN
 IwlMarkFirmwareDead(
     _In_ PIWL_ADAPTER Adapter)
 {
     if (Adapter->FirmwareDead)
-        return;
+        return FALSE;
     Adapter->FirmwareDead = TRUE;
     Adapter->Loading = FALSE;
     KeSetEvent(&Adapter->CommandDone, IO_NETWORK_INCREMENT, FALSE);
     KeSetEvent(&Adapter->NotifEvent, IO_NETWORK_INCREMENT, FALSE);
+    IwlQueueRestart(Adapter);
+    return Adapter->RestartQueued;
+}
+
+/* A restart against the policy (iwlrst.h) for a firmware that is dead: admitted, it is queued for
+ * the command thread (mlme.c IwlCommandThread, IwlRestartFirmware); refused, the policy is exhausted
+ * and the adapter stays down with one line, its scans and joins completing with failures until a
+ * reset reloads the driver.  A restart that fails to boot the firmware comes back here */
+VOID
+IwlQueueRestart(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    BOOLEAN Admitted;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Admitted = IwlRestartAdmit(&Adapter->Restart, KeQueryInterruptTime() / 10000) != 0;
+    Adapter->RestartQueued = Admitted;
+    NdisReleaseSpinLock(&Adapter->Lock);
+    if (Admitted)
+        IwlWakeCommand(Adapter);
+    else
+        DPRINT1("IWLBE: %lu firmware restarts within %lu ms; the adapter stays down until reset\n",
+                (ULONG)IWL_FW_RESTART_MAX, (ULONG)IWL_FW_RESTART_WINDOW_MS);
+}
+
+/* The interrupt causes the device shows now, acknowledged: both cause registers of the MSI-X mode and
+ * CSR_INT written back as read, the worker's own acknowledgement (IwlWorkerThread), with the
+ * service routine's record of causes dropped.  A restart (mlme.c IwlRestartFirmware) calls it after
+ * the device is started again and before the kick, so a cause of the firmware that asserted, an error
+ * one above all, does not reach the worker's first pass after the kick, where IwlReportError would
+ * read it as the new firmware's */
+VOID
+IwlAcknowledgeCauses(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    ULONG Value;
+
+    InterlockedExchange(&Adapter->PendingCauses, 0);
+    if (!Adapter->Registers || !Adapter->DeviceEnabled)
+        return;
+
+    if (Adapter->MsixEnabled)
+    {
+        Value = IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD);
+        if (Value != 0xFFFFFFFF && Value)
+            IwlWrite32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD, Value);
+        Value = IwlRead32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD);
+        if (Value != 0xFFFFFFFF && Value)
+            IwlWrite32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD, Value & IwlMsixFhAckMask());
+    }
+    Value = IwlRead32(Adapter, CSR_INT);
+    if (Value != 0xFFFFFFFF && Value)
+        IwlWrite32(Adapter, CSR_INT, Value);
 }
 
 /* A written error table: the firmware asserted (iwlerr.h IwlFwAssertDecode).  One line names the
  * assert as the reference's dump names it (fw/dump.c:126-131, :193-198: the UMAC's error id and
- * its last host command, the LMAC's error id), then the firmware is marked dead (IwlMarkFirmwareDead);
- * the reset after an assert is not this driver's yet */
+ * its last host command, the LMAC's error id), then the firmware is marked dead (IwlMarkFirmwareDead)
+ * and the line ends with what follows: a restart, or the policy exhausted and the adapter down */
 static
 VOID
 IwlFirmwareAsserted(
@@ -1991,9 +2046,12 @@ IwlFirmwareAsserted(
 {
     CHAR Text[384];
     ULONG Length = 0;
+    BOOLEAN Restart;
 
     if (Adapter->FirmwareDead)
         return;
+
+    Restart = IwlMarkFirmwareDead(Adapter);
 
     IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: firmware asserted, ");
     if (Assert->UmacValid)
@@ -2026,11 +2084,10 @@ IwlFirmwareAsserted(
     }
     if (!Assert->UmacValid && !Assert->LmacValid)
         IwlAppendText(Text, sizeof(Text), &Length, "an error table written");
-    IwlAppendText(Text, sizeof(Text), &Length, "; the adapter stops until reset (");
+    IwlAppendText(Text, sizeof(Text), &Length, Restart ? "; the firmware is restarted (" : "; the adapter stays down until reset (");
     IwlAppendText(Text, sizeof(Text), &Length, Reason);
     IwlAppendText(Text, sizeof(Text), &Length, ")\n");
     DPRINT1("%s", Text);
-    IwlMarkFirmwareDead(Adapter);
 }
 
 /* At the timeout of a command (IwlSendCommand), the state right then, in the waiter's thread: the
@@ -3336,8 +3393,11 @@ IwlWorkerThread(
             break;
 
         Causes = (ULONG)InterlockedExchange(&Adapter->PendingCauses, 0);
-        if (Adapter->Registers && Adapter->DeviceEnabled)
+        if (Adapter->Registers && Adapter->DeviceEnabled && !Adapter->Restarting)
         {
+            /* a pass through the device: the restart (mlme.c IwlRestartFirmware) waits for its end
+             * before it stops the device and holds the worker off until the firmware is kicked again */
+            InterlockedIncrement(&Adapter->WorkerInPass);
             /* the table's causes beside CSR_INT's (iwlict.h) */
             Causes |= IwlIctRead(Adapter);
             /* the service routine's record of an interrupt only the table carried, bounded */
@@ -3448,6 +3508,7 @@ IwlWorkerThread(
             /* the phase's mask again, in the registers of the mode */
             if (Adapter->IntMask)
                 IwlEnableInterrupts(Adapter, Adapter->IntMask);
+            InterlockedDecrement(&Adapter->WorkerInPass);
         }
 
         IwlTxPump(Adapter);
