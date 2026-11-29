@@ -8,8 +8,9 @@
 #              fault of 25a095fc1cb's fix (the bus structure passed for the adapter, a function
 #              pointer read as the register base, on the first real device). Such a function may
 #              appear only at its definition and at its assignment into a bus. The fake bus of
-#              iwlbe.rxhw ignores its context and cannot see this; the VM rows never reach the
-#              path. The bus is used through the IwlBus* inlines of iwlboot.h instead.
+#              iwlbe.bus checks the context but cannot see a direct call elsewhere in the
+#              driver; the VM rows never reach the path. The bus is used through the IwlBus*
+#              inlines of iwlboot.h instead.
 # COPYRIGHT:   Copyright 2026 The LiberNT contributors
 #
 # The callbacks cannot be linked into a host test, so drivers/network/dd/iwlbe/*.c are read:

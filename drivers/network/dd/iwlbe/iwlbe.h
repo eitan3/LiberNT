@@ -408,6 +408,16 @@ IwlWrite32(
 
 FORCEINLINE
 VOID
+IwlWrite8(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Offset,
+    _In_ UCHAR Value)
+{
+    WRITE_REGISTER_UCHAR((volatile PUCHAR)(Adapter->Registers + Offset), Value);
+}
+
+FORCEINLINE
+VOID
 IwlSetBits(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG Offset,
@@ -493,11 +503,6 @@ IwlFreeDma(
     _In_ PIWL_ADAPTER Adapter,
     _Inout_ PIWL_DMA Dma);
 
-ULONG
-IwlReadPrph(
-    _In_ PIWL_ADAPTER Adapter,
-    _In_ ULONG Address);
-
 VOID
 IwlWritePrph(
     _In_ PIWL_ADAPTER Adapter,
@@ -514,10 +519,6 @@ IwlStopDevice(
 
 NTSTATUS
 IwlAllocateRings(
-    _In_ PIWL_ADAPTER Adapter);
-
-BOOLEAN
-IwlRxHwInit(
     _In_ PIWL_ADAPTER Adapter);
 
 VOID

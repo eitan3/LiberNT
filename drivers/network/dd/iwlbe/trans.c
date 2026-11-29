@@ -197,22 +197,6 @@ IwlReleaseNicAccess(
     IwlClearBits(Adapter, CSR_GP_CNTRL, CSR_GP_CNTRL_BZ_MAC_ACCESS_REQ);
 }
 
-ULONG
-IwlReadPrph(
-    _In_ PIWL_ADAPTER Adapter,
-    _In_ ULONG Address)
-{
-    ULONG Value = 0xA5A5A5A5;
-
-    if (IwlGrabNicAccess(Adapter))
-    {
-        IwlWrite32(Adapter, HBUS_TARG_PRPH_RADDR, (Address & 0xFFFFFF) | (3UL << 24));
-        Value = IwlRead32(Adapter, HBUS_TARG_PRPH_RDAT);
-        IwlReleaseNicAccess(Adapter);
-    }
-    return Value;
-}
-
 VOID
 IwlWritePrph(
     _In_ PIWL_ADAPTER Adapter,
@@ -584,6 +568,94 @@ IwlCopySection(
     return TRUE;
 }
 
+/* The adapter's registers behind the bus the diagnostic reads use. The peripheral callbacks
+ * write the HBUS registers directly: their caller holds NIC access. They are reached only
+ * through the bus (the inlines of iwlboot.h pass Bus->Context); the iwlbe.bus_glue host test
+ * fails any other use. */
+static
+VOID
+IwlBusWrite32(
+    _In_ PVOID Context,
+    _In_ unsigned int Offset,
+    _In_ unsigned int Value)
+{
+    IwlWrite32((PIWL_ADAPTER)Context, Offset, Value);
+}
+
+static
+unsigned int
+IwlBusRead32(
+    _In_ PVOID Context,
+    _In_ unsigned int Offset)
+{
+    return IwlRead32((PIWL_ADAPTER)Context, Offset);
+}
+
+static
+VOID
+IwlBusWrite8(
+    _In_ PVOID Context,
+    _In_ unsigned int Offset,
+    _In_ unsigned char Value)
+{
+    IwlWrite8((PIWL_ADAPTER)Context, Offset, Value);
+}
+
+static
+VOID
+IwlBusWritePrph(
+    _In_ PVOID Context,
+    _In_ unsigned int Address,
+    _In_ unsigned int Value)
+{
+    IwlWrite32((PIWL_ADAPTER)Context, HBUS_TARG_PRPH_WADDR, (Address & 0xFFFFFF) | (3UL << 24));
+    IwlWrite32((PIWL_ADAPTER)Context, HBUS_TARG_PRPH_WDAT, Value);
+}
+
+static
+unsigned int
+IwlBusReadPrphCb(
+    _In_ PVOID Context,
+    _In_ unsigned int Address)
+{
+    PIWL_ADAPTER Adapter = Context;
+
+    IwlWrite32(Adapter, HBUS_TARG_PRPH_RADDR, (Address & 0xFFFFFF) | (3UL << 24));
+    return IwlRead32(Adapter, HBUS_TARG_PRPH_RDAT);
+}
+
+static
+int
+IwlBusGrabNicAccess(
+    _In_ PVOID Context)
+{
+    return IwlGrabNicAccess((PIWL_ADAPTER)Context) ? 1 : 0;
+}
+
+static
+VOID
+IwlBusReleaseNicAccess(
+    _In_ PVOID Context)
+{
+    IwlReleaseNicAccess((PIWL_ADAPTER)Context);
+}
+
+static
+VOID
+IwlAdapterBus(
+    _Out_ PIWL_BUS Bus,
+    _In_ PIWL_ADAPTER Adapter)
+{
+    Bus->Context = Adapter;
+    Bus->Write32 = IwlBusWrite32;
+    Bus->Read32 = IwlBusRead32;
+    Bus->Write8 = IwlBusWrite8;
+    Bus->WritePrph = IwlBusWritePrph;
+    Bus->ReadPrph = IwlBusReadPrphCb;
+    Bus->GrabNicAccess = IwlBusGrabNicAccess;
+    Bus->ReleaseNicAccess = IwlBusReleaseNicAccess;
+}
+
 /* Text of the diagnostic lines, built in a fixed buffer so every item stays one line (the debug
  * print takes 512 bytes at most, sdk/lib/rtl/debug.c) */
 static
@@ -791,10 +863,19 @@ VOID
 IwlLogPrphEcho(
     _In_ PIWL_ADAPTER Adapter)
 {
+    IWL_BUS Bus;
+    ULONG Chick = 0xA5A5A5A5, Status = 0xA5A5A5A5;
+
+    /* the two reads under one NIC-access hold, through the bus (iwlbe.bus_glue) */
+    IwlAdapterBus(&Bus, Adapter);
+    if (Bus.GrabNicAccess(Bus.Context))
+    {
+        Chick = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
+        Status = IwlBusReadPrph(&Bus, RFH_GEN_STATUS_AX210 + IWL_UMAC_PRPH_OFFSET);
+        Bus.ReleaseNicAccess(Bus.Context);
+    }
     DPRINT1("IWLBE: prph echo: chick 0x%08lx rfh 0x%08lx ltr 0x%08lx hwcauses 0x%08lx gp 0x%08lx\n",
-            IwlReadPrph(Adapter, UREG_CHICK + IWL_UMAC_PRPH_OFFSET),
-            IwlReadPrph(Adapter, RFH_GEN_STATUS_AX210 + IWL_UMAC_PRPH_OFFSET),
-            IwlRead32(Adapter, CSR_LTR_LAST_MSG), IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD),
+            Chick, Status, IwlRead32(Adapter, CSR_LTR_LAST_MSG), IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD),
             IwlRead32(Adapter, CSR_GP_CNTRL));
 }
 
@@ -871,132 +952,6 @@ IwlBuildContextInfo(
     return STATUS_SUCCESS;
 }
 
-/* The adapter's registers behind the bus the boot sequences use. The peripheral
- * callbacks write the HBUS registers directly: their caller holds NIC access. They
- * are reached only through the bus (the inlines of iwlboot.h pass Bus->Context);
- * the iwlbe.bus_glue host test fails any other use. */
-static
-VOID
-IwlBusWrite32(
-    _In_ PVOID Context,
-    _In_ unsigned int Offset,
-    _In_ unsigned int Value)
-{
-    IwlWrite32((PIWL_ADAPTER)Context, Offset, Value);
-}
-
-static
-unsigned int
-IwlBusRead32(
-    _In_ PVOID Context,
-    _In_ unsigned int Offset)
-{
-    return IwlRead32((PIWL_ADAPTER)Context, Offset);
-}
-
-static
-VOID
-IwlBusWrite8(
-    _In_ PVOID Context,
-    _In_ unsigned int Offset,
-    _In_ unsigned char Value)
-{
-    PIWL_ADAPTER Adapter = Context;
-
-    WRITE_REGISTER_UCHAR((volatile PUCHAR)(Adapter->Registers + Offset), Value);
-}
-
-static
-VOID
-IwlBusWritePrph(
-    _In_ PVOID Context,
-    _In_ unsigned int Address,
-    _In_ unsigned int Value)
-{
-    PIWL_ADAPTER Adapter = Context;
-
-    IwlWrite32(Adapter, HBUS_TARG_PRPH_WADDR, (Address & 0xFFFFFF) | (3UL << 24));
-    IwlWrite32(Adapter, HBUS_TARG_PRPH_WDAT, Value);
-}
-
-static
-unsigned int
-IwlBusReadPrphCb(
-    _In_ PVOID Context,
-    _In_ unsigned int Address)
-{
-    PIWL_ADAPTER Adapter = Context;
-
-    IwlWrite32(Adapter, HBUS_TARG_PRPH_RADDR, (Address & 0xFFFFFF) | (3UL << 24));
-    return IwlRead32(Adapter, HBUS_TARG_PRPH_RDAT);
-}
-
-static
-int
-IwlBusGrabNicAccess(
-    _In_ PVOID Context)
-{
-    return IwlGrabNicAccess((PIWL_ADAPTER)Context) ? 1 : 0;
-}
-
-static
-VOID
-IwlBusReleaseNicAccess(
-    _In_ PVOID Context)
-{
-    IwlReleaseNicAccess((PIWL_ADAPTER)Context);
-}
-
-static
-VOID
-IwlAdapterBus(
-    _Out_ PIWL_BUS Bus,
-    _In_ PIWL_ADAPTER Adapter)
-{
-    Bus->Context = Adapter;
-    Bus->Write32 = IwlBusWrite32;
-    Bus->Read32 = IwlBusRead32;
-    Bus->Write8 = IwlBusWrite8;
-    Bus->WritePrph = IwlBusWritePrph;
-    Bus->ReadPrph = IwlBusReadPrphCb;
-    Bus->GrabNicAccess = IwlBusGrabNicAccess;
-    Bus->ReleaseNicAccess = IwlBusReleaseNicAccess;
-}
-
-/* Program the receive engine (iwlboot.h) and read back what it took */
-BOOLEAN
-IwlRxHwInit(
-    _In_ PIWL_ADAPTER Adapter)
-{
-    IWL_BUS Bus;
-    ULONGLONG Free = 0, Used = 0, Status = 0;
-    ULONG DmaCfg = 0, Active = 0;
-
-    IwlAdapterBus(&Bus, Adapter);
-    if (!IwlRxHwProgram(&Bus, IwlDmaAddress(&Adapter->RxFreeBd), IwlDmaAddress(&Adapter->RxUsedBd),
-                        IwlDmaAddress(&Adapter->RxStatus)))
-    {
-        DPRINT1("IWLBE: receive engine not programmed, NIC access timed out\n");
-        return FALSE;
-    }
-
-    if (IwlGrabNicAccess(Adapter))
-    {
-        /* Read back through the bus: the callbacks take the context the bus carries (the
-         * adapter), and only the bus may call them (iwlbe.bus_glue) */
-        DmaCfg = IwlBusReadPrph(&Bus, RFH_RXF_DMA_CFG);
-        Active = IwlBusReadPrph(&Bus, RFH_RXF_RXQ_ACTIVE);
-        Free = IwlBusReadPrph64(&Bus, RFH_Q_FRBDCB_BA_LSB(0));
-        Used = IwlBusReadPrph64(&Bus, RFH_Q_URBDCB_BA_LSB(0));
-        Status = IwlBusReadPrph64(&Bus, RFH_Q_URBD_STTS_WPTR_LSB(0));
-        IwlReleaseNicAccess(Adapter);
-    }
-    DPRINT1("IWLBE: rx hw: dma_cfg 0x%08lx active 0x%08lx frbd 0x%016llx urbd 0x%016llx stts 0x%016llx; interrupt %s\n",
-            DmaCfg, Active, Free, Used, Status,
-            Adapter->MsiMessages ? "MSI" : Adapter->HasInterrupt ? "line based" : "none, polling");
-    return TRUE;
-}
-
 NTSTATUS
 IwlKickFirmware(
     _In_ PIWL_ADAPTER Adapter)
@@ -1021,14 +976,16 @@ IwlKickFirmware(
     IwlResetTxRing(&Adapter->CmdQueue);
     Adapter->CmdQueue.Id = IWL_CMD_QUEUE;
     Adapter->CmdQueue.Ready = TRUE;
-    IwlSetBits(Adapter, CSR_MAC_SHADOW_REG_CTRL, CSR_MAC_SHADOW_ALL);
 
-    /* The receive engine takes the rings and the coalescing default before the firmware does,
-     * and the device learns of the posted buffers before it starts: the ALIVE notification
-     * itself needs a free buffer (pcie/rx.c iwl_pcie_rx_init writes the write pointer right
-     * after the engine init) */
-    IwlRxHwInit(Adapter);
-    IwlRestockRx(Adapter);
+    /* The receive engine is the firmware's (pcie/rx.c iwl_pcie_gen2_rx_init: "We don't configure
+     * the RFH. Restock will be done at alive, after firmware configured the RFH"): the host builds
+     * the free ring in memory, hands the rings to the firmware through the peripheral scratch and
+     * the context information (pcie/ctxt-info-v2.c:187-188, 267-268), writes no receive register
+     * and no write pointer before the kick; the first write pointer goes out on the ALIVE cause
+     * (pcie/rx.c iwl_pcie_rxq_inc_wr_ptr, called from the ALIVE restock). The interrupt coalescing
+     * default is the host's, as in that init (pcie/rx.c:1192) */
+    IwlWrite8(Adapter, CSR_INT_COALESCING, IWL_HOST_INT_TIMEOUT_DEF);
+    IwlSetBits(Adapter, CSR_MAC_SHADOW_REG_CTRL, CSR_MAC_SHADOW_ALL);
 
     IwlFreeFirmwareDram(Adapter);
     IwlFreePnvmDram(Adapter);
@@ -1770,6 +1727,8 @@ IwlLogBootState(
     _In_ PCSTR Reason)
 {
     ULONG Stage = 0, Ipc = 0, Sleep = 0;
+    IWL_BUS Bus;
+    ULONG Sb1 = 0xA5A5A5A5, Sb2 = 0xA5A5A5A5, Load = 0xA5A5A5A5;
 
     if (Adapter->PrphInfo.Va)
     {
@@ -1777,13 +1736,18 @@ IwlLogBootState(
         Ipc = IwlLe32((PUCHAR)Adapter->PrphInfo.Va + IWL_PI_IPC_STATUS);
         Sleep = IwlLe32((PUCHAR)Adapter->PrphInfo.Va + IWL_PI_SLEEP_NOTIF);
     }
+    /* the peripheral reads under one NIC-access hold, through the bus (iwlbe.bus_glue) */
+    IwlAdapterBus(&Bus, Adapter);
+    if (Bus.GrabNicAccess(Bus.Context))
+    {
+        Sb1 = IwlBusReadPrph(&Bus, UMAG_SB_CPU_1_STATUS + IWL_UMAC_PRPH_OFFSET);
+        Sb2 = IwlBusReadPrph(&Bus, UMAG_SB_CPU_2_STATUS + IWL_UMAC_PRPH_OFFSET);
+        Load = IwlBusReadPrph(&Bus, UREG_UCODE_LOAD_STATUS + IWL_UMAC_PRPH_OFFSET);
+        Bus.ReleaseNicAccess(Bus.Context);
+    }
     DPRINT1("IWLBE: boot state (%s): secboot1 0x%08lx secboot2 0x%08lx stage 0x%08lx "
             "ipc 0x%08lx sleep 0x%08lx iml_resp 0x%08lx ucode_load 0x%08lx\n",
-            Reason,
-            IwlReadPrph(Adapter, UMAG_SB_CPU_1_STATUS + IWL_UMAC_PRPH_OFFSET),
-            IwlReadPrph(Adapter, UMAG_SB_CPU_2_STATUS + IWL_UMAC_PRPH_OFFSET),
-            Stage, Ipc, Sleep, IwlRead32(Adapter, CSR_IML_RESP_ADDR),
-            IwlReadPrph(Adapter, UREG_UCODE_LOAD_STATUS + IWL_UMAC_PRPH_OFFSET));
+            Reason, Sb1, Sb2, Stage, Ipc, Sleep, IwlRead32(Adapter, CSR_IML_RESP_ADDR), Load);
 }
 
 /* One line of the control registers and the peripheral-information page while the firmware boots:
@@ -1820,17 +1784,24 @@ IwlLogBootEnd(
     USHORT MsiControl = 0, MsixControl = 0;
     const UCHAR *Used = Adapter->RxUsedBd.Va, *Name;
     CHAR Text[512];
-    ULONG i, j, Length;
+    ULONG i, j, Length, Value;
+    IWL_BUS Bus;
 
     Length = 0;
     IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: boot end pc:");
-    for (i = 0; i < Adapter->Fw.PcCount; i++)
+    IwlAdapterBus(&Bus, Adapter);
+    if (Bus.GrabNicAccess(Bus.Context))
     {
-        IwlAppendChar(Text, sizeof(Text), &Length, ' ');
-        for (Name = Adapter->Fw.Pc[i].Name, j = 0; j < 15 && Name[j] >= ' '; j++)
-            IwlAppendChar(Text, sizeof(Text), &Length, (CHAR)Name[j]);
-        IwlAppendText(Text, sizeof(Text), &Length, "=0x");
-        IwlAppendHex(Text, sizeof(Text), &Length, IwlReadPrph(Adapter, Adapter->Fw.Pc[i].Address), 8);
+        for (i = 0; i < Adapter->Fw.PcCount; i++)
+        {
+            Value = IwlBusReadPrph(&Bus, Adapter->Fw.Pc[i].Address);
+            IwlAppendChar(Text, sizeof(Text), &Length, ' ');
+            for (Name = Adapter->Fw.Pc[i].Name, j = 0; j < 15 && Name[j] >= ' '; j++)
+                IwlAppendChar(Text, sizeof(Text), &Length, (CHAR)Name[j]);
+            IwlAppendText(Text, sizeof(Text), &Length, "=0x");
+            IwlAppendHex(Text, sizeof(Text), &Length, Value, 8);
+        }
+        Bus.ReleaseNicAccess(Bus.Context);
     }
     DPRINT1("%s\n", Text);
 
