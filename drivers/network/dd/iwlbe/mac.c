@@ -123,6 +123,25 @@ IwlProtectSession(
     UCHAR Cmd[IWL_SESSION_CMD_SIZE];
 
     IwlSessionProtectBuild(Cmd, sizeof(Cmd), IWL_LINK_FW_ID, IWL_SESSION_DURATION_TU);
+    Adapter->SessionProtected = NT_SUCCESS(IwlSendCommand(Adapter, IWL_GRP_MAC_CONF, IWL_CMD_SESSION_PROTECTION,
+                                                           Cmd, sizeof(Cmd), NULL, 0, NULL));
+}
+
+/* The link's session protection ended, once per protection that started (iwlctx.h
+ * IwlSessionProtectEnd): after the association's commands, where the reference ends it when a beacon
+ * of the associated AP arrives (mvm/mac80211.c:2673-2679), and at the link's deactivation, where the
+ * reference ends it before the link command (mvm/link.c:112-118) */
+static
+VOID
+IwlEndSession(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    UCHAR Cmd[IWL_SESSION_CMD_SIZE];
+
+    if (!Adapter->SessionProtected)
+        return;
+    Adapter->SessionProtected = FALSE;
+    IwlSessionProtectEnd(Cmd, sizeof(Cmd), IWL_LINK_FW_ID);
     IwlSendCommand(Adapter, IWL_GRP_MAC_CONF, IWL_CMD_SESSION_PROTECTION, Cmd, sizeof(Cmd), NULL, 0, NULL);
 }
 
@@ -184,6 +203,7 @@ IwlTearDownStation(
 
     if (Adapter->LinkActive)
     {
+        IwlEndSession(Adapter);
         IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID, IWL_LINK_MODIFY_ACTIVE, FALSE,
                     Adapter->BeaconInterval, 1);
         Adapter->LinkActive = FALSE;
@@ -310,6 +330,8 @@ IwlVifAssociated(
                              IWL_LINK_MODIFY_RATES | IWL_LINK_MODIFY_PROTECT | IWL_LINK_MODIFY_QOS |
                              IWL_LINK_MODIFY_BEACON | IWL_LINK_MODIFY_BSS_COLOR_DIS,
                              TRUE, BeaconInterval, DtimPeriod);
+    /* the protection that carried the authentication and the association is over */
+    IwlEndSession(Adapter);
     return Status;
 }
 
