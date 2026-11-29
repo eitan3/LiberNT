@@ -13,6 +13,7 @@ list(APPEND SOURCE
     page_misc.cpp
     pointer.cpp
     bootloader.cpp
+    liberdesign.cpp
     ${REACTOS_SOURCE_DIR}/base/system/dwm/settings.c)
 
 file(GLOB systemsettings_rc_deps res/*.* lang/*.rc)

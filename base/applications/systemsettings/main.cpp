@@ -810,6 +810,7 @@ private:
         }
         DestroyControls();
         FreeImages();
+        page.Entering = resetScroll != FALSE;
         if (m_Page == PageId::Search)
             BuildSearch(page);
         else if (info && info->Build)

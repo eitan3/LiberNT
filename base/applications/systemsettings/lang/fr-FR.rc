@@ -786,7 +786,7 @@ STRINGTABLE
 BEGIN
     IDS_LIBER_GROUP "Expérience du bureau"
     IDS_LIBER_EXPERIENCE "Style du bureau"
-    IDS_LIBER_EXPERIENCE_DESC "Liber ajoute le dock flottant, le centre de contrôle, le nouveau menu Démarrer et les widgets. Déconnectez-vous pour appliquer."
+    IDS_LIBER_EXPERIENCE_DESC "Liber ajoute le dock flottant, le centre de contrôle, le nouveau menu Démarrer et les widgets."
     IDS_LIBER_CLASSIC "Classique"
     IDS_LIBER_LIBER "Liber"
     IDS_LIBER_TINT "Teinte des surfaces"
@@ -825,4 +825,10 @@ BEGIN
     IDS_LIBER_ALIGN_DESC "Position des icônes de la barre des tâches"
     IDS_LIBER_ALIGN_CENTER "Centre"
     IDS_LIBER_ALIGN_LEFT "Gauche"
+    IDS_PAGE_LIBER "Bureau Liber"
+    IDS_LIBER_PAGE_DESC "Style du bureau, barre des tâches, couleur d’accentuation, teinte des surfaces et widgets"
+    IDS_LIBER_APPLY "Appliquer"
+    IDS_LIBER_CHANGES "Appliquer les modifications"
+    IDS_LIBER_CHANGES_PENDING "Vos modifications prennent effet lorsque vous sélectionnez Appliquer"
+    IDS_LIBER_CHANGES_NONE "Aucune modification en attente"
 END

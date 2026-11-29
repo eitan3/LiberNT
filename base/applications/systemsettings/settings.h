@@ -65,6 +65,7 @@ enum class PageId
     Colors,
     LockScreen,
     Fonts,
+    LiberDesign,
     Apps,
     InstalledApps,
     DefaultApps,
@@ -295,7 +296,8 @@ public:
     PageBuilder(SettingsHost *host, const std::wstring &param, bool indexing) :
         Host(host),
         Param(param),
-        Indexing(indexing)
+        Indexing(indexing),
+        Entering(false)
     {
     }
 
@@ -321,6 +323,7 @@ public:
     SettingsHost *Host;
     std::wstring Param;
     bool Indexing;
+    bool Entering;
     std::wstring Title;
     std::vector<SettingGroup> Groups;
 };
@@ -406,6 +409,7 @@ void BuildTaskbar(PageBuilder &page);
 void BuildColors(PageBuilder &page);
 void BuildLockScreen(PageBuilder &page);
 void BuildFonts(PageBuilder &page);
+void BuildLiberDesign(PageBuilder &page);
 void BuildApps(PageBuilder &page);
 void BuildInstalledApps(PageBuilder &page);
 void BuildDefaultApps(PageBuilder &page);

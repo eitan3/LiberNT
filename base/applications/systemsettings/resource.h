@@ -821,3 +821,9 @@
 #define IDS_LIBER_ALIGN_DESC           936
 #define IDS_LIBER_ALIGN_CENTER         937
 #define IDS_LIBER_ALIGN_LEFT           938
+#define IDS_PAGE_LIBER                 940
+#define IDS_LIBER_PAGE_DESC            941
+#define IDS_LIBER_APPLY                942
+#define IDS_LIBER_CHANGES              943
+#define IDS_LIBER_CHANGES_PENDING      944
+#define IDS_LIBER_CHANGES_NONE         945

@@ -786,7 +786,7 @@ STRINGTABLE
 BEGIN
     IDS_LIBER_GROUP "Desktop experience"
     IDS_LIBER_EXPERIENCE "Desktop style"
-    IDS_LIBER_EXPERIENCE_DESC "Liber adds the floating dock, the control center, the new Start menu and widgets. Sign out to apply."
+    IDS_LIBER_EXPERIENCE_DESC "Liber adds the floating dock, the control center, the new Start menu and widgets."
     IDS_LIBER_CLASSIC "Classic"
     IDS_LIBER_LIBER "Liber"
     IDS_LIBER_TINT "Surface tint"
@@ -825,4 +825,10 @@ BEGIN
     IDS_LIBER_ALIGN_DESC "Where the taskbar icons sit"
     IDS_LIBER_ALIGN_CENTER "Center"
     IDS_LIBER_ALIGN_LEFT "Left"
+    IDS_PAGE_LIBER "Liber desktop"
+    IDS_LIBER_PAGE_DESC "Desktop style, taskbar, accent color, surface tint and widgets"
+    IDS_LIBER_APPLY "Apply"
+    IDS_LIBER_CHANGES "Apply changes"
+    IDS_LIBER_CHANGES_PENDING "Your changes take effect when you select Apply"
+    IDS_LIBER_CHANGES_NONE "No pending changes"
 END

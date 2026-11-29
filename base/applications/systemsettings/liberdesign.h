@@ -1,0 +1,47 @@
+/*
+ * PROJECT:     LiberNT Settings
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Staged Liber desktop design values and what applying them notifies
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#pragma once
+
+#define LIBER_DESIGN_KEY L"Software\\LiberNT\\Shell\\Design"
+
+#define LIBER_DESIGN_ACCENT_PRESETS 10
+#define LIBER_DESIGN_ACCENT_FOLLOW  0xFFFFFFFF
+
+#define LIBER_DESIGN_CHANGE_EXPERIENCE  0x0001
+#define LIBER_DESIGN_CHANGE_TINT        0x0002
+#define LIBER_DESIGN_CHANGE_ACCENT      0x0004
+#define LIBER_DESIGN_CHANGE_TASKBAR     0x0008
+#define LIBER_DESIGN_CHANGE_ALIGNMENT   0x0010
+#define LIBER_DESIGN_CHANGE_DIM         0x0020
+#define LIBER_DESIGN_CHANGE_WIDGETS     0x0040
+#define LIBER_DESIGN_CHANGE_FONT        0x0080
+#define LIBER_DESIGN_CHANGE_ALL         0x00FF
+
+#define LIBER_DESIGN_NOTIFY_EXPERIENCE  0x0001
+#define LIBER_DESIGN_NOTIFY_COLORS      0x0002
+#define LIBER_DESIGN_NOTIFY_TASKBAR     0x0004
+#define LIBER_DESIGN_NOTIFY_WIDGETS     0x0008
+#define LIBER_DESIGN_NOTIFY_COMPOSITOR  0x0010
+
+typedef struct _LIBER_DESIGN
+{
+    DWORD Experience;
+    DWORD SurfaceTint;
+    DWORD Accent;
+    DWORD TaskbarStyle;
+    DWORD TaskbarAlignment;
+    DWORD WallpaperDim;
+    DWORD Widgets;
+    WCHAR UiFont[LF_FACESIZE];
+} LIBER_DESIGN;
+
+VOID LiberDesign_Load(HKEY hKey, LIBER_DESIGN *pDesign);
+LONG LiberDesign_Store(HKEY hKey, const LIBER_DESIGN *pDesign, UINT changes);
+UINT LiberDesign_Changes(const LIBER_DESIGN *pStored, const LIBER_DESIGN *pPending);
+UINT LiberDesign_Notifications(UINT changes);
+VOID LiberDesign_Rebase(const LIBER_DESIGN *pBase, const LIBER_DESIGN *pStored, LIBER_DESIGN *pPending);

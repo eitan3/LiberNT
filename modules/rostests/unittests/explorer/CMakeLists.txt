@@ -1,12 +1,14 @@
 
 include_directories(
     ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/base/shell/explorer)
+    ${REACTOS_SOURCE_DIR}/base/shell/explorer
+    ${REACTOS_SOURCE_DIR}/base/applications/systemsettings)
 
 list(APPEND SOURCE
     Audio.cpp
     Calendar.cpp
     Dock.cpp
+    LiberDesign.cpp
     Power.cpp
     StartModel.cpp
     Tray.cpp
@@ -19,6 +21,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/base/shell/explorer/powermode.cpp
     ${REACTOS_SOURCE_DIR}/base/shell/explorer/startmodel.cpp
     ${REACTOS_SOURCE_DIR}/base/shell/explorer/widgetmodel.cpp
+    ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/liberdesign.cpp
     testlist.c)
 
 add_executable(explorer_unittest ${SOURCE})

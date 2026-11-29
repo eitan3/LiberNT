@@ -57,6 +57,7 @@ static const PageInfo Pages[] =
     { PageId::LockScreen, IDS_PAGE_LOCKSCREEN, L"lock_closed_20_regular", PageId::Personalization, BuildLockScreen,
       L"lockscreen;screensaver" },
     { PageId::Fonts, IDS_PAGE_FONTS, L"text_font_20_regular", PageId::Personalization, BuildFonts, L"fonts" },
+    { PageId::LiberDesign, IDS_PAGE_LIBER, L"paint_brush_20_regular", PageId::Personalization, BuildLiberDesign, NULL },
     { PageId::InstalledApps, IDS_PAGE_INSTALLED, L"apps_list_20_regular", PageId::Apps, BuildInstalledApps,
       L"appsfeatures;appsfeatures-app" },
     { PageId::DefaultApps, IDS_PAGE_DEFAULT_APPS, L"apps_add_in_20_regular", PageId::Apps, BuildDefaultApps,

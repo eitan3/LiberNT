@@ -786,7 +786,7 @@ STRINGTABLE
 BEGIN
     IDS_LIBER_GROUP "桌面体验"
     IDS_LIBER_EXPERIENCE "桌面样式"
-    IDS_LIBER_EXPERIENCE_DESC "Liber 会添加浮动程序坞、控制中心、新的开始菜单和小组件。注销后生效。"
+    IDS_LIBER_EXPERIENCE_DESC "Liber 会添加浮动程序坞、控制中心、新的开始菜单和小组件。"
     IDS_LIBER_CLASSIC "经典"
     IDS_LIBER_LIBER "Liber"
     IDS_LIBER_TINT "表面着色"
@@ -825,4 +825,10 @@ BEGIN
     IDS_LIBER_ALIGN_DESC "任务栏图标的位置"
     IDS_LIBER_ALIGN_CENTER "居中"
     IDS_LIBER_ALIGN_LEFT "靠左"
+    IDS_PAGE_LIBER "Liber 桌面"
+    IDS_LIBER_PAGE_DESC "桌面样式、任务栏、强调色、表面色调和小组件"
+    IDS_LIBER_APPLY "应用"
+    IDS_LIBER_CHANGES "应用更改"
+    IDS_LIBER_CHANGES_PENDING "选择“应用”后更改才会生效"
+    IDS_LIBER_CHANGES_NONE "没有待应用的更改"
 END
