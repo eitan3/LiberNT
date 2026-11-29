@@ -17,6 +17,8 @@ extern void func_WlanProfilePosition(void);
 extern void func_WlanScanDetachRace(void);
 extern void func_WlanScanUtility(void);
 extern void func_WlanLinkQuality(void);
+extern void func_WlanHiddenNetwork(void);
+extern void func_WlanNoReconnectAfterManualDisconnect(void);
 
 const struct test winetest_testlist[] =
 {
@@ -35,5 +37,7 @@ const struct test winetest_testlist[] =
     { "WlanScanDetachRace", func_WlanScanDetachRace },
     { "WlanScanUtility", func_WlanScanUtility },
     { "WlanLinkQuality", func_WlanLinkQuality },
+    { "WlanHiddenNetwork", func_WlanHiddenNetwork },
+    { "WlanNoReconnectAfterManualDisconnect", func_WlanNoReconnectAfterManualDisconnect },
     { 0, 0 }
 };
