@@ -278,15 +278,19 @@ NTSTATUS
 IwlRunInitSequence(
     _In_ PIWL_ADAPTER Adapter)
 {
-    UCHAR Init[4], Phy[IWL_PHY_CFG_CMD_SIZE];
+    UCHAR Init[4];
     NTSTATUS Status;
 
     IwlArmNotification(Adapter, IWL_GRP_LEGACY, IWL_CMD_INIT_COMPLETE);
 
-    /* the reference's init sequence for a device without tx antenna diversity (mvm/fw.c
-     * iwl_run_unified_mvm_ucode, cfg/bz.c iwl_gl_mac_cfg): INIT_EXTENDED_CFG with the NVM flag,
-     * then NVM_ACCESS_COMPLETE (an empty command, CMD_SEND_IN_RFKILL there), then the PHY
-     * configuration; the PHY flag is added only for a device with tx_with_siso_diversity */
+    /* the reference's init sequence for this family (mvm/fw.c iwl_run_unified_mvm_ucode,
+     * cfg/bz.c iwl_bz_mac_cfg and iwl_gl_mac_cfg): INIT_EXTENDED_CFG with the NVM flag, then
+     * NVM_ACCESS_COMPLETE (a reserved word, CMD_SEND_IN_RFKILL there), then the wait for
+     * INIT_COMPLETE; no PHY configuration goes out in between: iwl_send_phy_cfg_cmd returns
+     * before it builds anything when the ucode is unified (iwl_mvm_has_unified_ucode, the device
+     * families from 22000 on, BZ among them: mvm_mvm.h:1508-1511, iwl-config.h's family order) and
+     * the device has no tx_with_siso_diversity (cfg/bz.c sets none), and the PHY flag of
+     * INIT_EXTENDED_CFG is added only for a device with that diversity (mvm/fw.c:611-612) */
     IwlPutLe32(Init, IWL_INIT_NVM);
     Status = IwlSendCommand(Adapter, IWL_GRP_SYSTEM, IWL_CMD_INIT_EXTENDED_CFG, Init, sizeof(Init), NULL, 0, NULL);
     if (!NT_SUCCESS(Status))
@@ -294,14 +298,6 @@ IwlRunInitSequence(
 
     RtlZeroMemory(Init, sizeof(Init));
     Status = IwlSendCommand(Adapter, IWL_GRP_REGULATORY, IWL_CMD_NVM_ACCESS_COMPLETE, Init, IWL_NVM_ACCESS_COMPLETE_SIZE, NULL, 0, NULL);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    RtlZeroMemory(Phy, sizeof(Phy));
-    IwlPutLe32(Phy + 0, Adapter->Fw.PhyConfig);
-    IwlPutLe32(Phy + 4, Adapter->Fw.CalibFlow);
-    IwlPutLe32(Phy + 8, Adapter->Fw.CalibEvent);
-    Status = IwlSendCommand(Adapter, IWL_GRP_LEGACY, IWL_CMD_PHY_CONFIGURATION, Phy, sizeof(Phy), NULL, 0, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
 
