@@ -1170,7 +1170,7 @@ IwlCommandVersionMatches(
 
     for (i = 0; i < RTL_NUMBER_OF(IwlCommandVersions); i++)
     {
-        if (IwlCommandVersions[i].Group != (Group ? Group : IWL_GRP_LONG) || IwlCommandVersions[i].Command != Command)
+        if (IwlCommandVersions[i].Group != IWL_CMD_HEADER_GROUP(Group) || IwlCommandVersions[i].Command != Command)
             continue;
         Declared = IwlFirmwareCmdVer(&Adapter->Fw, Group, Command);
         if (Declared != IWL_FW_CMD_VER_UNKNOWN && Declared != IwlCommandVersions[i].Version)
@@ -1222,7 +1222,7 @@ IwlSendCommand(
     Total = IWL_CMD_HEADER_WIDE + Length;
 
     Buffer[0] = Command;
-    Buffer[1] = Group;
+    Buffer[1] = IWL_CMD_HEADER_GROUP(Group);
     IwlPutLe16(Buffer + 2, IWL_CMD_SEQ(IWL_CMD_QUEUE, Slot));
     IwlPutLe16(Buffer + 4, Length);
     Buffer[6] = 0;
