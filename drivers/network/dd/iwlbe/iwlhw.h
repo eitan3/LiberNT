@@ -63,6 +63,8 @@
  * iwl_pcie_spin_for_iml polls it; iwl-csr.h: CSR_MSIX_BASE 0x2000, CSR_MSIX_HW_INT_CAUSES_AD +0x808)
  * and the last LTR message the link saw (CSR_LTR_LAST_MSG, iwl-csr.h:105) */
 #define CSR_MSIX_HW_INT_CAUSES_AD       0x2808
+/* iwl-csr.h: CSR_MSIX_BASE 0x2000, CSR_MSIX_FH_INT_CAUSES_AD +0x800 */
+#define CSR_MSIX_FH_INT_CAUSES_AD       0x2800
 #define CSR_LTR_LAST_MSG                0x0DC
 
 /* The PCI interrupt capabilities' message control (PCI Local Bus Specification 3.0, 6.8.1 and
@@ -93,6 +95,11 @@
  * (pcie/rx.c iwl_pcie_rx_stop). */
 #define RFH_GEN_STATUS_AX210            0xA07824
 #define RFH_GEN_STATUS_RXF_DMA_IDLE     IWL_BIT(31)
+
+/* The receive queue's free-ring indices in the RFH (iwl-fh.h:334-341); the reference writes them
+ * only in its own receive init, which the gen2 path leaves to the firmware */
+#define RFH_Q0_FRBDCB_WIDX               0xA08080
+#define RFH_Q0_FRBDCB_RIDX               0xA080C0
 
 
 /* Bits of the registers above: iwl-csr.h (CSR_HW_IF_CONFIG_REG_*, CSR_RESET_LINK_PWR_MGMT_DISABLED,
