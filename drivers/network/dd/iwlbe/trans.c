@@ -1155,7 +1155,7 @@ IwlLogRxSample(
     _In_ ULONG Milliseconds)
 {
     const UCHAR *Used = Adapter->RxUsedBd.Va;
-    ULONG Closed, Count, Lines, Int, Fh;
+    ULONG Closed, Count, Lines, Int, Fh, Read;
     ULONG Chick = 0xA5A5A5A5, Rfh = 0xA5A5A5A5;
     IWL_BUS Bus;
 
@@ -1221,11 +1221,18 @@ IwlLogRxSample(
     if (Lines > IWL_RX_TRACE_MAX)
         return;
 
-    Count = (Closed - Adapter->RxRead) & (IWL_RX_RING_SIZE - 1);
+    /* the frames closed and not yet consumed: the closed count minus the host's read pointer, both
+     * taken at this instant and masked to the ring; a read pointer ahead of the sampled count means
+     * the worker consumed the frames on a fresher count than the sample's (its normal mapping
+     * lagged), so nothing is pending and the count shows zero */
+    Read = Adapter->RxRead;
+    Count = (Closed - Read) & (IWL_RX_RING_SIZE - 1);
+    if (Count > IWL_RX_RING_SIZE / 2)
+        Count = 0;
     if (Lines > 1)
     {
-        DPRINT1("IWLBE: rx closed %lu ms: closed 0x%03lx count %lu int 0x%08lx fh 0x%08lx\n",
-                Milliseconds, Closed, Count, Int, Fh);
+        DPRINT1("IWLBE: rx closed %lu ms: closed 0x%03lx count %lu read 0x%03lx int 0x%08lx fh 0x%08lx\n",
+                Milliseconds, Closed, Count, Read, Int, Fh);
         return;
     }
 
@@ -1236,9 +1243,9 @@ IwlLogRxSample(
         Chick = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
         Bus.ReleaseNicAccess(Bus.Context);
     }
-    DPRINT1("IWLBE: rx first closed %lu ms: closed 0x%03lx stts 0x%04lx count %lu used 0x%08lx 0x%08lx 0x%08lx 0x%08lx "
+    DPRINT1("IWLBE: rx first closed %lu ms: closed 0x%03lx stts 0x%04lx count %lu read 0x%03lx used 0x%08lx 0x%08lx 0x%08lx 0x%08lx "
             "int 0x%08lx fh 0x%08lx msix-hw 0x%08lx msix-fh 0x%08lx rfh 0x%08lx chick 0x%08lx msi-bit24 %s isr %lu dpc %lu\n",
-            Milliseconds, Closed, IwlLe16(Adapter->RxStatus.Va), Count,
+            Milliseconds, Closed, IwlLe16(Adapter->RxStatus.Va), Count, Read,
             IwlLe32(Used), IwlLe32(Used + IWL_RX_USED_BD_SIZE), IwlLe32(Used + 2 * IWL_RX_USED_BD_SIZE),
             IwlLe32(Used + 3 * IWL_RX_USED_BD_SIZE),
             Int, Fh,
