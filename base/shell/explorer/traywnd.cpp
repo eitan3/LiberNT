@@ -3563,6 +3563,9 @@ ChangePos:
         if (lParam && lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet") == 0)
             OnThemeChanged(WM_THEMECHANGED, 0, 0, bHandled);
 
+        if (lParam && lstrcmpiW((LPCWSTR)lParam, L"LiberExperience") == 0)
+            LiberDock_Sync(this);
+
         if (wParam == SPI_SETNONCLIENTMETRICS)
         {
             SendMessage(m_TrayNotify, uMsg, wParam, lParam);

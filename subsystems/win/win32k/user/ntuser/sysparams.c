@@ -1405,6 +1405,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
         case SPI_ROS_SETDESKWALLPAPERBITMAP:
             return SpiSetWallpaper(pvParam, fl, LongToHandle((LONG)uiParam));
 
+        case SPI_LIBER_SETEXPERIENCE:
+            return SpiSetDWord(&g_bLiberExperience, uiParam == 1, L"Software\\LiberNT\\Shell\\Design", L"Experience",
+                               fl);
+
         case SPI_SETDESKPATTERN:
             ERR("SPI_SETDESKPATTERN is unimplemented\n");
             break;

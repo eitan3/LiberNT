@@ -1597,3 +1597,20 @@ VOID LiberDock_EndSession(VOID)
     LiberDock_Stop();
     ATLASSERT(g_pLiberDock == NULL);
 }
+
+VOID LiberDock_Sync(ITrayWindow *Tray)
+{
+    ATLASSERT(Tray != NULL);
+    if (!LiberExperience_IsLiber())
+    {
+        LiberWidgets_Stop();
+        LiberDock_Stop();
+        ATLASSERT(g_pLiberDock == NULL);
+        return;
+    }
+    if (SUCCEEDED(LiberDock_Start(Tray)))
+    {
+        ATLASSERT(g_pLiberDock != NULL);
+        LiberWidgets_Start(GetShellWindow());
+    }
+}

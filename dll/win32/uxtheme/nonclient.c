@@ -651,19 +651,34 @@ ThemeCaptionButtonIsLeft(INT OffsetType, const RECT *ButtonRect, const RECT *Win
     }
 }
 
+static LONG g_ThemeLiber = -1;
+
+static LONG
+ThemeReadLiber(void)
+{
+    DWORD value = 0, size = sizeof(value);
+
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Shell\\Design", L"Experience", RRF_RT_REG_DWORD,
+                        NULL, &value, &size) == ERROR_SUCCESS && value == 1;
+}
+
 static BOOL
 ThemeIsLiber(void)
 {
-    static LONG Liber = -1;
+    if (g_ThemeLiber < 0)
+        InterlockedCompareExchange(&g_ThemeLiber, ThemeReadLiber(), -1);
+    ASSERT(g_ThemeLiber == 0 || g_ThemeLiber == 1);
+    return g_ThemeLiber == 1;
+}
 
-    if (Liber < 0)
-    {
-        DWORD value = 0, size = sizeof(value);
-        LONG read = RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Shell\\Design", L"Experience",
-                                 RRF_RT_REG_DWORD, NULL, &value, &size) == ERROR_SUCCESS && value == 1;
-        InterlockedCompareExchange(&Liber, read, -1);
-    }
-    return Liber == 1;
+BOOL
+ThemeReloadLiber(void)
+{
+    LONG read = ThemeReadLiber();
+    LONG previous = InterlockedExchange(&g_ThemeLiber, read);
+
+    ASSERT(read == 0 || read == 1);
+    return previous >= 0 && previous != read;
 }
 
 static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME htheme, INT buttonHeight)

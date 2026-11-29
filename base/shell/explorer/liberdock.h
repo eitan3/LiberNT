@@ -86,5 +86,6 @@ struct ITrayWindow;
 HRESULT LiberDock_Start(ITrayWindow *Tray);
 VOID LiberDock_Stop(VOID);
 VOID LiberDock_EndSession(VOID);
+VOID LiberDock_Sync(ITrayWindow *Tray);
 BOOL LiberDock_OpenStart(VOID);
 BOOL LiberDock_ReservedWorkArea(HMONITOR hMonitor, RECT *prcWork);

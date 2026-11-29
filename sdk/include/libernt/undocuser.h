@@ -190,6 +190,9 @@ extern "C" {
 // co_IntUnloadKeyboardLayoutEx undocumented flags
 #define UKL_NOACTIVATENEXT 0x80000000
 
+// LiberNT-private SystemParametersInfo actions
+#define SPI_LIBER_SETEXPERIENCE 0x80000005
+
 BOOL WINAPI UpdatePerUserSystemParameters(DWORD dwReserved, BOOL bEnable);
 BOOL WINAPI SetLogonNotifyWindow(HWND Wnd);
 BOOL WINAPI KillSystemTimer(HWND,UINT_PTR);
