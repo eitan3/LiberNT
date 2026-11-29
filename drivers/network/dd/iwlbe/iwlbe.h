@@ -72,6 +72,9 @@
  * device), so a timed wait cannot sample faster */
 #define IWL_RX_SAMPLE_MS                300
 #define IWL_RESTOCK_TRACE_MAX           2
+/* The alive wait writes the receive ring's pointer a second time this many milliseconds after the
+ * first write went out (IwlLogRxSample), the same word */
+#define IWL_RX_WRPTR_AGAIN_MS           2
 #define IWL_NOTIF_MAX                   256
 #define IWL_CMD_BUFFERS                 2
 #define IWL_CMD_BUFFER_SIZE             4096
@@ -208,6 +211,11 @@ typedef struct _IWL_ADAPTER
     ULONG RfhSeen;
     volatile LONG RfhLines;
     volatile BOOLEAN RxRestocked;
+    /* The load's first write pointer (IwlRestockRx): the word written and the millisecond it went
+     * out, and whether the alive wait wrote it a second time (IwlLogRxSample); reset at the kick */
+    ULONG RxWrptrValue;
+    ULONG RxRestockMs;
+    volatile LONG RxWrptrAgain;
     /* The frames the worker dispatched this load (IwlServiceRx), the lines spent; reset at the kick */
     volatile LONG RxFrameLines;
     /* The device's receive interrupt as the alive wait first saw it (IwlLogRxSample), and the
