@@ -1854,6 +1854,7 @@ IwlLogBootEnd(
     const UCHAR *Used = Adapter->RxUsedBd.Va, *Name;
     CHAR Text[512];
     ULONG i, j, Length, Value;
+    ULONG Arc1 = 0xA5A5A5A5, Lmac2 = 0xA5A5A5A5, Lmac1 = 0xA5A5A5A5, SbCfg = 0xA5A5A5A5, ScuDw9 = 0xA5A5A5A5;
     IWL_BUS Bus;
 
     Length = 0;
@@ -1875,6 +1876,21 @@ IwlLogBootEnd(
     DPRINT1("%s\n", Text);
 
     IwlLogPrphEcho(Adapter);
+
+    /* the power-down notifications the reference prints after the alive wait for AX210 and later
+     * (mvm/fw.c:331-342): four through the UMAC offset, CNVI_SCU_SEQ_DATA_DW9 without it, raw
+     * values; the line's labels are the morning log's, the registers' names are in iwlhw.h */
+    if (Bus.GrabNicAccess(Bus.Context))
+    {
+        Arc1 = IwlBusReadPrph(&Bus, WFPM_ARC1_PD_NOTIFICATION + IWL_UMAC_PRPH_OFFSET);
+        Lmac2 = IwlBusReadPrph(&Bus, WFPM_LMAC2_PD_NOTIFICATION + IWL_UMAC_PRPH_OFFSET);
+        Lmac1 = IwlBusReadPrph(&Bus, WFPM_LMAC1_PD_NOTIFICATION + IWL_UMAC_PRPH_OFFSET);
+        SbCfg = IwlBusReadPrph(&Bus, SB_MODIFY_CFG_FLAG + IWL_UMAC_PRPH_OFFSET);
+        ScuDw9 = IwlBusReadPrph(&Bus, CNVI_SCU_SEQ_DATA_DW9);
+        Bus.ReleaseNicAccess(Bus.Context);
+    }
+    DPRINT1("IWLBE: wfpm: arc1 0x%08lx arc2 0x%08lx mac-otp 0x%08lx unknown-otp 0x%08lx d2l 0x%08lx\n",
+            Arc1, Lmac2, Lmac1, SbCfg, ScuDw9);
 
     Length = 0;
     IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: boot end rx: stts 0x");
