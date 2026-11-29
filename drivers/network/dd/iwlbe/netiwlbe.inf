@@ -45,6 +45,10 @@ HKR, Interrupt Management,,0x00000010
 HKR, Interrupt Management\MessageSignaledInterruptProperties,,0x00000010
 HKR, Interrupt Management\MessageSignaledInterruptProperties,MSISupported,0x00010001,1
 HKR, Interrupt Management\MessageSignaledInterruptProperties,MessageNumberLimit,0x00010001,1
+; The driver enables only the MSI path in the device (UREG_CHICK_MSI_ENABLE), so the bus must not
+; route it MSI-X: the PCI bus reads this legacy override after the standard policy on every key
+; it consults (drivers/bus/pci/pdo.c PciPdoDetermineInterruptPolicy).
+HKR, , AllowMSIX, 0x00010001, 0
 
 [iwl.reg]
 HKR, ,                   *IfType,    0x00010001, 71
