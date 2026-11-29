@@ -86,6 +86,13 @@ IwlSendLink(
     Params.Channel = Adapter->CurrentChannel;
     Params.BeaconInterval = BeaconInterval;
     Params.DtimPeriod = DtimPeriod;
+    /* the BSS's basic rates, preamble mode, slot time and HT from its beacon, as the join took them
+     * (IwlVifJoin); the mandatory set before any join */
+    Params.CckRates = Adapter->LinkRates.CckRates;
+    Params.OfdmRates = Adapter->LinkRates.OfdmRates;
+    Params.ShortPreamble = Adapter->LinkRates.ShortPreamble;
+    Params.ShortSlot = Adapter->LinkRates.ShortSlot;
+    Params.Ht = Adapter->LinkRates.Ht;
     IwlLinkConfigBuild(Cmd, sizeof(Cmd), &Params);
     return IwlSendCommand(Adapter, IWL_GRP_MAC_CONF, IWL_CMD_LINK_CONFIG, Cmd, sizeof(Cmd), NULL, 0, NULL);
 }
@@ -128,6 +135,7 @@ IwlVifInit(
     Adapter->CurrentChannel = 1;
     Adapter->Aid = 0;
     Adapter->BeaconInterval = 0;
+    RtlZeroMemory(&Adapter->LinkRates, sizeof(Adapter->LinkRates));
     Adapter->StationAdded = FALSE;
     Adapter->LinkActive = FALSE;
 
@@ -218,7 +226,8 @@ IwlVifJoin(
     _In_ UCHAR Channel,
     _In_reads_bytes_(IWL_ADDRESS_LENGTH) const UCHAR *Bssid,
     _In_ USHORT BeaconInterval,
-    _In_ UCHAR DtimPeriod)
+    _In_ UCHAR DtimPeriod,
+    _In_ const IWL_BSS_RATES *Rates)
 {
     NTSTATUS Status;
 
@@ -233,6 +242,10 @@ IwlVifJoin(
     if (!NT_SUCCESS(Status))
         return Status;
     Adapter->CurrentChannel = Channel;
+
+    /* the link's rates, preamble mode, slot time and HT are the BSS's from here on: IwlBssRates made
+     * them of its beacon before the join (mlme.c IwlDoConnect) */
+    Adapter->LinkRates = *Rates;
 
     /* the link takes the channel context's id only while it is inactive: bind it now, mask empty */
     Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID, 0, FALSE, 0, 0);
@@ -274,18 +287,21 @@ IwlVifJoin(
  * the HE parameters dropped for a link without HE, mvm/link.c:157-161, and the EHT parameters for a
  * PHY context command of version 6, :191-207: the rates, the protection, the QoS parameters, the
  * beacon timing and the BSS color disable bit, 0x5e); the active flag is written though the mask does
- * not cover it, as the reference writes it (link.c:132) */
+ * not cover it, as the reference writes it (link.c:132); the rates, the preamble, the slot time and
+ * the HT flag are the BSS's, as the join took them from its beacon */
 NTSTATUS
 IwlVifAssociated(
     _In_ PIWL_ADAPTER Adapter,
     _In_ USHORT Aid,
     _In_ USHORT BeaconInterval,
-    _In_ UCHAR DtimPeriod)
+    _In_ UCHAR DtimPeriod,
+    _In_ const IWL_BSS_RATES *Rates)
 {
     NTSTATUS Status;
 
     Adapter->Aid = Aid ? Aid : 1;
     Adapter->BeaconInterval = BeaconInterval;
+    Adapter->LinkRates = *Rates;
     Status = IwlSendStation(Adapter);
     if (NT_SUCCESS(Status))
         Status = IwlSendMac(Adapter, IWL_FW_CTXT_ACTION_MODIFY);
