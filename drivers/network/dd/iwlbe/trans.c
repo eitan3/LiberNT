@@ -1045,6 +1045,11 @@ IwlRestockRx(
 
     KeMemoryBarrier();
     Written = (Adapter->RxWrite & ~7UL) | IWL_RX_QUEUE_WRPTR(0);
+    if (!Adapter->RxRestocked)
+    {
+        Adapter->RxWrptrValue = Written;
+        Adapter->RxRestockMs = IwlMillisecondsSince(Adapter, Adapter->KickTick);
+    }
     IwlWrite32(Adapter, HBUS_TARG_WRPTR, Written);
     Adapter->RxRestocked = TRUE;
 
@@ -1168,6 +1173,25 @@ IwlLogRxSample(
                         Milliseconds, Rfh, (Rfh & RFH_GEN_STATUS_RBD_FETCH_IDLE) != 0,
                         (Rfh & RFH_GEN_STATUS_SRAM_DMA_IDLE) != 0, (Rfh & RFH_GEN_STATUS_RXF_DMA_IDLE) != 0,
                         Rfh & ~(RFH_GEN_STATUS_RBD_FETCH_IDLE | RFH_GEN_STATUS_SRAM_DMA_IDLE | RFH_GEN_STATUS_RXF_DMA_IDLE));
+        }
+
+        /* the write pointer a second time, IWL_RX_WRPTR_AGAIN_MS after the first write went out
+         * (IwlRestockRx), the same word: the engine's status read before and after tells whether
+         * a later pointer write starts the fetch */
+        if (Milliseconds - Adapter->RxRestockMs >= IWL_RX_WRPTR_AGAIN_MS &&
+            InterlockedCompareExchange(&Adapter->RxWrptrAgain, 1, 0) == 0)
+        {
+            ULONG RfhBefore = Rfh, RfhAfter = 0xA5A5A5A5;
+
+            IwlWrite32(Adapter, HBUS_TARG_WRPTR, Adapter->RxWrptrValue);
+            IwlAdapterBus(&Bus, Adapter);
+            if (Bus.GrabNicAccess(Bus.Context))
+            {
+                RfhAfter = IwlBusReadPrph(&Bus, RFH_GEN_STATUS_AX210 + IWL_UMAC_PRPH_OFFSET);
+                Bus.ReleaseNicAccess(Bus.Context);
+            }
+            DPRINT1("IWLBE: wrptr again %lu ms: wrptr 0x%08lx rfh before 0x%08lx after 0x%08lx\n",
+                    Milliseconds, Adapter->RxWrptrValue, RfhBefore, RfhAfter);
         }
     }
 
@@ -1350,6 +1374,9 @@ IwlKickFirmware(
     InterlockedExchange(&Adapter->RxFrameLines, 0);
     Adapter->RfhSeen = 0xA5A5A5A5;
     Adapter->RxRestocked = FALSE;
+    Adapter->RxRestockMs = 0;
+    Adapter->RxWrptrValue = 0;
+    InterlockedExchange(&Adapter->RxWrptrAgain, 0);
     Adapter->RxIntSeen = FALSE;
     Adapter->KickTick.QuadPart = KeQueryInterruptTime();
     Adapter->Loading = TRUE;
