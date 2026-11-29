@@ -817,6 +817,48 @@ IwlPteOf(
 }
 #endif
 
+/* A second mapping of the receive status page and of the used ring's first page, non-cached:
+ * MmMapIoSpace of the page's physical address with MmNonCached, which this kernel maps with the
+ * cache-disable flags in the leaf entry (ntos/mm/sys/iospace.c MiMapIoSpace ->
+ * MiCacheTypeLeafFlags).  The alive wait reads both mappings at the same samples (IwlLogRxSample):
+ * entries the alias shows while the normal mapping shows none are the device's writes hidden by
+ * the normal mapping's cache; the same in both means the delivery itself came late.  Diagnostic
+ * only: nothing is written through the alias, and a page that did not map leaves its reads out */
+BOOLEAN
+IwlMapRxAlias(
+    _Inout_ PIWL_ADAPTER Adapter)
+{
+    PHYSICAL_ADDRESS Pa;
+
+    Pa = MmGetPhysicalAddress(Adapter->RxStatus.Va);
+    Adapter->RxStatusNc = MmMapIoSpace(Pa, PAGE_SIZE, MmNonCached);
+    Pa = MmGetPhysicalAddress(Adapter->RxUsedBd.Va);
+    Adapter->RxUsedNc = MmMapIoSpace(Pa, PAGE_SIZE, MmNonCached);
+    DPRINT1("IWLBE: rx alias: stts pa 0x%016llx va 0x%016llx(%c) nc 0x%016llx(%c) "
+            "used pa 0x%016llx va 0x%016llx(%c) nc 0x%016llx(%c)\n",
+            IwlDmaAddress(&Adapter->RxStatus), (ULONG_PTR)Adapter->RxStatus.Va, IwlCacheTypeOf(Adapter->RxStatus.Va),
+            (ULONG_PTR)Adapter->RxStatusNc, Adapter->RxStatusNc ? IwlCacheTypeOf(Adapter->RxStatusNc) : '-',
+            IwlDmaAddress(&Adapter->RxUsedBd), (ULONG_PTR)Adapter->RxUsedBd.Va, IwlCacheTypeOf(Adapter->RxUsedBd.Va),
+            (ULONG_PTR)Adapter->RxUsedNc, Adapter->RxUsedNc ? IwlCacheTypeOf(Adapter->RxUsedNc) : '-');
+    return Adapter->RxStatusNc && Adapter->RxUsedNc;
+}
+
+VOID
+IwlUnmapRxAlias(
+    _Inout_ PIWL_ADAPTER Adapter)
+{
+    if (Adapter->RxStatusNc)
+    {
+        MmUnmapIoSpace(Adapter->RxStatusNc, PAGE_SIZE);
+        Adapter->RxStatusNc = NULL;
+    }
+    if (Adapter->RxUsedNc)
+    {
+        MmUnmapIoSpace(Adapter->RxUsedNc, PAGE_SIZE);
+        Adapter->RxUsedNc = NULL;
+    }
+}
+
 static
 ULONGLONG
 IwlMemLe64(
@@ -993,14 +1035,58 @@ IwlRestockRx(
             Wid, Rid, (ULONG)Adapter->IsrEntries, (ULONG)Adapter->DpcEntries);
 }
 
-/* The receive engine during the alive wait, from the waiter's samples (ucode.c): the first sample
- * at which the status word's closed count differs from the last one logs one line with the
+/* The alive wait's comparison of the two mappings of the receive rings at one sample: the status
+ * word's closed count and the first entries of the used ring as the normal mapping shows them,
+ * then as the non-cached alias does (IwlMapRxAlias); an entry beyond the alias's page reads - */
+static
+VOID
+IwlLogRxAlias(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Milliseconds)
+{
+    const UCHAR *Used = Adapter->RxUsedBd.Va, *UsedNc = Adapter->RxUsedNc;
+    CHAR Text[256];
+    ULONG i, Length, Index;
+
+    Length = 0;
+    IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: rx alias ");
+    IwlAppendDec(Text, sizeof(Text), &Length, Milliseconds);
+    IwlAppendText(Text, sizeof(Text), &Length, " ms: map closed 0x");
+    IwlAppendHex(Text, sizeof(Text), &Length, IwlLe16(Adapter->RxStatus.Va) & 0xFFF, 3);
+    IwlAppendText(Text, sizeof(Text), &Length, " used");
+    for (i = 0; i < IWL_RX_ALIAS_ENTRIES; i++)
+    {
+        Index = (Adapter->RxRead + i) & (IWL_RX_RING_SIZE - 1);
+        IwlAppendText(Text, sizeof(Text), &Length, " ");
+        IwlAppendHex(Text, sizeof(Text), &Length, IwlLe32(Used + Index * IWL_RX_USED_BD_SIZE), 8);
+    }
+    IwlAppendText(Text, sizeof(Text), &Length, " | nc closed 0x");
+    IwlAppendHex(Text, sizeof(Text), &Length, IwlLe16(Adapter->RxStatusNc) & 0xFFF, 3);
+    IwlAppendText(Text, sizeof(Text), &Length, " used");
+    for (i = 0; i < IWL_RX_ALIAS_ENTRIES; i++)
+    {
+        Index = (Adapter->RxRead + i) & (IWL_RX_RING_SIZE - 1);
+        IwlAppendText(Text, sizeof(Text), &Length, " ");
+        IwlAppendHex(Text, sizeof(Text), &Length,
+                     Index < PAGE_SIZE / IWL_RX_USED_BD_SIZE ? IwlLe32(UsedNc + Index * IWL_RX_USED_BD_SIZE) : 0xFFFFFFFFULL,
+                     8);
+    }
+    DPRINT1("%s\n", Text);
+}
+
+/* The receive engine during the alive wait, from the waiter's samples (ucode.c): both interrupt
+ * registers at every sample, one line at the first at which the device shows a receive interrupt
+ * (CSR_FH_INT_STATUS's receive channels or CSR_INT bit 31 = FH_RX, iwl-csr.h:196, 223-224); the
+ * status word and the first used entries through the normal mapping and through the non-cached
+ * alias at the first sample with a closed count in either and at the two after it; then the first
+ * sample at which the status word's closed count differs from the last one logs one line with the
  * interrupt registers raw at that moment, the receive engine's status (RFH_GEN_STATUS_AX210, the
  * AX210 address the reference polls, iwl-fh.h:381) and UREG_CHICK read back (bit 24 is the MSI
  * mode the host wrote before the kick, iwl-prph.h:455-456; the boot-end echo reads it after the
  * error), then one line per used entry with the first bytes of its buffer; a count that keeps
- * changing logs at most IWL_RX_TRACE_MAX lines in all.  Nothing is read from the device while the
- * count is the last one seen; the peripheral reads go through the bus (iwlbe.bus_glue). */
+ * changing logs at most IWL_RX_TRACE_MAX lines in all.  The registers are the device's own word,
+ * never stale; nothing reaches a peripheral while the count is the last one seen, and the
+ * peripheral reads go through the bus (iwlbe.bus_glue). */
 VOID
 IwlLogRxSample(
     _In_ PIWL_ADAPTER Adapter,
@@ -1008,11 +1094,25 @@ IwlLogRxSample(
 {
     const UCHAR *Used = Adapter->RxUsedBd.Va;
     CHAR Text[320];
-    ULONG i, j, Length, Closed, Count, Vid, Value, Lines;
+    ULONG i, j, Length, Closed, Count, Vid, Lines, Int, Fh;
     ULONG Chick = 0xA5A5A5A5, Rfh = 0xA5A5A5A5;
     IWL_BUS Bus;
 
+    Int = IwlRead32(Adapter, CSR_INT);
+    Fh = IwlRead32(Adapter, CSR_FH_INT_STATUS);
     Closed = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
+    if (!Adapter->RxIntSeen &&
+        ((Fh & (CSR_FH_INT_BIT_RX_CHNL0 | CSR_FH_INT_BIT_RX_CHNL1)) || (Int & CSR_INT_BIT_FH_RX)))
+    {
+        Adapter->RxIntSeen = TRUE;
+        DPRINT1("IWLBE: rx int first %lu ms: int 0x%08lx fh 0x%08lx closed 0x%03lx\n",
+                Milliseconds, Int, Fh, Closed);
+    }
+
+    if (Adapter->RxStatusNc && Adapter->RxUsedNc && (Closed || (IwlLe16(Adapter->RxStatusNc) & 0xFFF)) &&
+        InterlockedIncrement(&Adapter->RxAliasLines) <= IWL_RX_ALIAS_LINES)
+        IwlLogRxAlias(Adapter, Milliseconds);
+
     if (Closed == Adapter->RxClosedSeen)
         return;
     Lines = (ULONG)InterlockedIncrement(&Adapter->RxTraceLines);
@@ -1021,11 +1121,10 @@ IwlLogRxSample(
         return;
 
     Count = (Closed - Adapter->RxRead) & (IWL_RX_RING_SIZE - 1);
-    Value = IwlRead32(Adapter, CSR_INT);
     if (Lines > 1)
     {
         DPRINT1("IWLBE: rx closed %lu ms: closed 0x%03lx count %lu int 0x%08lx fh 0x%08lx\n",
-                Milliseconds, Closed, Count, Value, IwlRead32(Adapter, CSR_FH_INT_STATUS));
+                Milliseconds, Closed, Count, Int, Fh);
         return;
     }
 
@@ -1038,7 +1137,7 @@ IwlLogRxSample(
     }
     DPRINT1("IWLBE: rx first closed %lu ms: closed 0x%03lx count %lu int 0x%08lx fh 0x%08lx msix-hw 0x%08lx "
             "msix-fh 0x%08lx rfh 0x%08lx chick 0x%08lx msi-bit24 %s isr %lu dpc %lu\n",
-            Milliseconds, Closed, Count, Value, IwlRead32(Adapter, CSR_FH_INT_STATUS),
+            Milliseconds, Closed, Count, Int, Fh,
             IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD), IwlRead32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD), Rfh,
             Chick, (Chick & UREG_CHICK_MSI_ENABLE) ? "set" : "clear",
             (ULONG)Adapter->IsrEntries, (ULONG)Adapter->DpcEntries);
@@ -1204,6 +1303,8 @@ IwlKickFirmware(
     InterlockedExchange(&Adapter->LoadTraceLines, 0);
     InterlockedExchange(&Adapter->RxTraceLines, 0);
     InterlockedExchange(&Adapter->RxRestockLines, 0);
+    InterlockedExchange(&Adapter->RxAliasLines, 0);
+    Adapter->RxIntSeen = FALSE;
     Adapter->KickTick.QuadPart = KeQueryInterruptTime();
     Adapter->Loading = TRUE;
     KeMemoryBarrier();
