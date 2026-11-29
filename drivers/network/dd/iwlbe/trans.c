@@ -1728,7 +1728,7 @@ IwlLogBootState(
 {
     ULONG Stage = 0, Ipc = 0, Sleep = 0;
     IWL_BUS Bus;
-    ULONG Sb1 = 0xA5A5A5A5, Sb2 = 0xA5A5A5A5, Load = 0xA5A5A5A5;
+    ULONG Sb1 = 0xA5A5A5A5, Sb2 = 0xA5A5A5A5;
 
     if (Adapter->PrphInfo.Va)
     {
@@ -1742,12 +1742,11 @@ IwlLogBootState(
     {
         Sb1 = IwlBusReadPrph(&Bus, UMAG_SB_CPU_1_STATUS + IWL_UMAC_PRPH_OFFSET);
         Sb2 = IwlBusReadPrph(&Bus, UMAG_SB_CPU_2_STATUS + IWL_UMAC_PRPH_OFFSET);
-        Load = IwlBusReadPrph(&Bus, UREG_UCODE_LOAD_STATUS + IWL_UMAC_PRPH_OFFSET);
         Bus.ReleaseNicAccess(Bus.Context);
     }
     DPRINT1("IWLBE: boot state (%s): secboot1 0x%08lx secboot2 0x%08lx stage 0x%08lx "
-            "ipc 0x%08lx sleep 0x%08lx iml_resp 0x%08lx ucode_load 0x%08lx\n",
-            Reason, Sb1, Sb2, Stage, Ipc, Sleep, IwlRead32(Adapter, CSR_IML_RESP_ADDR), Load);
+            "ipc 0x%08lx sleep 0x%08lx iml_resp 0x%08lx\n",
+            Reason, Sb1, Sb2, Stage, Ipc, Sleep, IwlRead32(Adapter, CSR_IML_RESP_ADDR));
 }
 
 /* One line of the control registers and the peripheral-information page while the firmware boots:

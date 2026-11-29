@@ -157,8 +157,9 @@ IwlMillisecondsSince(
 }
 
 /* Where the boot stands while the firmware comes up: one control-register line at each of these
- * times after the kick (the first with the peripheral snapshot), the wait in slices so the lines
- * come whether or not ALIVE arrives, up to the alive timeout */
+ * times after the kick, the wait in slices so the lines come whether or not ALIVE arrives, up to
+ * the alive timeout; the peripheral snapshot is taken only at the end of an unsuccessful wait,
+ * nothing reaches a peripheral while the firmware boots */
 static const ULONG IwlBootSamplesMs[] = { 300, 1000, 2000, 3000, 4000 };
 
 static
@@ -185,8 +186,6 @@ IwlWaitAlive(
             if (Status != STATUS_IO_TIMEOUT)
                 break;
         }
-        if (i == 0)
-            IwlLogBootState(Adapter, "300 ms");
         IwlLogBootSample(Adapter, IwlBootSamplesMs[i]);
     }
     if (Status == STATUS_IO_TIMEOUT)
