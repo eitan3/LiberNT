@@ -1943,7 +1943,9 @@ IwlLogBootEnd(
 
     /* the power-down notifications the reference prints after the alive wait for AX210 and later
      * (mvm/fw.c:331-342): four through the UMAC offset, CNVI_SCU_SEQ_DATA_DW9 without it, raw
-     * values; the line's labels are the morning log's, the registers' names are in iwlhw.h */
+     * values, each under the name the reference prints it as: WFPM_ARC1_PD_NOTIFICATION as
+     * WFPM_UMAC_PD_NOTIFICATION, WFPM_LMAC2_PD_NOTIFICATION, WFPM_LMAC1_PD_NOTIFICATION (the
+     * error path's, mvm/fw.c:265-266), SB_MODIFY_CFG_FLAG as WFPM_AUTH_KEY_0, CNVI_SCU_SEQ_DATA_DW9 */
     if (Bus.GrabNicAccess(Bus.Context))
     {
         Arc1 = IwlBusReadPrph(&Bus, WFPM_ARC1_PD_NOTIFICATION + IWL_UMAC_PRPH_OFFSET);
@@ -1953,7 +1955,7 @@ IwlLogBootEnd(
         ScuDw9 = IwlBusReadPrph(&Bus, CNVI_SCU_SEQ_DATA_DW9);
         Bus.ReleaseNicAccess(Bus.Context);
     }
-    DPRINT1("IWLBE: wfpm: arc1 0x%08lx arc2 0x%08lx mac-otp 0x%08lx unknown-otp 0x%08lx d2l 0x%08lx\n",
+    DPRINT1("IWLBE: wfpm: umac 0x%08lx lmac2 0x%08lx lmac1 0x%08lx auth-key0 0x%08lx cnvi-dw9 0x%08lx\n",
             Arc1, Lmac2, Lmac1, SbCfg, ScuDw9);
 
     Length = 0;
