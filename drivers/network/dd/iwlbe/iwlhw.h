@@ -348,14 +348,18 @@
 #define IWL_CMD_QUEUE_SIZE              128
 #define IWL_CMD_SEQ(q, i)               ((USHORT)((((q) & 0x1F) << 8) | ((i) & 0xFF)))
 
-/* ALIVE: the status value is IWL_ALIVE_STATUS_OK of fw/api/alive.h; the size and the SKU id
- * offset of the response are this driver's reading of struct iwl_alive_resp and were not
- * verified against the header in this pass. The command structure offsets further down
- * (PHY_CONFIGURATION, MAC_CONFIG, LINK_CONFIG, PHY_CONTEXT, STA_CONFIG, SESSION_PROTECTION,
- * SCD_QUEUE_CONFIG, the TX command, the RX MPDU and SCAN_REQ_UMAC) are likewise uncited. */
+/* ALIVE: the status value is IWL_ALIVE_STATUS_OK of fw/api/alive.h; the response is struct
+ * iwl_alive_ntf of that header, UCODE_ALIVE_NTFY_API_S_VER_8 (the notification version the image
+ * declares, TLV 48): status 0, flags 2, lmac_data[2] 4 (struct iwl_lmac_alive is 48 bytes: its
+ * eight debug addresses), umac_data 100, sku_id 116 (struct iwl_sku_id: three words), imr 128,
+ * platform_id 144: 152 bytes in all. Versions 6 and 7 put sku_id at the same place; earlier
+ * ones carry none (mvm/fw.c iwl_alive_fn reads it from version 6 on). The command structure
+ * offsets further down (PHY_CONFIGURATION, MAC_CONFIG, LINK_CONFIG, PHY_CONTEXT, STA_CONFIG,
+ * SESSION_PROTECTION, SCD_QUEUE_CONFIG, the TX command, the RX MPDU and SCAN_REQ_UMAC) are
+ * verified against the reference structs of the versions the image declares (host test t_cmds.c). */
 #define IWL_ALIVE_STATUS_OK             0xCAFE
 #define IWL_ALIVE_SIZE                  152
-#define IWL_ALIVE_SKU_ID                108
+#define IWL_ALIVE_SKU_ID                116
 
 #define IWL_FW_CTXT_ACTION_ADD          1
 #define IWL_FW_CTXT_ACTION_MODIFY       2
