@@ -40,6 +40,9 @@ list(APPEND SOURCE
     CheckElevationEnabled.c
     Arm64ThreadContext.c
     Arm64ThreadIdRegister.c
+    ProcessorFeatures.c
+    PrefetchVirtualMemory.c
+    ProcessAddressSpaceIsolation.c
     ConsoleCommandHistory.c
     ConsoleCP.c
     ConsoleFontInfo.c
@@ -52,6 +55,7 @@ list(APPEND SOURCE
     ConsoleReadSharedInput.c
     ConsoleVirtualTerminal.c
     CopyContext.c
+    CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
     CreateDirectoryRoot.c
@@ -85,6 +89,7 @@ list(APPEND SOURCE
     FindFiles.c
     FindPackagesByPackageFamily.c
     FLS.c
+    FlushProcessWriteBuffers.c
     FormatMessage.c
     GetComputerNameEx.c
     GetCPInfo.c

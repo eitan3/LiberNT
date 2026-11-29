@@ -2563,6 +2563,56 @@ HalpPsciCall(
     }
 }
 
+#define HALP_PSCI_VERSION                 0x84000000ULL
+#define HALP_PSCI_FEATURES                0x8400000AULL
+#define HALP_SMCCC_VERSION                0x80000000ULL
+#define HALP_SMCCC_ARCH_FEATURES          0x80000001ULL
+#define HALP_SMCCC_ARCH_WORKAROUND_1      0x80008000ULL
+#define HALP_SMCCC_ARCH_WORKAROUND_3      0x80003FFFULL
+
+static
+BOOLEAN
+HalpQuerySmcccArchWorkaround(
+    _In_ ULONGLONG FunctionId)
+{
+    LONG Status;
+
+    if (!HalpArm64PsciInfo.Present)
+        return FALSE;
+    if (HalpPsciCall(HALP_PSCI_VERSION, 0, 0, 0) < 0x10000)
+        return FALSE;
+    if (HalpPsciCall(HALP_PSCI_FEATURES, HALP_SMCCC_VERSION, 0, 0) != PSCI_SUCCESS)
+        return FALSE;
+    if (HalpPsciCall(HALP_SMCCC_VERSION, 0, 0, 0) < 0x10001)
+        return FALSE;
+    Status = HalpPsciCall(HALP_SMCCC_ARCH_FEATURES, FunctionId, 0, 0);
+    return Status == 0 || Status == 1;
+}
+
+BOOLEAN
+NTAPI
+HalArm64QueryBranchPredictorWorkaround(VOID)
+{
+    return HalpQuerySmcccArchWorkaround(HALP_SMCCC_ARCH_WORKAROUND_1);
+}
+
+BOOLEAN
+NTAPI
+HalArm64QueryBranchHistoryWorkaround(
+    _Out_ PBOOLEAN UseHvc)
+{
+    *UseHvc = HalpArm64PsciInfo.UseHvc;
+    return HalpQuerySmcccArchWorkaround(HALP_SMCCC_ARCH_WORKAROUND_3);
+}
+
+VOID
+NTAPI
+HalArm64InvokeBranchPredictorWorkaround(VOID)
+{
+    ASSERT(HalpArm64PsciInfo.Present);
+    (VOID)HalpPsciCall(HALP_SMCCC_ARCH_WORKAROUND_1, 0, 0, 0);
+}
+
 /*
  * PSCI SYSTEM_RESET - reset the entire system.
  * This function does not return on success.
@@ -6958,19 +7008,20 @@ IoMapTransfer(
     if (!NeedsBounceBuffer && !HalpArm64DmaCoherent(AdapterObject) && TransferLength > 0)
     {
         ULONG_PTR KsegVa = (ULONG_PTR)HalpPhysicalAlias(PhysicalAddress.QuadPart);
-        ULONG_PTR Aligned = KsegVa & ~63ULL;
+        ULONG_PTR Line = HalpArm64GetCacheLineSize();
+        ULONG_PTR Aligned = KsegVa & ~(Line - 1);
         ULONG_PTR End = KsegVa + TransferLength;
 
         if (WriteToDevice)
         {
             /* Device will read from memory - clean cache */
-            for (; Aligned < End; Aligned += 64)
+            for (; Aligned < End; Aligned += Line)
                 ARM64_DC(CVAC, Aligned);
         }
         else
         {
             /* Device will write to memory - clean and invalidate cache */
-            for (; Aligned < End; Aligned += 64)
+            for (; Aligned < End; Aligned += Line)
                 ARM64_DC(CIVAC, Aligned);
         }
 

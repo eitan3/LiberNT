@@ -25,9 +25,11 @@ KMT_TESTFUNC Test_SeAuditAlarm;
 KMT_TESTFUNC Test_SeSecurityDirectory;
 KMT_TESTFUNC Test_SeSaclParts;
 KMT_TESTFUNC Test_FltMgrIo;
+KMT_TESTFUNC Test_FltMgrVolInfo;
 KMT_TESTFUNC Test_FltMgrScan;
 KMT_TESTFUNC Test_FltMgrTx;
 KMT_TESTFUNC Test_CmFlushReaders;
+KMT_TESTFUNC Test_FsRtlUncProvider;
 KMT_TESTFUNC Test_NtfsTxfRecovery;
 KMT_TESTFUNC Test_FltMgrLoad;
 KMT_TESTFUNC Test_FltMgrReg;
@@ -130,9 +132,11 @@ const KMT_TEST TestList[] =
     { "SeSecurityDirectory",          Test_SeSecurityDirectory },
     { "SeSaclParts",                  Test_SeSaclParts },
     { "FltMgrIo",                     Test_FltMgrIo },
+    { "FltMgrVolInfo",                Test_FltMgrVolInfo },
     { "FltMgrScan",                   Test_FltMgrScan },
     { "FltMgrTx",                     Test_FltMgrTx },
     { "CmFlushReaders",               Test_CmFlushReaders },
+    { "FsRtlUncProvider",             Test_FsRtlUncProvider },
     { "NtfsTxfRecovery",              Test_NtfsTxfRecovery },
     { "-FltMgrLoad",                  Test_FltMgrLoad }, // TODO: WIP/untested/crashes.
     { "-FltMgrReg",                   Test_FltMgrReg }, // TODO: WIP/untested/crashes.

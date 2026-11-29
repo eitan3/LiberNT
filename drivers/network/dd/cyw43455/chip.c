@@ -1474,6 +1474,27 @@ CywChipBringUp(
     return CywChipConfigureFirmware(Adapter);
 }
 
+static
+BOOLEAN
+CywCapabilityPresent(
+    _In_z_ PCSTR Capabilities,
+    _In_z_ PCSTR Name)
+{
+    SIZE_T NameLength = strlen(Name);
+    PCSTR Cursor = Capabilities;
+
+    while ((Cursor = strstr(Cursor, Name)) != NULL)
+    {
+        if ((Cursor == Capabilities || Cursor[-1] == ' ') &&
+            (Cursor[NameLength] == ' ' || Cursor[NameLength] == '\0'))
+        {
+            return TRUE;
+        }
+        Cursor += NameLength;
+    }
+    return FALSE;
+}
+
 NTSTATUS
 CywChipConfigureFirmware(
     _In_ PCYW_ADAPTER Adapter)
@@ -1629,6 +1650,34 @@ CywChipConfigureFirmware(
         Adapter->FirmwareSupplicantSupported =
             NT_SUCCESS(CywFilIovarGet(Adapter, "sup_wpa", &SupWpa, sizeof(SupWpa)));
         DPRINT1("CYW: firmware supplicant %s\n", Adapter->FirmwareSupplicantSupported ? "available" : "unavailable");
+    }
+
+    {
+        CHAR Capabilities[512];
+
+        RtlZeroMemory(Capabilities, sizeof(Capabilities));
+        Adapter->FirmwareSaeSupported =
+            NT_SUCCESS(CywFilIovarGet(Adapter, "cap", Capabilities, sizeof(Capabilities) - 1)) &&
+            CywCapabilityPresent(Capabilities, "sae");
+        DPRINT1("CYW: firmware SAE %s\n", Adapter->FirmwareSaeSupported ? "available" : "unavailable");
+    }
+
+    if (Adapter->Pcie == NULL)
+    {
+        UCHAR PlatformAddress[CYW_ADDRESS_LENGTH];
+
+        if (CywSdioQueryPlatformAddress(Adapter, PlatformAddress))
+        {
+            Status = CywFilIovarSet(Adapter, "cur_etheraddr", PlatformAddress, CYW_ADDRESS_LENGTH);
+            DPRINT1("CYW: platform address %02x:%02x:%02x:%02x:%02x:%02x: 0x%08lx\n", PlatformAddress[0],
+                    PlatformAddress[1], PlatformAddress[2], PlatformAddress[3], PlatformAddress[4],
+                    PlatformAddress[5], Status);
+        }
+        else
+        {
+            /* FIXME: without a platform local-mac-address the NVRAM template address is used */
+            DPRINT1("CYW: no platform address, keeping the NVRAM address\n");
+        }
     }
 
     Status = CywFilIovarGet(Adapter, "cur_etheraddr",

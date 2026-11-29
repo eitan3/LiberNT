@@ -15,6 +15,7 @@ add_subdirectory(ndis)
 add_subdirectory(ntfs)
 add_subdirectory(ntos_cc)
 add_subdirectory(ntos_cm)
+add_subdirectory(ntos_fsrtl)
 add_subdirectory(ntos_io)
 add_subdirectory(ntos_ke)
 add_subdirectory(ntos_mm)
@@ -181,6 +182,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExResourceDeleteHeld.c
     ntos_ex/ExResourceBoost.c
     ntos_ex/ExResourceExtra.c
+    ntos_ex/ExResourceStress.c
     ntos_ex/ExRundown.c
     ntos_ex/ExSequencedList.c
     ntos_ex/ExTimeZone.c
@@ -661,10 +663,12 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltmgr_io/fltmgr_io_user.c
     fltmgr/fltmgr_scan/fltmgr_scan_user.c
     fltmgr/fltmgr_tx/fltmgr_tx_user.c
+    fltmgr/fltmgr_volinfo/fltmgr_volinfo_user.c
     fltmgr/fltmgr_load/fltmgr_user.c
     fltmgr/fltmgr_register/fltmgr_reg_user.c
 
     ntos_cm/CmFlushReaders_user.c
+    ntos_fsrtl/FsRtlUncProvider_user.c
 
     ntfs/NtfsTxfRecovery_user.c
 
@@ -776,9 +780,11 @@ add_custom_target(kmtest_drivers)
 add_dependencies(kmtest_drivers
     kmtest_drv
     example_drv
+    fsrtluncprovider_drv
     ndissg_drv
     FltMgrLoad_drv
     fltmgrio_drv
+    fltmgrvolinfo_drv
     fltmgr_create
     fltmgrreg_drv
     ntfstxfrecovery_drv

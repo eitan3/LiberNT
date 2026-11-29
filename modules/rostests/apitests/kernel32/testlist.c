@@ -38,6 +38,9 @@ extern void func_Mailslot(void);
 extern void func_WriteProcessMemoryAccess(void);
 extern void func_Arm64ThreadContext(void);
 extern void func_Arm64ThreadIdRegister(void);
+extern void func_ProcessorFeatures(void);
+extern void func_PrefetchVirtualMemory(void);
+extern void func_ProcessAddressSpaceIsolation(void);
 extern void func_ConsoleAlias(void);
 extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCommandHistory(void);
@@ -52,6 +55,7 @@ extern void func_ConsoleProcessInheritance(void);
 extern void func_ConsoleReadSharedInput(void);
 extern void func_ConsoleVirtualTerminal(void);
 extern void func_CopyContext(void);
+extern void func_CopyFileProgress(void);
 extern void func_CpuSetsApi(void);
 extern void func_CreateAfterMissingName(void);
 extern void func_CreateDirectoryRoot(void);
@@ -81,6 +85,7 @@ extern void func_FileObjectId(void);
 extern void func_FindFiles(void);
 extern void func_FindPackagesByPackageFamily(void);
 extern void func_FLS(void);
+extern void func_FlushProcessWriteBuffers(void);
 extern void func_FormatMessage(void);
 extern void func_GetComputerNameEx(void);
 extern void func_GetCPInfo(void);
@@ -288,6 +293,9 @@ const struct test winetest_testlist[] =
     { "DirectoryEntryUpdates", func_DirectoryEntryUpdates },
     { "Arm64ThreadContext",          func_Arm64ThreadContext },
     { "Arm64ThreadIdRegister",       func_Arm64ThreadIdRegister },
+    { "ProcessorFeatures",           func_ProcessorFeatures },
+    { "PrefetchVirtualMemory",       func_PrefetchVirtualMemory },
+    { "ProcessAddressSpaceIsolation", func_ProcessAddressSpaceIsolation },
     { "ConsoleAlias", func_ConsoleAlias },
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
     { "ConsoleCharInput",            func_ConsoleCharInput },
@@ -304,6 +312,7 @@ const struct test winetest_testlist[] =
     { "ConsoleReadSharedInput",      func_ConsoleReadSharedInput },
     { "ConsoleVirtualTerminal",      func_ConsoleVirtualTerminal },
     { "CopyContext",                 func_CopyContext },
+    { "CopyFileProgress",            func_CopyFileProgress },
     { "CpuSetsApi",                  func_CpuSetsApi },
     { "CreateAfterMissingName",      func_CreateAfterMissingName },
     { "CreateDirectoryRoot",         func_CreateDirectoryRoot },
@@ -333,6 +342,7 @@ const struct test winetest_testlist[] =
     { "FindFiles",                   func_FindFiles },
     { "FindPackagesByPackageFamily", func_FindPackagesByPackageFamily },
     { "FLS",                         func_FLS },
+    { "FlushProcessWriteBuffers",    func_FlushProcessWriteBuffers },
     { "FormatMessage",               func_FormatMessage },
     { "GetComputerNameEx",           func_GetComputerNameEx },
     { "GetCPInfo",                   func_GetCPInfo },

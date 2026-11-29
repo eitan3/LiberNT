@@ -131,6 +131,24 @@ NtfsGetSectorSizeInfo(PVolumeContextBlock VolCB,
 
 static
 NTSTATUS
+NtfsGetDeviceInfo(PVolumeContextBlock VolCB,
+                  PFILE_FS_DEVICE_INFORMATION Buffer,
+                  PULONG Length)
+{
+    if (*Length < sizeof(FILE_FS_DEVICE_INFORMATION))
+        return STATUS_BUFFER_OVERFLOW;
+
+    if (!VolCB->StorageDevice)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    Buffer->DeviceType = FILE_DEVICE_DISK;
+    Buffer->Characteristics = VolCB->StorageDevice->Characteristics;
+    *Length -= sizeof(FILE_FS_DEVICE_INFORMATION);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 NtfsGetSizeInfo(PDEVICE_OBJECT DeviceObject,
                 PFILE_FS_SIZE_INFORMATION Buffer,
                 PULONG Length)
@@ -343,8 +361,12 @@ NtfsFsdQueryVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                                          (PFILE_FS_FULL_SIZE_INFORMATION)SystemBuffer,
                                          &BufferLength);
             break;
-        case FileFsControlInformation:
         case FileFsDeviceInformation:
+            Status = NtfsGetDeviceInfo(VolCB,
+                                       (PFILE_FS_DEVICE_INFORMATION)SystemBuffer,
+                                       &BufferLength);
+            break;
+        case FileFsControlInformation:
         case FileFsDriverPathInformation:
             Status = STATUS_NOT_IMPLEMENTED;
             break;
@@ -502,7 +524,8 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     ExInitializeRundownProtection(&VolCB->FileWrites);
     ExInitializeRundownProtection(&VolCB->PagingWrites);
     ExInitializeFastMutex(&VolCB->VolumeStateMutex);
-    ExInitializeFastMutex(&VolCB->StreamListMutex);
+    for (Index = 0; Index < NTFS_STREAM_BUCKET_LOCKS; Index++)
+        ExInitializeFastMutex(&VolCB->StreamBucketMutex[Index]);
     ExInitializeFastMutex(&VolCB->MissingNameMutex);
     ExInitializeFastMutex(&VolCB->OpenLinkMutex);
     InitializeListHead(&VolCB->MissingNameList);
@@ -526,10 +549,10 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     VolCB->CachedDirPathLength = 0;
     VolCB->CachedDirGeneration = 0;
     VolCB->DirGeneration = 0;
-    ExInitializeFastMutex(&VolCB->IdleFcbMutex);
-    InitializeListHead(&VolCB->IdleFcbList);
-    VolCB->IdleFcbCount = 0;
-    InitializeListHead(&VolCB->StreamList);
+    ASSERT(((ULONG_PTR)&VolCB->IdleFcbList & (MEMORY_ALLOCATION_ALIGNMENT - 1)) == 0);
+    InitializeSListHead(&VolCB->IdleFcbList);
+    ExInitializeNPagedLookasideList(&VolCB->StreamLookaside, NtfsAllocateStreamContext, NtfsFreeStreamContext,
+                                    POOL_NX_ALLOCATION, sizeof(StreamContextBlock), TAG_NTFS, 0);
     for (Index = 0; Index < NTFS_STREAM_HASH_BUCKETS; Index++)
         InitializeListHead(&VolCB->StreamHash[Index]);
     for (Index = 0; Index < NTFS_LINK_HASH_BUCKETS; Index++)
@@ -640,6 +663,9 @@ NtfsIsNameKnownMissing(_In_ PVolumeContextBlock VolCB,
     BOOLEAN Found = FALSE;
 
     if (!VolCB || !Name || !Length)
+        return FALSE;
+
+    if (ReadULongAcquire(&VolCB->MissingNameCount) == 0)
         return FALSE;
 
     Length = NtfsMissingNameLength(Name, Length);

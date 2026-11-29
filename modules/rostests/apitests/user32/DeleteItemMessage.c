@@ -41,11 +41,11 @@ ExpectDeleted(PCSTR Name, PCSTR Step, UINT Count, UINT Item0, ULONG_PTR Data0, U
 {
     ok(DeletedCount == Count, "%s %s: %u WM_DELETEITEM, expected %u\n", Name, Step, DeletedCount, Count);
     if (Count > 0 && DeletedCount > 0)
-        ok(DeletedItem[0] == Item0 && DeletedData[0] == Data0, "%s %s: first item %u data %p, expected %u data %p\n",
-           Name, Step, DeletedItem[0], (PVOID)DeletedData[0], Item0, (PVOID)Data0);
+        ok(DeletedItem[0] == Item0 && DeletedData[0] == Data0, "%s %s: first item %u data %Ix, expected %u data %Ix\n",
+           Name, Step, DeletedItem[0], (size_t)DeletedData[0], Item0, (size_t)Data0);
     if (Count > 1 && DeletedCount > 1)
-        ok(DeletedItem[1] == Item1 && DeletedData[1] == Data1, "%s %s: second item %u data %p, expected %u data %p\n",
-           Name, Step, DeletedItem[1], (PVOID)DeletedData[1], Item1, (PVOID)Data1);
+        ok(DeletedItem[1] == Item1 && DeletedData[1] == Data1, "%s %s: second item %u data %Ix, expected %u data %Ix\n",
+           Name, Step, DeletedItem[1], (size_t)DeletedData[1], Item1, (size_t)Data1);
     DeletedCount = 0;
 }
 
