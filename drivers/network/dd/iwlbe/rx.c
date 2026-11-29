@@ -240,34 +240,55 @@ IwlHandlePacket(
            Group, Command, PayloadLength);
 }
 
+/* The protection of a frame about to go out (iwlsec.h IwlTxProtection), decided under the lock from the
+ * stored privacy exemption list and the keys; a frame that is protected gets the pairwise key and
+ * the next transmit PN, the same lock held */
+IWL_TX_PROTECT
+IwlFrameProtection(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_reads_bytes_(Length) const UCHAR *Frame,
+    _In_ ULONG Length,
+    _In_ ULONG HeaderLength,
+    _In_ USHORT SendAction,
+    _Out_writes_bytes_(16) PUCHAR Tk,
+    _Out_ PULONGLONG Pn)
+{
+    IWL_TX_SECURITY Security;
+    IWL_TX_PROTECT Protect;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Security.List = Adapter->PrivacyExemption;
+    Security.ListCount = Adapter->PrivacyExemptionCount;
+    Security.PairwiseKey = Adapter->SoftwareCrypto && Adapter->MgmtKeyValid;
+    Security.Pmf = Adapter->PmfActive;
+    Protect = IwlTxProtection(&Security, Frame, Length, HeaderLength, SendAction);
+    if (Protect == IwlTxCcmp)
+    {
+        *Pn = ++Adapter->MgmtTxPn;
+        RtlCopyMemory(Tk, Adapter->MgmtTk, 16);
+    }
+    NdisReleaseSpinLock(&Adapter->Lock);
+    return Protect;
+}
+
 static
 VOID
 IwlEncryptData(
     _In_ PIWL_ADAPTER Adapter,
     _Inout_updates_bytes_(*Length + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN) PUCHAR Frame,
-    _Inout_ PULONG Length)
+    _Inout_ PULONG Length,
+    _In_ USHORT SendAction)
 {
     ULONG HeaderLength, BodyLength;
     ULONGLONG Pn = 0;
     UCHAR Tk[16];
-    BOOLEAN Valid;
-
-    if ((Frame[0] & DOT11_FC0_TYPE_MASK) != DOT11_FC0_TYPE_DATA || (Frame[4] & 0x01))
-        return;
 
     HeaderLength = IwlFrameHeaderLength(Frame, *Length);
     if (!HeaderLength)
         return;
 
-    NdisAcquireSpinLock(&Adapter->Lock);
-    Valid = Adapter->SoftwareCrypto && Adapter->MgmtKeyValid;
-    if (Valid)
-    {
-        Pn = ++Adapter->MgmtTxPn;
-        RtlCopyMemory(Tk, Adapter->MgmtTk, sizeof(Tk));
-    }
-    NdisReleaseSpinLock(&Adapter->Lock);
-    if (!Valid)
+    /* EAPOL goes out plain whatever the sender says (iwlsec.h); the firmware encrypts nothing */
+    if (IwlFrameProtection(Adapter, Frame, *Length, HeaderLength, SendAction, Tk, &Pn) != IwlTxCcmp)
         return;
 
     BodyLength = *Length - HeaderLength;
@@ -284,7 +305,7 @@ NTSTATUS
 IwlSendNetBuffer(
     _In_ PIWL_ADAPTER Adapter,
     _In_ PNET_BUFFER NetBuffer,
-    _In_ BOOLEAN Exempt)
+    _In_ USHORT SendAction)
 {
     ULONG Length = NET_BUFFER_DATA_LENGTH(NetBuffer);
     PUCHAR Storage = Adapter->TxFrame, Data;
@@ -298,8 +319,7 @@ IwlSendNetBuffer(
     if (Data != Storage)
         RtlCopyMemory(Storage, Data, Length);
 
-    if (!Exempt)
-        IwlEncryptData(Adapter, Storage, &Length);
+    IwlEncryptData(Adapter, Storage, &Length, SendAction);
 
     Adapter->TxBytes += Length;
     return IwlTxFrame(Adapter, Storage, Length, FALSE);

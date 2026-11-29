@@ -99,7 +99,7 @@ IwlTxPump(
     PNET_BUFFER_LIST Nbl;
     PNET_BUFFER NetBuffer;
     NDIS_STATUS Status;
-    BOOLEAN Exempt;
+    USHORT SendAction;
 
     while ((Nbl = IwlDequeueNbl(Adapter)) != NULL)
     {
@@ -111,11 +111,11 @@ IwlTxPump(
         else
         {
             SendContext = NET_BUFFER_LIST_INFO(Nbl, MediaSpecificInformation);
-            Exempt = SendContext && SendContext->usExemptionActionType == DOT11_EXEMPT_ALWAYS;
+            SendAction = SendContext ? SendContext->usExemptionActionType : IWL_EXEMPT_NONE;
 
             for (NetBuffer = NET_BUFFER_LIST_FIRST_NB(Nbl); NetBuffer; NetBuffer = NET_BUFFER_NEXT_NB(NetBuffer))
             {
-                if (NT_SUCCESS(IwlSendNetBuffer(Adapter, NetBuffer, Exempt)))
+                if (NT_SUCCESS(IwlSendNetBuffer(Adapter, NetBuffer, SendAction)))
                 {
                     Adapter->TxOk++;
                 }
