@@ -382,13 +382,8 @@ IwlConfigureFirmware(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    RtlZeroMemory(Buffer, sizeof(Buffer));
-    IwlPutLe32(Buffer + 4, Adapter->ValidTxChains);
-    IwlPutLe32(Buffer + 8, Adapter->ValidRxChains);
-    Status = IwlSendCommand(Adapter, IWL_GRP_LONG, IWL_CMD_SCAN_CFG, Buffer, IWL_SCAN_CONFIG_SIZE, NULL, 0, NULL);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
+    /* the reference's order after the soc configuration (mvm/fw.c iwl_mvm_up): the device power
+     * command, the regulatory update, and only then the scan configuration */
     RtlZeroMemory(Buffer, sizeof(Buffer));
     Status = IwlSendCommand(Adapter, IWL_GRP_LEGACY, IWL_CMD_POWER_TABLE, Buffer, IWL_POWER_CMD_SIZE, NULL, 0, NULL);
     if (!NT_SUCCESS(Status))
@@ -410,7 +405,13 @@ IwlConfigureFirmware(
     }
     IwlUpdateChannels(Adapter, Response, Returned, Header);
     IwlFree(Response);
-    return Adapter->FirmwareDead ? STATUS_DEVICE_HARDWARE_ERROR : STATUS_SUCCESS;
+    if (Adapter->FirmwareDead)
+        return STATUS_DEVICE_HARDWARE_ERROR;
+
+    RtlZeroMemory(Buffer, sizeof(Buffer));
+    IwlPutLe32(Buffer + 4, Adapter->ValidTxChains);
+    IwlPutLe32(Buffer + 8, Adapter->ValidRxChains);
+    return IwlSendCommand(Adapter, IWL_GRP_LONG, IWL_CMD_SCAN_CFG, Buffer, IWL_SCAN_CONFIG_SIZE, NULL, 0, NULL);
 }
 
 /* The notification versions the driver parses with, against the versions the image declares: one
