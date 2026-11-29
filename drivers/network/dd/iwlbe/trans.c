@@ -1167,7 +1167,7 @@ IwlRestockRx(
      * -> iwl_pcie_rxmq_restock:246-288 -> iwl_pcie_restock_bd:222-241): every buffer is free and
      * each gets its entry (id, address) at the write index, as the later restocks take the entries
      * the worker recycled (IwlServiceRx); the pointer follows the entries */
-    if (!Adapter->RxRestocked)
+    if (!Adapter->RxRestocked && InterlockedCompareExchange(&Adapter->RxRestockTaken, 1, 0) == 0)
     {
         for (i = 0; i < IWL_RX_POSTED; i++)
         {
@@ -1204,7 +1204,7 @@ IwlRestockRx(
     }
     DPRINT1("IWLBE: rx restock %lu ms: wrptr 0x%08lx read-back 0x%08lx write %lu free0 id %lu pa 0x%016llx "
             "chick 0x%08lx msi-bit24 %s isr %lu dpc %lu\n",
-            IwlMillisecondsSince(Adapter, Adapter->KickTick), Written, IwlRead32(Adapter, HBUS_TARG_WRPTR),
+            Adapter->RxRestockMs, Written, IwlRead32(Adapter, HBUS_TARG_WRPTR),
             Adapter->RxWrite, IwlLe16(Free), (ULONGLONG)IwlLe32(Free + 8) | ((ULONGLONG)IwlLe32(Free + 12) << 32),
             Chick, (Chick & UREG_CHICK_MSI_ENABLE) ? "set" : "clear",
             (ULONG)Adapter->IsrEntries, (ULONG)Adapter->DpcEntries);
@@ -2104,6 +2104,37 @@ IwlServiceRx(
         IwlRestockRx(Adapter);
 }
 
+/* The first restock goes out from the service routine when the ALIVE cause arrives, as the
+ * reference posts the pointer in its interrupt thread (pcie/rx.c:2006-2015): the free ring's
+ * entries and the pointer, nothing else - no lock, no peripheral access and no print at device
+ * level.  Whoever takes the first restock fills the ring (InterlockedCompareExchange); the other
+ * side then writes the pointer alone.  The worker's IwlRestockRx logs the state afterwards */
+static
+VOID
+IwlRestockRxFromIsr(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    ULONG i, Written;
+
+    if (!Adapter->Loading || !Adapter->RxFreeBd.Va)
+        return;
+    if (!Adapter->RxRestocked && InterlockedCompareExchange(&Adapter->RxRestockTaken, 1, 0) == 0)
+    {
+        for (i = 0; i < IWL_RX_POSTED; i++)
+        {
+            IwlPutLe16((PUCHAR)Adapter->RxFreeBd.Va + Adapter->RxWrite * IWL_RX_FREE_BD_SIZE, i + 1);
+            IwlPutLe64((PUCHAR)Adapter->RxFreeBd.Va + Adapter->RxWrite * IWL_RX_FREE_BD_SIZE + 8, Adapter->RbPa[i]);
+            Adapter->RxWrite = (Adapter->RxWrite + 1) & (IWL_RX_RING_SIZE - 1);
+        }
+        Written = (Adapter->RxWrite & ~7UL) | IWL_RX_QUEUE_WRPTR(0);
+        Adapter->RxWrptrValue = Written;
+        Adapter->RxRestockMs = IwlMillisecondsSince(Adapter, Adapter->KickTick);
+        KeMemoryBarrier();
+        IwlWrite32(Adapter, HBUS_TARG_WRPTR, Written);
+        Adapter->RxRestocked = TRUE;
+    }
+}
+
 static
 BOOLEAN
 IwlIsr(
@@ -2134,6 +2165,11 @@ IwlIsr(
     Causes |= Ict;
     if (!Causes)
         return FALSE;
+
+    /* the first restock at once, at device level (IwlRestockRxFromIsr): the firmware configured
+     * the receive engine before it raised this cause */
+    if (Causes & CSR_INT_BIT_ALIVE)
+        IwlRestockRxFromIsr(Adapter);
 
     Fh = IwlRead32(Adapter, CSR_FH_INT_STATUS);
     IwlWrite32(Adapter, CSR_INT_MASK, 0);
