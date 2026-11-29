@@ -15,6 +15,7 @@
 #include "iwlhw.h"
 #include "iwlfw.h"
 #include "iwldisc.h"
+#include "iwlwait.h"
 #include "iwlcap.h"
 
 #define IWL_TAG                         'lwIB'
@@ -220,7 +221,7 @@ typedef struct _IWL_ADAPTER
     ULONG CommandReturned;
 
     KEVENT NotifEvent;
-    volatile LONG NotifArmed;
+    IWL_WAIT Wait;
     UCHAR NotifGroup;
     UCHAR NotifCommand;
     ULONG NotifLength;

@@ -1084,7 +1084,7 @@ IwlArmNotification(
     Adapter->NotifCommand = Command;
     Adapter->NotifLength = 0;
     KeClearEvent(&Adapter->NotifEvent);
-    InterlockedExchange(&Adapter->NotifArmed, 1);
+    IwlWaitArm(&Adapter->Wait);
 }
 
 NTSTATUS
@@ -1107,10 +1107,10 @@ IwlWaitNotificationEx(
     Timeout.QuadPart = -(LONGLONG)TimeoutMs * 10000;
     Status = KeWaitForSingleObject(&Adapter->NotifEvent, Executive, KernelMode, FALSE, &Timeout);
     if (Disarm)
-        InterlockedExchange(&Adapter->NotifArmed, 0);
-    if (Status == STATUS_TIMEOUT)
-        return STATUS_IO_TIMEOUT;
-    return Adapter->FirmwareDead ? STATUS_DEVICE_HARDWARE_ERROR : STATUS_SUCCESS;
+        InterlockedExchange(&Adapter->Wait.Armed, 0);
+    /* a notification delivered before the error flag was set wins over it (iwlwait.h): the
+     * dispatcher and the error path signal in the same worker pass */
+    return IwlWaitOutcome(&Adapter->Wait, Status != STATUS_TIMEOUT, Adapter->FirmwareDead);
 }
 
 static
@@ -1484,12 +1484,12 @@ IwlDispatchPacket(
     Payload = Packet + 8;
     PayloadLength = Length - 4;
 
-    if (InterlockedCompareExchange(&Adapter->NotifArmed, 0, 0) &&
+    if (InterlockedCompareExchange(&Adapter->Wait.Armed, 0, 0) &&
         Group == Adapter->NotifGroup && Command == Adapter->NotifCommand)
     {
         Adapter->NotifLength = min(PayloadLength, IWL_NOTIF_MAX);
         RtlCopyMemory(Adapter->NotifData, Payload, Adapter->NotifLength);
-        InterlockedExchange(&Adapter->NotifArmed, 0);
+        IwlWaitDeliver(&Adapter->Wait);
         KeSetEvent(&Adapter->NotifEvent, IO_NETWORK_INCREMENT, FALSE);
     }
 
@@ -2019,6 +2019,10 @@ IwlWorkerThread(
                 Causes |= CSR_INT_BIT_HW_ERR;
             }
 
+            /* the receive rings before anything else: a notification this pass dispatches must be
+             * recorded as delivered before the error path of the same pass signals the waiter */
+            IwlServiceRx(Adapter);
+
             /* While the firmware boots, one line per new interrupt cause set, bounded */
             if (Adapter->Loading)
                 Adapter->LoadCausesSeen |= Causes;
@@ -2042,8 +2046,6 @@ IwlWorkerThread(
                         (IwlRead32(Adapter, CSR_GP_CNTRL) & CSR_GP_CNTRL_RFKILL) ? "on" : "off");
             if (Causes & CSR_INT_BIT_CT_KILL)
                 DPRINT1("IWLBE: critical temperature shutdown\n");
-
-            IwlServiceRx(Adapter);
 
             if (Causes & (CSR_INT_BIT_HW_ERR | CSR_INT_BIT_SW_ERR))
                 IwlReportError(Adapter, Causes);
