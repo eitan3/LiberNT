@@ -278,6 +278,15 @@ WlanSvcParseProfileXml(LPCWSTR Xml, PWLANSVC_PROFILE *ppProfile, PDWORD pdwReaso
             prof->AutoConnect = FALSE;
     }
 
+    /* nonBroadcast lives in SSIDConfig after SSID (the WLAN profile schema, v1:
+     * SSIDConfig/SSID, SSIDConfig/nonBroadcast of type xs:boolean): "true" or "1". */
+    prof->NonBroadcast = FALSE;
+    if (XmlGetText(Xml, L"nonBroadcast", buf, ARRAYSIZE(buf), TRUE) &&
+        (_wcsicmp(buf, L"true") == 0 || _wcsicmp(buf, L"1") == 0))
+    {
+        prof->NonBroadcast = TRUE;
+    }
+
     prof->Auth = DOT11_AUTH_ALGO_80211_OPEN;
     prof->Cipher = DOT11_CIPHER_ALGO_NONE;
     prof->SecurityEnabled = FALSE;
