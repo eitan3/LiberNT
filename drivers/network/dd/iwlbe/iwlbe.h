@@ -244,6 +244,12 @@ typedef struct _IWL_ADAPTER
     BOOLEAN IctEnabled;
     NDIS_SPIN_LOCK IctLock;
     volatile LONG IctTraceLines;
+    /* what the service routine saw when only the table carried the interrupt: counted there at
+     * device level, printed by the worker */
+    volatile LONG IctIsrOnlyCount;
+    ULONG IctIsrOnlyCause;
+    ULONG IctIsrRaw;
+    ULONG IctIsrPrinted;
 
     IWL_FIRMWARE Fw;
     IWL_DMA FwDram[IWL_FW_MAX_SECTIONS * 3];

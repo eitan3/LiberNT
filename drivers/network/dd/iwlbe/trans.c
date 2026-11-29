@@ -276,9 +276,10 @@ IwlIctDisable(
         IwlWrite32(Adapter, CSR_DRAM_INT_TBL_REG, 0);
 }
 
-/* The table's causes for the service routines, which keep reading CSR_INT beside it (iwlict.h
+/* The table's causes drained by the worker, which keeps reading CSR_INT beside it (iwlict.h
  * IwlIctCause): nothing while the table is not in use; the lock keeps one index between the
- * routine and the worker, which may both be reading */
+ * worker and the reset/disable paths, which run below device level.  The service routine reads
+ * the table without draining it (IwlIctPeek) */
 static
 ULONG
 IwlIctRead(
@@ -298,6 +299,24 @@ IwlIctRead(
     }
     NdisReleaseSpinLock(&Adapter->IctLock);
     return Cause;
+}
+
+/* The table's causes for the service routine, which runs at device level: no lock and no drain.
+ * The entries are read from the worker's index up to the first zero and OR-ed as they are; the
+ * worker drains them later (IwlIctRead) and may see the same bits a second time, which is harmless
+ * for cause bits.  An NDIS spin lock is not taken at device level (it raises to dispatch level),
+ * and nothing is printed there */
+static
+ULONG
+IwlIctPeek(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    unsigned int Index;
+
+    if (!Adapter->IctEnabled)
+        return 0;
+    Index = Adapter->IctIndex;
+    return IwlIctCause(Adapter->IctTable.Va, &Index);
 }
 
 static
@@ -2100,11 +2119,16 @@ IwlIsr(
 
     Raw = IwlRead32(Adapter, CSR_INT);
     Causes = (Raw == 0xFFFFFFFF) ? 0 : Raw;
-    /* the causes of the table beside CSR_INT's (iwlict.h): one line when the table alone carried
-     * the interrupt, bounded */
-    Ict = IwlIctRead(Adapter);
-    if (Ict && !Causes && InterlockedIncrement(&Adapter->IctTraceLines) <= IWL_ICT_TRACE_MAX)
-        DPRINT1("IWLBE: ict cause 0x%08lx (CSR_INT 0x%08lx)\n", Ict, Raw);
+    /* the causes of the table beside CSR_INT's (iwlict.h), read here without the lock and without
+     * draining it (IwlIctPeek): the worker drains the table and prints what the table alone
+     * carried; nothing is printed or locked at device level */
+    Ict = IwlIctPeek(Adapter);
+    if (Ict && !Causes)
+    {
+        Adapter->IctIsrOnlyCause = Ict;
+        Adapter->IctIsrRaw = Raw;
+        InterlockedIncrement(&Adapter->IctIsrOnlyCount);
+    }
     Causes |= Ict;
     if (!Causes)
         return FALSE;
@@ -2658,6 +2682,14 @@ IwlWorkerThread(
         {
             /* the table's causes beside CSR_INT's (iwlict.h) */
             Causes |= IwlIctRead(Adapter);
+            /* the service routine's record of an interrupt only the table carried, bounded */
+            if (Adapter->IctIsrOnlyCount != (LONG)Adapter->IctIsrPrinted &&
+                InterlockedIncrement(&Adapter->IctTraceLines) <= IWL_ICT_TRACE_MAX)
+            {
+                Adapter->IctIsrPrinted = (ULONG)Adapter->IctIsrOnlyCount;
+                DPRINT1("IWLBE: ict cause 0x%08lx (CSR_INT 0x%08lx)\n",
+                        Adapter->IctIsrOnlyCause, Adapter->IctIsrRaw);
+            }
             Polled = IwlRead32(Adapter, CSR_INT);
             Fh = 0;
             if (Polled && Polled != 0xFFFFFFFF)
