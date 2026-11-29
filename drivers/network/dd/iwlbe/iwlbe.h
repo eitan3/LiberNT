@@ -61,9 +61,10 @@
  * restock (IwlLogRxSample), one line whenever it changes */
 #define IWL_RX_FRAME_LINES              3
 #define IWL_RX_FRAME_BYTES              32
-/* The first frame of a load (the ALIVE notification) prints this many bytes instead: through its
- * umac version, sku_id, imr and platform_id (the reference's fw/api/alive.h); frames 2-3 stay at
- * IWL_RX_FRAME_BYTES */
+/* The first frame of a load (the ALIVE notification) prints this many bytes per line instead: its
+ * first line through the umac version, sku_id, imr and platform_id (the reference's fw/api/alive.h),
+ * then the rest of the frame in continuation lines of the same width up to its length (IwlLogRxFrame);
+ * frames 2-3 stay at IWL_RX_FRAME_BYTES */
 #define IWL_RX_FRAME_BYTES_FIRST        48
 #define IWL_RX_RFH_LINES                6
 /* The alive wait's comparison of the normal mapping against the non-cached alias (IwlMapRxAlias):
