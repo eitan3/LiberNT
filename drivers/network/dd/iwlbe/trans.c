@@ -1146,15 +1146,18 @@ IwlLogRxAlias(
  * restock on (IwlRestockRx) every sample also reads the receive engine's status register and logs
  * it whenever it changes, at most IWL_RX_RFH_LINES lines: raw, its idle bits 29/30/31 named as
  * iwl-fh.h:382-384 defines them (RBD_FETCH_IDLE, SRAM_DMA_IDLE, RXF_DMA_IDLE), the rest of the word
- * raw, so the next log tells whether the engine fetched buffers between the restock and the error.
- * The registers are the device's own word, never stale; nothing reaches a peripheral before the
- * restock, and the peripheral reads go through the bus (iwlbe.bus_glue). */
+ * raw, so the next log tells whether the engine fetched buffers between the restock and the error,
+ * with the free ring's first entry (its id and address as the host posted it) and the used ring's
+ * first two entries at their absolute indices as the CPU sees them at that instant, telling whether
+ * anything rewrote what the host posted before the kick.  The registers are the device's own word,
+ * never stale; nothing reaches a peripheral before the restock, and the peripheral reads go through
+ * the bus (iwlbe.bus_glue). */
 VOID
 IwlLogRxSample(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG Milliseconds)
 {
-    const UCHAR *Used = Adapter->RxUsedBd.Va;
+    const UCHAR *Used = Adapter->RxUsedBd.Va, *Free = Adapter->RxFreeBd.Va;
     ULONG Closed, Count, Lines, Int, Fh, Read;
     ULONG Chick = 0xA5A5A5A5, Rfh = 0xA5A5A5A5;
     IWL_BUS Bus;
@@ -1184,10 +1187,12 @@ IwlLogRxSample(
             Adapter->RfhSeen = Rfh;
             if (InterlockedIncrement(&Adapter->RfhLines) <= IWL_RX_RFH_LINES)
                 DPRINT1("IWLBE: rx rfh %lu ms: rfh 0x%08lx rbd-fetch-idle %lu sram-dma-idle %lu rxf-dma-idle %lu "
-                        "other 0x%08lx\n",
+                        "other 0x%08lx free0 id %lu pa 0x%016llx used0 0x%08lx used1 0x%08lx\n",
                         Milliseconds, Rfh, (Rfh & RFH_GEN_STATUS_RBD_FETCH_IDLE) != 0,
                         (Rfh & RFH_GEN_STATUS_SRAM_DMA_IDLE) != 0, (Rfh & RFH_GEN_STATUS_RXF_DMA_IDLE) != 0,
-                        Rfh & ~(RFH_GEN_STATUS_RBD_FETCH_IDLE | RFH_GEN_STATUS_SRAM_DMA_IDLE | RFH_GEN_STATUS_RXF_DMA_IDLE));
+                        Rfh & ~(RFH_GEN_STATUS_RBD_FETCH_IDLE | RFH_GEN_STATUS_SRAM_DMA_IDLE | RFH_GEN_STATUS_RXF_DMA_IDLE),
+                        IwlLe16(Free), (ULONGLONG)IwlLe32(Free + 8) | ((ULONGLONG)IwlLe32(Free + 12) << 32),
+                        IwlLe32(Used), IwlLe32(Used + IWL_RX_USED_BD_SIZE));
         }
 
         /* the write pointer a second time, IWL_RX_WRPTR_AGAIN_MS after the first write went out
