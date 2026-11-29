@@ -175,6 +175,10 @@ typedef struct _IWL_ADAPTER
     volatile LONG LoadTraceLines;
     ULONG LastLoadCauses;
     ULONG LoadCausesSeen;
+    /* Entries of the interrupt service routine and of its DPC, counted from the start so the
+     * boot lines tell whether the device's interrupts reach the driver at all */
+    volatile LONG IsrEntries;
+    volatile LONG DpcEntries;
 
     IWL_FIRMWARE Fw;
     IWL_DMA FwDram[IWL_FW_MAX_SECTIONS * 3];
