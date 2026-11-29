@@ -2691,8 +2691,8 @@ IwlDeregisterInterrupt(
 {
     if (Adapter->InterruptHandle)
     {
-        if (Adapter->Registers)
-            IwlWrite32(Adapter, CSR_INT_MASK, 0);
+        /* the device is stopped and masked by then (IwlStopDevice); the mask of the mode again */
+        IwlMaskInterrupt(Adapter);
         NdisMDeregisterInterruptEx(Adapter->InterruptHandle);
         Adapter->InterruptHandle = NULL;
     }
