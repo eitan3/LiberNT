@@ -552,7 +552,21 @@
 #define IWL_MAC_FILTER_ACCEPT_GRP       IWL_BIT(2)
 #define IWL_MAC_FILTER_IN_BEACON        IWL_BIT(3)
 
-/* LINK_CONFIG, 208 bytes */
+/* LINK_CONFIG, 208 bytes: struct iwl_link_config_cmd of fw/api/mac-cfg.h:690-757 at _VER_9 (the
+ * image declares 9): action 0, link_id 4, mac_id 8, phy_id 12, local_link_addr 16,
+ * reserved_for_local_link_addr 22, modify_mask 24, active 28, the union of listen_lmac (_VER_1)
+ * and block_tx (_VER_5), modify_bandwidth (_VER_6), reserved1[2] at 32, cck_rates 36, ofdm_rates 40,
+ * cck_short_preamble 44, short_slot 48, protection_flags 52, qos_flags 56, ac[AC_NUM + 1] 60 (eight
+ * bytes each, fw/api/mac.h:284-290 struct iwl_ac_qos: cw_min, cw_max, aifsn, fifos_mask, edca_txop;
+ * the firmware's order AC_BK, AC_BE, AC_VI, AC_VO, fw/api/mac.h:23-28), htc_trig_based_pkt_ext 100,
+ * rand_alloc_ecwmin 101, rand_alloc_ecwmax 102, ndp_fdbk_buff_th_exp 103, trig_based_txf[AC_NUM]
+ * 104 (eight bytes each, fw/api/mac.h:409-414 struct iwl_he_backoff_conf), bi 136, dtim_interval
+ * 140, puncture_mask 144 (_VER_3 removed), frame_time_rts_th 146 (_VER_9 removed), flags 148
+ * (enum iwl_link_ctx_flags: BSS_COLOR_DIS BIT(0), MU_EDCA_CW BIT(1), mac-cfg.h:564-573), the union of
+ * flags_mask (_VER_6 removed) and reserved4[3] + max_bssid_indicator (_VER_9) 152, ref_bssid_addr
+ * 156, reserved 162, bssid_index 164, bss_color 165, spec_link_id 166, ul_mu_data_disable 167,
+ * ibss_bssid_addr 168, reserved 174, npca_params 176 (_VER_7), prio_edca_params 184 (_VER_7),
+ * reserved3[4] 192.  The builder is iwllink.h */
 #define IWL_LINK_CMD_SIZE               208
 #define IWL_LINK_ACTION                 0
 #define IWL_LINK_ID                     4
@@ -578,9 +592,18 @@
 #define IWL_LINK_MODIFY_PROTECT         IWL_BIT(2)
 #define IWL_LINK_MODIFY_QOS             IWL_BIT(3)
 #define IWL_LINK_MODIFY_BEACON          IWL_BIT(4)
-#define IWL_LINK_FLAG_BSS_COLOR_DIS     IWL_BIT(1)
 
-/* PHY_CONTEXT, 32 bytes */
+/* PHY_CONTEXT, 32 bytes: struct iwl_phy_context_cmd of fw/api/phy-ctxt.h:141-171, the layout of
+ * _VER_3 to _VER_7 (the image declares 6): id_and_color 0, action 4, ci 8 (struct
+ * iwl_fw_channel_info: channel as a word 8, band 12, width 13, ctrl_pos 14, reserved 15), lmac_id 16,
+ * the union of rxchain_info (_VER_4 reserved) and sbb_bandwidth, sbb_ctrl_channel_loc,
+ * puncture_mask (_VER_5 and _VER_6) at 20, dsp_cfg_flags 24, secondary_ctrl_chnl_loc 28,
+ * reserved 29.  The reference's builder fills id_and_color, action, lmac_id and ci (mvm/phy-ctxt.c:69-75
+ * and :137-153 iwl_mvm_phy_ctxt_cmd_data), and rxchain_info in the same word only for the command
+ * versions 3 and 4 it sends (:211-241); for version 6 that word is the sbb union with sbb_bandwidth 0,
+ * disabled (fw/api/phy-ctxt.h:148-150), which the zeroed command carries.  lmac_id is the 2.4 GHz
+ * index for a firmware without CDB support (mvm/binding.c:170-176), a capability the image does not
+ * declare: 0 */
 #define IWL_PHY_CMD_SIZE                32
 #define IWL_PHY_ID_AND_COLOR            0
 #define IWL_PHY_ACTION                  4
