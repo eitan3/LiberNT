@@ -254,17 +254,22 @@ IwlPrepareCardHw(
     if (IwlSetHwReady(Adapter))
         return STATUS_SUCCESS;
 
+    /* The reference's waits (pcie/trans.c iwl_pcie_prepare_card_hw): a sleep after the link
+     * power-down bit (usleep_range(1000, 2000), a thread sleep), then per attempt 150 ms of
+     * 200 us sleeps between the ready polls (usleep_range(200, 1000), t += 200 while t < 150000,
+     * a sub-millisecond wait: stalling, as a thread sleep of 200 us is one clock tick here),
+     * then msleep(25). The bounds are the reference's, including the worst case. */
     IwlSetBits(Adapter, CSR_DBG_LINK_PWR_MGMT, CSR_DBG_LINK_PWR_MGMT_DISCON);
     IwlSleep(1);
 
     for (Attempt = 0; Attempt < 10; Attempt++)
     {
         IwlSetBits(Adapter, CSR_HW_IF_CONFIG, CSR_HW_IF_CONFIG_PREPARE);
-        for (Waited = 0; Waited < 150; Waited += 1)
+        for (Waited = 0; Waited < 150000; Waited += 200)
         {
             if (IwlSetHwReady(Adapter))
                 return STATUS_SUCCESS;
-            IwlSleep(1);
+            KeStallExecutionProcessor(200);
         }
         IwlSleep(25);
     }
