@@ -202,12 +202,14 @@ IwlVifClearLink(
  * context at the BSSID change (mvm/mac80211.c:2755 iwl_mvm_mac_ctxt_changed: the same station
  * context, not associated, beacons accepted), the PHY context on the BSS's channel at the channel
  * context's assignment (:4898 iwl_mvm_phy_ctxt_add, :4971 iwl_mvm_phy_ctxt_changed), then the link
- * made active with LINK_CONTEXT_MODIFY_ACTIVE alone: the one mask by which the reference changes a
- * link's state (mvm/link.c:91-116, :240-241), the active flag beside it (:132) and the PHY context's
- * id (:123-125), which the firmware takes from a link only until it is active (:120-121).  The rates,
- * the protection and the QoS parameters follow the association with the beacon timing, as the
- * reference sends them at the ASSOC state (mvm/mac80211.c:3845: everything but the active flag;
- * LINK_CONTEXT_MODIFY_BEACON_TIMING "can be set only once after assoc", fw/api/mac-cfg.h:493-496).
+ * in two steps as the channel context's assignment does it (mvm/mld-mac80211.c:210-228
+ * iwl_mvm_mld_assign_vif_chanctx): first a MODIFY with an empty mask and the active flag clear, "send
+ * it first with phy context ID" - the link was added with an invalid context id and takes the real
+ * one only until it is active (mvm/link.c:120-127) - then the activation with LINK_CONTEXT_MODIFY_ACTIVE
+ * and LINK_CONTEXT_MODIFY_RATES_INFO, the active flag set.  The protection, the QoS parameters and
+ * the beacon timing follow the association, as the reference sends them at the ASSOC state
+ * (mvm/mac80211.c:3845: everything but the active flag; LINK_CONTEXT_MODIFY_BEACON_TIMING "can be set
+ * only once after assoc", fw/api/mac-cfg.h:493-496).
  * Then the station, its queues and the session protection as before, the protection last as the
  * reference's mgd_prepare_tx sends it before the authentication frame (mvm/mac80211.c:4140-4152) */
 NTSTATUS
@@ -232,13 +234,18 @@ IwlVifJoin(
         return Status;
     Adapter->CurrentChannel = Channel;
 
+    /* the link takes the channel context's id only while it is inactive: bind it now, mask empty */
+    Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID, 0, FALSE, 0, 0);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     IwlTearDownStation(Adapter);
     RtlCopyMemory(Adapter->Bssid, Bssid, IWL_ADDRESS_LENGTH);
     Adapter->Aid = 0;
     Adapter->BeaconInterval = BeaconInterval;
 
-    Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID, IWL_LINK_MODIFY_ACTIVE, TRUE,
-                         BeaconInterval, DtimPeriod);
+    Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID,
+                         IWL_LINK_MODIFY_ACTIVE | IWL_LINK_MODIFY_RATES, TRUE, BeaconInterval, DtimPeriod);
     if (!NT_SUCCESS(Status))
         return Status;
     Adapter->LinkActive = TRUE;
