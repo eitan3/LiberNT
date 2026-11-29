@@ -473,6 +473,288 @@ ConnectWifi(HWND owner, const WifiNetwork &network)
     return WlanConnect(wlan.Handle(), wlan.Interface(), &params, NULL);
 }
 
+/* The security types a profile is built for: what the class driver accepts (nwifi
+ * control.c, the auth/cipher check: open, WPA2-PSK and WPA3-SAE; WPA1-PSK, shared key
+ * and WEP are refused there). */
+static const UINT SecurityName[] = { IDS_WIFI_SEC_OPEN, IDS_WIFI_SEC_WPA2, IDS_WIFI_SEC_WPA3 };
+static const LPCWSTR SecurityAuth[] = { L"open", L"WPA2PSK", L"WPA3SAE" };
+static const LPCWSTR SecurityCipher[] = { L"none", L"AES", L"AES" };
+
+static VOID WINAPI
+ScanEnd(PWLAN_NOTIFICATION_DATA data, PVOID context)
+{
+    if (data->NotificationSource == WLAN_NOTIFICATION_SOURCE_ACM &&
+        (data->NotificationCode == wlan_notification_acm_scan_complete ||
+         data->NotificationCode == wlan_notification_acm_scan_fail))
+        SetEvent((HANDLE)context);
+}
+
+struct AddNetworkState
+{
+    std::wstring Name;
+    std::wstring Key;
+    int Security;
+    bool Automatic;
+};
+
+static std::wstring
+ControlText(HWND dialog, int id)
+{
+    int length = GetWindowTextLengthW(GetDlgItem(dialog, id));
+    std::wstring text(length + 1, L'\0');
+
+    GetDlgItemTextW(dialog, id, &text[0], length + 1);
+    text.resize(length);
+    return text;
+}
+
+static INT_PTR CALLBACK
+AddNetworkProc(HWND dialog, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    AddNetworkState *state = (AddNetworkState *)GetWindowLongPtrW(dialog, DWLP_USER);
+
+    switch (msg)
+    {
+        case WM_INITDIALOG:
+            state = (AddNetworkState *)lParam;
+            SetWindowLongPtrW(dialog, DWLP_USER, (LONG_PTR)state);
+            for (int i = 0; i < 3; i++)
+                SendDlgItemMessageW(dialog, 300, CB_ADDSTRING, 0, (LPARAM)Str(SecurityName[i]).c_str());
+            SendDlgItemMessageW(dialog, 300, CB_SETCURSEL, state->Security, 0);
+            SendDlgItemMessageW(dialog, 400, BM_SETCHECK, state->Automatic ? BST_CHECKED : BST_UNCHECKED, 0);
+            SetDlgItemTextW(dialog, 200, state->Name.c_str());
+            return TRUE;
+        case WM_COMMAND:
+            if (LOWORD(wParam) == 300 && HIWORD(wParam) == CBN_SELCHANGE)
+            {
+                BOOL secure = SendDlgItemMessageW(dialog, 300, CB_GETCURSEL, 0, 0) != 0;
+
+                ShowWindow(GetDlgItem(dialog, 102), secure ? SW_SHOW : SW_HIDE);
+                ShowWindow(GetDlgItem(dialog, 201), secure ? SW_SHOW : SW_HIDE);
+                return TRUE;
+            }
+            if (LOWORD(wParam) == IDOK)
+            {
+                state->Security = (int)SendDlgItemMessageW(dialog, 300, CB_GETCURSEL, 0, 0);
+                state->Name = ControlText(dialog, 200);
+                if (state->Name.empty() || state->Name.length() > DOT11_SSID_MAX_LENGTH)
+                {
+                    SetFocus(GetDlgItem(dialog, 200));
+                    return TRUE;
+                }
+                state->Key = ControlText(dialog, 201);
+                if (state->Security > 0 && state->Key.length() < 8)
+                {
+                    SetFocus(GetDlgItem(dialog, 201));
+                    return TRUE;
+                }
+                state->Automatic = SendDlgItemMessageW(dialog, 400, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                EndDialog(dialog, IDOK);
+                return TRUE;
+            }
+            if (LOWORD(wParam) == IDCANCEL)
+            {
+                EndDialog(dialog, IDCANCEL);
+                return TRUE;
+            }
+            break;
+    }
+    return FALSE;
+}
+
+/* A dialog template in memory, as util.cpp's InputFields builds one (dialog units). */
+class DialogTemplate
+{
+public:
+    void Header(LPCWSTR title, WORD count, WORD cx, WORD cy)
+    {
+        Dword(DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
+        Dword(0);
+        Word(count);
+        Word(0);
+        Word(0);
+        Word(cx);
+        Word(cy);
+        String(title);
+        Word(9);
+        String(L"Segoe UI");
+    }
+
+    void Item(DWORD style, short x, short y, short cx, short cy, WORD id, WORD cls, LPCWSTR text)
+    {
+        Align(4);
+        Dword(style | WS_CHILD | WS_VISIBLE);
+        Dword(0);
+        Word(x);
+        Word(y);
+        Word(cx);
+        Word(cy);
+        Word(id);
+        Word(0xFFFF);
+        Word(cls);
+        String(text);
+        Word(0);
+    }
+
+    const BYTE *Data() const { return m_Data.data(); }
+
+private:
+    void Word(WORD value)
+    {
+        m_Data.push_back(LOBYTE(value));
+        m_Data.push_back(HIBYTE(value));
+    }
+
+    void Dword(DWORD value)
+    {
+        Word(LOWORD(value));
+        Word(HIWORD(value));
+    }
+
+    void String(LPCWSTR text)
+    {
+        do
+            Word(*text);
+        while (*text++);
+    }
+
+    void Align(size_t boundary)
+    {
+        while (m_Data.size() % boundary)
+            m_Data.push_back(0);
+    }
+
+    std::vector<BYTE> m_Data;
+};
+
+/* The dialog: the network's name, its security type, its key and whether to connect to
+ * it automatically; the key is asked for unless the type is open. */
+static bool
+AddNetworkDialog(HWND owner, std::wstring &name, int &security, std::wstring &key, bool &automatic)
+{
+    DialogTemplate writer;
+    AddNetworkState state;
+
+    state.Name = name;
+    state.Key = key;
+    state.Security = security < 0 || security > 2 ? 1 : security;
+    state.Automatic = automatic;
+    writer.Header(Str(IDS_WIFI_ADD_TITLE).c_str(), 9, 260, 154);
+    writer.Item(SS_LEFT, 10, 10, 240, 10, 100, 0x0082, Str(IDS_WIFI_NAME).c_str());
+    writer.Item(WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 10, 22, 240, 14, 200, 0x0081, L"");
+    writer.Item(SS_LEFT, 10, 44, 240, 10, 101, 0x0082, Str(IDS_WIFI_SECURITY).c_str());
+    writer.Item(WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 10, 56, 240, 60, 300, 0x0085, L"");
+    writer.Item(SS_LEFT, 10, 78, 240, 10, 102, 0x0082, Str(IDS_WIFI_KEY).c_str());
+    writer.Item(WS_BORDER | WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, 10, 90, 240, 14, 201, 0x0081, L"");
+    writer.Item(WS_TABSTOP | BS_CHECKBOX, 10, 112, 240, 12, 400, 0x0080, Str(IDS_WIFI_CONNECT_AUTO).c_str());
+    writer.Item(BS_DEFPUSHBUTTON | WS_TABSTOP, 146, 130, 50, 14, IDOK, 0x0080, Str(IDS_OK).c_str());
+    writer.Item(BS_PUSHBUTTON | WS_TABSTOP, 200, 130, 50, 14, IDCANCEL, 0x0080, Str(IDS_CANCEL).c_str());
+    if (DialogBoxIndirectParamW(Instance, (LPCDLGTEMPLATEW)writer.Data(), owner, AddNetworkProc, (LPARAM)&state) != IDOK)
+        return false;
+    name = state.Name;
+    key = state.Key;
+    security = state.Security;
+    automatic = state.Automatic;
+    return true;
+}
+
+/* The profile the dialog builds: the name and the key under SSIDConfig with nonBroadcast
+ * (the WLAN profile schema v1), so the service matches a hidden BSS to it when the scan for
+ * the name finds one (match.h); then the scan for the name and the connect by the profile. */
+static DWORD
+AddWifiNetwork(const std::wstring &name, int security, const std::wstring &key, bool automatic)
+{
+    HANDLE event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    DWORD result;
+
+    {
+        WlanSession wlan;
+        WLAN_CONNECTION_PARAMETERS params;
+        DOT11_SSID ssid;
+        std::wstring esc, escKey, xml;
+        DWORD reason = 0;
+
+        result = wlan.Available() ? ERROR_SUCCESS : ERROR_NOT_FOUND;
+        if (result == ERROR_SUCCESS)
+        {
+            CHAR bytes[DOT11_SSID_MAX_LENGTH + 1];
+            int length = WideCharToMultiByte(CP_UTF8, 0, name.c_str(), -1, bytes, sizeof(bytes), NULL, NULL);
+
+            if (length <= 1)
+                result = ERROR_INVALID_PARAMETER;
+            else
+            {
+                ssid.uSSIDLength = (ULONG)(length - 1);
+                memcpy(ssid.ucSSID, bytes, ssid.uSSIDLength);
+            }
+        }
+        if (result == ERROR_SUCCESS)
+        {
+            XmlEscape(name, esc);
+            XmlEscape(key, escKey);
+            xml = L"<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">"
+                  L"<name>" + esc + L"</name><SSIDConfig><SSID><name>" + esc + L"</name></SSID>"
+                  L"<nonBroadcast>true</nonBroadcast></SSIDConfig><connectionType>ESS</connectionType>"
+                  L"<connectionMode>" + (automatic ? L"auto" : L"manual") +
+                  L"</connectionMode><MSM><security><authEncryption><authentication>" + SecurityAuth[security] +
+                  L"</authentication><encryption>" + SecurityCipher[security] +
+                  L"</encryption><useOneX>false</useOneX></authEncryption>";
+            if (security > 0)
+                xml += L"<sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>" + escKey +
+                       L"</keyMaterial></sharedKey>";
+            xml += L"</security></MSM></WLANProfile>";
+            result = WlanSetProfile(wlan.Handle(), wlan.Interface(), 0, xml.c_str(), NULL, TRUE, NULL, &reason);
+            SecureZeroMemory(&xml[0], xml.length() * sizeof(WCHAR));
+            SecureZeroMemory(&escKey[0], escKey.length() * sizeof(WCHAR));
+        }
+        if (result == ERROR_SUCCESS)
+        {
+            /* The scan for the name is what a hidden BSS answers; the connect waits for the
+             * scan to end (a scan must not overlap the join: connect.c). */
+            if (event)
+                WlanRegisterNotification(wlan.Handle(), WLAN_NOTIFICATION_SOURCE_ACM, TRUE, ScanEnd, event, FALSE, NULL);
+            result = WlanScan(wlan.Handle(), wlan.Interface(), &ssid, NULL, NULL);
+            if (result == ERROR_SUCCESS && event)
+                WaitForSingleObject(event, 4000);
+        }
+        if (result == ERROR_SUCCESS)
+        {
+            ZeroMemory(&params, sizeof(params));
+            params.wlanConnectionMode = wlan_connection_mode_profile;
+            params.strProfile = name.c_str();
+            params.dot11BssType = dot11_BSS_type_infrastructure;
+            result = WlanConnect(wlan.Handle(), wlan.Interface(), &params, NULL);
+        }
+    }
+    if (event)
+        CloseHandle(event);
+    return result;
+}
+
+/* The dialog from a row: the name known when the row is the profile's (a hidden BSS
+ * matched to it), else empty. */
+static void
+AddNetwork(SettingsHost *host, const std::wstring &name)
+{
+    std::wstring network = name, key;
+    int security = 1;
+    bool automatic = true;
+    DWORD *result;
+
+    if (!AddNetworkDialog(host->Window(), network, security, key, automatic))
+        return;
+    result = new DWORD(ERROR_SUCCESS);
+    host->RunJob([network, security, key, automatic, result]()
+                 { *result = AddWifiNetwork(network, security, key, automatic); },
+                 [host, result]()
+                 {
+                     if (*result != ERROR_SUCCESS)
+                         ShowError(host->Window(), *result);
+                     delete result;
+                     host->SetTimerRefresh(3000);
+                 });
+}
+
 void
 BuildWiFi(PageBuilder &page)
 {
@@ -564,7 +846,10 @@ BuildWiFi(PageBuilder &page)
                                               WlanScan(wlan.Handle(), wlan.Interface(), NULL, NULL, NULL);
                                           host->SetTimerRefresh(4000);
                                       });
+        SettingRow &add = page.Button(Str(IDS_WIFI_ADD), Str(IDS_WIFI_ADD_DESC), L"add_circle_20_regular",
+                                      Str(IDS_WIFI_ADD), [host](int) { AddNetwork(host, std::wstring()); });
         UNREFERENCED_PARAMETER(row);
+        UNREFERENCED_PARAMETER(add);
     }
     if (networks.empty())
         page.Text(Str(IDS_WIFI_NO_NETWORKS));
@@ -575,7 +860,11 @@ BuildWiFi(PageBuilder &page)
 
         if (network.Connected)
             detail = Str(IDS_NET_CONNECTED) + L" \x00B7 " + detail;
-        SettingRow &row = page.Button(network.Ssid.empty() ? Str(IDS_WIFI_HIDDEN) : network.Ssid, detail,
+        /* A hidden BSS is listed with an empty SSID (shown under its profile's name when
+         * the scan matched it): its row opens the dialog. */
+        std::wstring title = network.Ssid.empty() ? (network.Profile.empty() ? Str(IDS_WIFI_HIDDEN) : network.Profile)
+                                                  : network.Ssid;
+        SettingRow &row = page.Button(title, detail,
                                       network.Connected ? L"wifi_1_20_regular" : (network.Secure ? L"lock_closed_20_regular" :
                                                                                   L"wifi_1_20_regular"),
                                       Str(network.Connected ? IDS_DISCONNECT : IDS_CONNECT),
@@ -587,6 +876,11 @@ BuildWiFi(PageBuilder &page)
                                               WlanSession wlan;
                                               result = WlanDisconnect(wlan.Handle(), wlan.Interface(), NULL);
                                           }
+                                          else if (network.Ssid.empty())
+                                          {
+                                              AddNetwork(host, network.Profile);
+                                              return;
+                                          }
                                           else
                                           {
                                               result = ConnectWifi(host->Window(), network);
@@ -596,7 +890,6 @@ BuildWiFi(PageBuilder &page)
                                           host->SetTimerRefresh(3000);
                                       });
         row.Accent = network.Connected ? false : true;
-        row.Enabled = !network.Ssid.empty();
     }
 }
 
