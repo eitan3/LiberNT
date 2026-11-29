@@ -1872,6 +1872,87 @@ IwlCommandVersionMatches(
     return TRUE;
 }
 
+/* At the timeout of a command (IwlSendCommand), the state right then, in the waiter's thread: the
+ * two MSI-X cause registers raw (a read acknowledges nothing), CSR_INT, the cause sets the service
+ * routine took since the kick (isr-seen, the load line's word), the receive status word with the
+ * closed count, the worker's read cursor and the frames closed and not yet consumed, the frame
+ * log's count since the kick and the used entry at the read cursor; then the UMAC and LMAC 1 error
+ * tables at the addresses ALIVE reported (IwlNoteAliveErrorTables), each with its count of nonzero
+ * words and, when the count is not zero, the words themselves (a table of zeros is one the firmware
+ * never wrote), read as IwlLogFwErrorTables reads them */
+static
+VOID
+IwlLogCommandTimeout(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    static const PCSTR Names[2] = { "umac", "lmac1" };
+    CHAR Text[384];
+    ULONG Addresses[2], Words[IWL_ERR_TABLE_WORDS];
+    ULONG i, w, Length, Nonzero, Closed, Read, Pending, Used0 = 0;
+    IWL_BUS Bus;
+
+    Closed = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
+    Read = Adapter->RxRead;
+    Pending = (Closed - Read) & (IWL_RX_RING_SIZE - 1);
+    if (Pending > IWL_RX_RING_SIZE / 2)
+        Pending = 0;
+    if (Adapter->RxUsedBd.Va)
+        Used0 = IwlLe32((PUCHAR)Adapter->RxUsedBd.Va + Read * IWL_RX_USED_BD_SIZE);
+    DPRINT1("IWLBE: cmd timeout state %lu ms: hw 0x%08lx fh 0x%08lx int 0x%08lx isr-seen 0x%08lx "
+            "stts 0x%04lx closed %lu read %lu pending %lu used 0x%08lx frames %lu\n",
+            IwlMillisecondsSince(Adapter, Adapter->KickTick),
+            IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD), IwlRead32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD),
+            IwlRead32(Adapter, CSR_INT), (ULONG)Adapter->IsrSeenCauses, (ULONG)IwlLe16(Adapter->RxStatus.Va),
+            Closed, Read, Pending, Used0, (ULONG)InterlockedCompareExchange(&Adapter->RxFrameLines, 0, 0));
+
+    Addresses[0] = Adapter->ErrorTableUmac;
+    Addresses[1] = Adapter->ErrorTableLmac[0];
+    IwlAdapterBus(&Bus, Adapter);
+    for (i = 0; i < RTL_NUMBER_OF(Addresses); i++)
+    {
+        Length = 0;
+        IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: cmd timeout err table ");
+        IwlAppendText(Text, sizeof(Text), &Length, Names[i]);
+        if (!Addresses[i])
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, ": none reported\n");
+            DPRINT1("%s", Text);
+            continue;
+        }
+        IwlAppendText(Text, sizeof(Text), &Length, " @0x");
+        IwlAppendHex(Text, sizeof(Text), &Length, Addresses[i], 8);
+        if (!Bus.GrabNicAccess(Bus.Context))
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, ": NIC access not granted\n");
+            DPRINT1("%s", Text);
+            continue;
+        }
+        Nonzero = 0;
+        for (w = 0; w < IWL_ERR_TABLE_WORDS; w++)
+        {
+            IwlWrite32(Adapter, HBUS_TARG_MEM_RADDR, Addresses[i] + 4 * w);
+            Words[w] = IwlRead32(Adapter, HBUS_TARG_MEM_RDAT);
+            if (Words[w])
+                Nonzero++;
+        }
+        Bus.ReleaseNicAccess(Bus.Context);
+        IwlAppendText(Text, sizeof(Text), &Length, ": nonzero ");
+        IwlAppendDec(Text, sizeof(Text), &Length, Nonzero);
+        IwlAppendText(Text, sizeof(Text), &Length, " of ");
+        IwlAppendDec(Text, sizeof(Text), &Length, IWL_ERR_TABLE_WORDS);
+        if (Nonzero)
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, ":");
+            for (w = 0; w < IWL_ERR_TABLE_WORDS; w++)
+            {
+                IwlAppendText(Text, sizeof(Text), &Length, " ");
+                IwlAppendHex(Text, sizeof(Text), &Length, Words[w], 8);
+            }
+        }
+        DPRINT1("%s\n", Text);
+    }
+}
+
 NTSTATUS
 IwlSendCommand(
     _In_ PIWL_ADAPTER Adapter,
@@ -1943,6 +2024,13 @@ IwlSendCommand(
     KeMemoryBarrier();
     IwlWrite32(Adapter, HBUS_TARG_WRPTR, Queue->Write | ((ULONG)IWL_CMD_QUEUE << 16));
 
+    /* the command as it went out: the group and id of the header (a legacy command under group 1),
+     * the payload length, the sequence, and the send's own flags: 1 a response buffer is wanted,
+     * 2 the command spans two TFD buffers (longer than the first IWL_FIRST_TB_SIZE bytes) */
+    DPRINT1("IWLBE: cmd sent %02x:%02x len %lu seq 0x%04x flags %lu\n",
+            Buffer[1], Buffer[0], Length, Adapter->CommandSequence,
+            (ULONG)((Response ? 1 : 0) | (Total > IWL_FIRST_TB_SIZE ? 2 : 0)));
+
     Timeout.QuadPart = -(LONGLONG)IWL_CMD_TIMEOUT_MS * 10000;
     Status = KeWaitForSingleObject(&Adapter->CommandDone, Executive, KernelMode, FALSE, &Timeout);
     if (Adapter->FirmwareDead)
@@ -1953,6 +2041,7 @@ IwlSendCommand(
     else if (InterlockedExchange(&Adapter->CommandWaiting, 0) != 0 || Status == STATUS_TIMEOUT)
     {
         DPRINT1("IWLBE: command %02x:%02x timed out\n", Group, Command);
+        IwlLogCommandTimeout(Adapter);
         Status = STATUS_IO_TIMEOUT;
     }
     else
@@ -1970,6 +2059,8 @@ static
 VOID
 IwlCompleteCommand(
     _In_ PIWL_ADAPTER Adapter,
+    _In_ UCHAR Command,
+    _In_ UCHAR Group,
     _In_ USHORT Sequence,
     _In_reads_bytes_(Length) const UCHAR *Payload,
     _In_ ULONG Length)
@@ -1978,6 +2069,15 @@ IwlCompleteCommand(
 
     if (!Adapter->CommandWaiting || Sequence != Adapter->CommandSequence)
         return;
+
+    /* the reply as it came back: the header's group and id, the sequence, the payload length and,
+     * when there is a payload, its first byte (the low byte of the first word, where the commands
+     * that answer with struct iwl_cmd_response of fw/api/cmdhdr.h put their status) */
+    if (Length)
+        DPRINT1("IWLBE: cmd reply %02x:%02x seq 0x%04x len %lu status 0x%02x\n",
+                Group, Command, Sequence, Length, Payload[0]);
+    else
+        DPRINT1("IWLBE: cmd reply %02x:%02x seq 0x%04x len 0 status none\n", Group, Command, Sequence);
 
     if (Adapter->CommandResponse)
     {
@@ -2184,21 +2284,24 @@ IwlDispatchPacket(
     if (!(Sequence & IWL_SEQ_RX_FRAME) && ((Sequence >> 8) & 0x1F) == IWL_CMD_QUEUE &&
         !(Group == IWL_GRP_LEGACY && Command == IWL_CMD_TX))
     {
-        IwlCompleteCommand(Adapter, Sequence, Payload, PayloadLength);
+        IwlCompleteCommand(Adapter, Command, Group, Sequence, Payload, PayloadLength);
         return;
     }
 
     IwlHandlePacket(Adapter, Packet, Length + 4);
 }
 
-/* The first IWL_RX_FRAME_LINES frames a load dispatches, as the device wrote them: the used
- * entry's slot, id and flag byte and the first IWL_RX_FRAME_BYTES of the buffer with the frame
- * header the dispatcher reads (the length word raw, the command, the group and the sequence),
- * taken here at dispatch before any handling.  The first frame, the alive notification, goes out
- * whole: the rest of it follows in lines of the same width (`+N` the offset) up to the frame's
- * length as the dispatcher takes it, so the PNVM chunk addresses and the other fields are in the
- * log.  The alive wait's sampler cannot show them: it indexes the used ring from RxRead onward,
- * which the worker has already advanced past the frames it dispatched */
+/* The frames a load dispatches, as the device wrote them (IwlServiceRx): the first IWL_RX_FRAME_LINES
+ * with the used entry's slot, id and flag byte and the first IWL_RX_FRAME_BYTES of the buffer with
+ * the frame header the dispatcher reads (the length word raw, the command, the group and the
+ * sequence), taken here at dispatch before any handling; every frame up to IWL_RX_FRAME_COMPACT_LINES
+ * with one compact line of those header words alone, so the notifications after the init commands
+ * (INIT_COMPLETE, calibrations, an error) and any stray reply become visible; nothing after.  The
+ * first frame, the alive notification, goes out whole: the rest of it follows in lines of the same
+ * width (`+N` the offset) up to the frame's length as the dispatcher takes it, so the PNVM chunk
+ * addresses and the other fields are in the log.  The alive wait's sampler cannot show them: it
+ * indexes the used ring from RxRead onward, which the worker has already advanced past the frames it
+ * dispatched */
 static
 VOID
 IwlLogRxFrame(
@@ -2214,20 +2317,24 @@ IwlLogRxFrame(
     if (!Packet)
         return;
     Lines = (ULONG)InterlockedIncrement(&Adapter->RxFrameLines);
-    if (Lines > IWL_RX_FRAME_LINES)
+    if (Lines > IWL_RX_FRAME_COMPACT_LINES)
         return;
-    Bytes = Lines == 1 ? IWL_RX_FRAME_BYTES_FIRST : IWL_RX_FRAME_BYTES;
+    Bytes = Lines <= IWL_RX_FRAME_LINES ? IWL_RX_FRAME_BYTES : 0;
     Length = 0;
     IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: rx frame ");
     IwlAppendDec(Text, sizeof(Text), &Length, Lines);
     IwlAppendText(Text, sizeof(Text), &Length, " ");
     IwlAppendDec(Text, sizeof(Text), &Length, IwlMillisecondsSince(Adapter, Adapter->KickTick));
-    IwlAppendText(Text, sizeof(Text), &Length, " ms: slot ");
-    IwlAppendDec(Text, sizeof(Text), &Length, Slot);
-    IwlAppendText(Text, sizeof(Text), &Length, " id ");
-    IwlAppendDec(Text, sizeof(Text), &Length, Vid);
-    IwlAppendText(Text, sizeof(Text), &Length, " flag 0x");
-    IwlAppendHex(Text, sizeof(Text), &Length, Flag, 2);
+    IwlAppendText(Text, sizeof(Text), &Length, " ms:");
+    if (Bytes)
+    {
+        IwlAppendText(Text, sizeof(Text), &Length, " slot ");
+        IwlAppendDec(Text, sizeof(Text), &Length, Slot);
+        IwlAppendText(Text, sizeof(Text), &Length, " id ");
+        IwlAppendDec(Text, sizeof(Text), &Length, Vid);
+        IwlAppendText(Text, sizeof(Text), &Length, " flag 0x");
+        IwlAppendHex(Text, sizeof(Text), &Length, Flag, 2);
+    }
     IwlAppendText(Text, sizeof(Text), &Length, " len 0x");
     IwlAppendHex(Text, sizeof(Text), &Length, IwlLe32(Packet), 8);
     IwlAppendText(Text, sizeof(Text), &Length, " cmd 0x");
@@ -2236,11 +2343,14 @@ IwlLogRxFrame(
     IwlAppendHex(Text, sizeof(Text), &Length, Packet[5], 2);
     IwlAppendText(Text, sizeof(Text), &Length, " seq 0x");
     IwlAppendHex(Text, sizeof(Text), &Length, IwlLe16(Packet + 6), 4);
-    IwlAppendText(Text, sizeof(Text), &Length, ":");
-    for (i = 0; i < Bytes; i++)
+    if (Bytes)
     {
-        IwlAppendText(Text, sizeof(Text), &Length, " ");
-        IwlAppendHex(Text, sizeof(Text), &Length, Packet[i], 2);
+        IwlAppendText(Text, sizeof(Text), &Length, ":");
+        for (i = 0; i < Bytes; i++)
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, " ");
+            IwlAppendHex(Text, sizeof(Text), &Length, Packet[i], 2);
+        }
     }
     DPRINT1("%s\n", Text);
 

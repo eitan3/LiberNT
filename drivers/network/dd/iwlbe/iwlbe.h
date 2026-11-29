@@ -56,16 +56,16 @@
 #define IWL_INIT_TIMEOUT_MS             2000
 #define IWL_LOAD_TRACE_MAX              8
 #define IWL_RX_TRACE_MAX                3
-/* The first frames a load dispatches (IwlServiceRx), each one line with its used entry and the first
- * bytes of its buffer; and the alive wait's samples of the receive engine's status register after the
- * restock (IwlLogRxSample), one line whenever it changes */
+/* The frames a load dispatches (IwlServiceRx, IwlLogRxFrame): the first IWL_RX_FRAME_LINES with
+ * their used entry and the first IWL_RX_FRAME_BYTES of the buffer, every frame up to
+ * IWL_RX_FRAME_COMPACT_LINES with one compact line of its header words alone, nothing after; and the
+ * alive wait's samples of the receive engine's status register after the restock (IwlLogRxSample),
+ * one line whenever it changes.  The first frame (the ALIVE notification) prints its bytes through
+ * the umac version, sku_id, imr and platform_id (the reference's fw/api/alive.h), then the rest of
+ * the frame in continuation lines of the same width up to its length (IwlLogRxFrame) */
 #define IWL_RX_FRAME_LINES              3
-#define IWL_RX_FRAME_BYTES              32
-/* The first frame of a load (the ALIVE notification) prints this many bytes per line instead: its
- * first line through the umac version, sku_id, imr and platform_id (the reference's fw/api/alive.h),
- * then the rest of the frame in continuation lines of the same width up to its length (IwlLogRxFrame);
- * frames 2-3 stay at IWL_RX_FRAME_BYTES */
-#define IWL_RX_FRAME_BYTES_FIRST        48
+#define IWL_RX_FRAME_COMPACT_LINES      24
+#define IWL_RX_FRAME_BYTES              48
 #define IWL_RX_RFH_LINES                6
 /* The alive wait's comparison of the normal mapping against the non-cached alias (IwlMapRxAlias):
  * one line at the first sample with a closed count and at the two after it, the first entries of
