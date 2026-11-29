@@ -2079,6 +2079,53 @@ IwlLogCommandTimeout(
     return Asserted;
 }
 
+#define IWL_PAYLOAD_LINE_BYTES         16           /* the bytes a payload line of the log carries */
+
+/* The context commands of a join in the log with their bytes as they went out, after the command
+ * header: sixteen a line from the first byte, `IWLBE: cmd payload <group>:<id> +<offset>: ...`, so
+ * the next log can be compared with the reference's command byte for byte (the host test iwlbe.join
+ * prints the same lines for the same commands) */
+static
+VOID
+IwlLogCommandPayload(
+    _In_ UCHAR Group,
+    _In_ UCHAR Command,
+    _In_reads_bytes_(Length) const UCHAR *Data,
+    _In_ ULONG Length)
+{
+    static const CHAR Hex[] = "0123456789abcdef";
+    CHAR Line[IWL_PAYLOAD_LINE_BYTES * 3 + 1];
+    ULONG Offset, i, n;
+
+    for (Offset = 0; Offset < Length; Offset += IWL_PAYLOAD_LINE_BYTES)
+    {
+        n = min(IWL_PAYLOAD_LINE_BYTES, Length - Offset);
+        for (i = 0; i < n; i++)
+        {
+            Line[i * 3] = Hex[Data[Offset + i] >> 4];
+            Line[i * 3 + 1] = Hex[Data[Offset + i] & 0x0F];
+            Line[i * 3 + 2] = ' ';
+        }
+        Line[n * 3] = 0;
+        DPRINT1("IWLBE: cmd payload %02x:%02x +%03lu: %s\n", Group, Command, Offset, Line);
+    }
+}
+
+/* the commands whose payload goes to the log: the PHY context, and of the MAC configuration group the
+ * MAC context, the link, the station and the session protection */
+static
+BOOLEAN
+IwlCommandPayloadLogged(
+    _In_ UCHAR Group,
+    _In_ UCHAR Command)
+{
+    if (Group == IWL_GRP_LEGACY)
+        return Command == IWL_CMD_PHY_CONTEXT;
+    return Group == IWL_GRP_MAC_CONF &&
+           (Command == IWL_CMD_MAC_CONFIG || Command == IWL_CMD_LINK_CONFIG ||
+            Command == IWL_CMD_STA_CONFIG || Command == IWL_CMD_SESSION_PROTECTION);
+}
+
 NTSTATUS
 IwlSendCommand(
     _In_ PIWL_ADAPTER Adapter,
@@ -2156,6 +2203,8 @@ IwlSendCommand(
     DPRINT1("IWLBE: cmd sent %02x:%02x len %lu seq 0x%04x flags %lu\n",
             Buffer[1], Buffer[0], Length, Adapter->CommandSequence,
             (ULONG)((Response ? 1 : 0) | (Total > IWL_FIRST_TB_SIZE ? 2 : 0)));
+    if (Length && IwlCommandPayloadLogged(Group, Command))
+        IwlLogCommandPayload(Buffer[1], Buffer[0], (const UCHAR *)Data, Length);
 
     Timeout.QuadPart = -(LONGLONG)IWL_CMD_TIMEOUT_MS * 10000;
     Status = KeWaitForSingleObject(&Adapter->CommandDone, Executive, KernelMode, FALSE, &Timeout);
