@@ -239,6 +239,11 @@ typedef struct _IWL_ADAPTER
      * boot lines tell whether the device's interrupts reach the driver at all */
     volatile LONG IsrEntries;
     volatile LONG DpcEntries;
+    /* Every cause set the service routine saw (IwlIsr), OR-ed as they came and read by the
+     * worker's load line beside its own cause set: a bit the line carries in int and not in
+     * isr-seen reached the worker by its poll of CSR_INT or by the table alone, not as an
+     * interrupt the service routine took; reset at the kick */
+    volatile LONG IsrSeenCauses;
     /* The interrupt-cause table in DRAM (iwlict.h): its block, allocated with the rings, the
      * reader's index, whether the device is told to use it (IwlIctReset, IwlIctDisable), the lock
      * the service routines read it under, and the lines spent on causes the table alone carried */

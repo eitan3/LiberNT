@@ -1591,6 +1591,7 @@ IwlKickFirmware(
 
     Adapter->LastLoadCauses = 0;
     Adapter->LoadCausesSeen = 0;
+    InterlockedExchange(&Adapter->IsrSeenCauses, 0);
     Adapter->RxClosedSeen = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
     Adapter->ErrorTableLmac[0] = 0;
     Adapter->ErrorTableLmac[1] = 0;
@@ -2245,6 +2246,9 @@ IwlIsr(
     Causes |= Ict;
     if (!Causes)
         return FALSE;
+    /* the cause set the service routine took, kept for the worker's load line (isr-seen): one
+     * interlocked OR, nothing else at device level */
+    InterlockedOr(&Adapter->IsrSeenCauses, (LONG)Causes);
 
     /* the first restock at once, at device level (IwlRestockRxFromIsr): the firmware configured
      * the receive engine before it raised this cause */
@@ -2829,7 +2833,8 @@ IwlWorkerThread(
             IwlServiceRx(Adapter);
 
             /* While the firmware boots, one line per new interrupt cause set, bounded, with UREG_CHICK
-             * read back (bit 24 is the interrupt mode the host wrote before the kick, iwl-prph.h:455-456) */
+             * read back (bit 24 is the interrupt mode the host wrote before the kick, iwl-prph.h:455-456)
+             * and the cause sets the service routine took so far (isr-seen) beside the worker's own (int) */
             if (Adapter->Loading)
                 Adapter->LoadCausesSeen |= Causes;
             if (Adapter->Loading && Causes && Causes != Adapter->LastLoadCauses)
@@ -2847,8 +2852,8 @@ IwlWorkerThread(
                         Chick = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
                         Bus.ReleaseNicAccess(Bus.Context);
                     }
-                    DPRINT1("IWLBE: load: int 0x%08lx fh 0x%08lx cr_tail %lu gp1 0x%08lx chick 0x%08lx %lu ms\n",
-                            Causes, Fh, IwlLe16(Adapter->RxStatus.Va) & 0xFFF,
+                    DPRINT1("IWLBE: load: int 0x%08lx isr-seen 0x%08lx fh 0x%08lx cr_tail %lu gp1 0x%08lx chick 0x%08lx %lu ms\n",
+                            Causes, (ULONG)Adapter->IsrSeenCauses, Fh, IwlLe16(Adapter->RxStatus.Va) & 0xFFF,
                             IwlRead32(Adapter, CSR_UCODE_DRV_GP1), Chick,
                             (ULONG)((Now.QuadPart - Adapter->KickTick.QuadPart) / 10000));
                 }
