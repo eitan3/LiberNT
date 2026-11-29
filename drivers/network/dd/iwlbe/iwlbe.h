@@ -17,6 +17,8 @@
 #include "iwldisc.h"
 #include "iwlwait.h"
 #include "iwlcap.h"
+#include "iwlerr.h"
+#include "iwllink.h"
 
 #define IWL_TAG                         'lwIB'
 
@@ -131,6 +133,7 @@
 #define DOT11_IE_SSID                   0
 #define DOT11_IE_RATES                  1
 #define DOT11_IE_DS_PARAMS              3
+#define DOT11_IE_TIM                    5
 #define DOT11_IE_RSN                    48
 #define DOT11_IE_TIMEOUT_INTERVAL       56
 #define DOT11_IE_EXT_RATES              50
@@ -167,6 +170,8 @@ typedef struct _IWL_BSS
     LONG Rssi;
     USHORT Capability;
     USHORT BeaconPeriod;
+    UCHAR DtimPeriod;          /* beacon intervals per DTIM (the TIM element), 1 when the beacon
+                                * carries none */
     ULONGLONG Timestamp;
     ULONGLONG LastSeen;
     ULONG IeLength;
@@ -775,22 +780,34 @@ IwlVifInit(
     _In_ PIWL_ADAPTER Adapter);
 
 VOID
-IwlSetChannel(
-    _In_ PIWL_ADAPTER Adapter,
-    _In_ UCHAR Channel);
-
-VOID
 IwlSetRxFilter(
     _In_ PIWL_ADAPTER Adapter,
     _In_ BOOLEAN AllBeacons);
 
+/* The contexts of a join, in the reference's order for a station before it authenticates: the MAC
+ * context, the PHY context on the BSS's channel, then the link made active with its rates and QoS
+ * parameters (mac.c) */
 NTSTATUS
-IwlVifSetLink(
+IwlVifJoin(
     _In_ PIWL_ADAPTER Adapter,
-    _In_reads_bytes_opt_(IWL_ADDRESS_LENGTH) const UCHAR *Bssid,
-    _In_ BOOLEAN Associated,
+    _In_ UCHAR Channel,
+    _In_reads_bytes_(IWL_ADDRESS_LENGTH) const UCHAR *Bssid,
+    _In_ USHORT BeaconInterval,
+    _In_ UCHAR DtimPeriod);
+
+/* The link after the association: the station with its AID, the MAC context associated, the
+ * beacon timing set once (mac.c) */
+NTSTATUS
+IwlVifAssociated(
+    _In_ PIWL_ADAPTER Adapter,
     _In_ USHORT Aid,
-    _In_ USHORT BeaconInterval);
+    _In_ USHORT BeaconInterval,
+    _In_ UCHAR DtimPeriod);
+
+/* The link taken down: the station, the link inactive, the MAC context not associated (mac.c) */
+VOID
+IwlVifClearLink(
+    _In_ PIWL_ADAPTER Adapter);
 
 NTSTATUS
 IwlVifSetRates(
