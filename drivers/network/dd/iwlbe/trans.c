@@ -1633,8 +1633,69 @@ IwlEnableMessageInterrupt(
     IwlUnmaskInterrupt(MiniportInterruptContext);
 }
 
-/* Ask for the message interrupt the INF enables (MSISupported); NDIS answers with the
- * connection it made in InterruptType, so the log names the mode the device runs in. */
+/* The interrupt mode the bus left in the function's configuration space: the capability list
+ * (PCI Local Bus Specification 3.0 section 6.7) and each capability's control word */
+static
+VOID
+IwlPciInterruptCaps(
+    _In_ PIWL_ADAPTER Adapter,
+    _Out_ PUCHAR MsiCap,
+    _Out_ PUSHORT MsiControl,
+    _Out_ PUCHAR MsixCap,
+    _Out_ PUSHORT MsixControl)
+{
+    UCHAR Pointer = 0, Entry[2], Depth = 0;
+
+    *MsiCap = 0;
+    *MsiControl = 0;
+    *MsixCap = 0;
+    *MsixControl = 0;
+    if (NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG,
+                        FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr), &Pointer, 1) == 1)
+    {
+        while (Pointer && Pointer != 0xFF && Depth++ < 48 &&
+               NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG, Pointer, Entry, 2) == 2)
+        {
+            if (Entry[0] == PCI_CAPABILITY_ID_MSI)
+            {
+                *MsiCap = Pointer;
+                if (NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG, Pointer + 2,
+                                    MsiControl, 2) != 2)
+                    *MsiCap = 0;
+            }
+            else if (Entry[0] == PCI_CAPABILITY_ID_MSIX)
+            {
+                *MsixCap = Pointer;
+                if (NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG, Pointer + 2,
+                                    MsixControl, 2) != 2)
+                    *MsixCap = 0;
+            }
+            Pointer = Entry[1];
+        }
+    }
+}
+
+/* The mode by the enable bits the bus set: it enables the one it routed and clears the other
+ * (drivers/bus/pci/pdo.c PdoStartDevice); a capability left disabled is not the interrupt in use */
+static
+PCSTR
+IwlPciInterruptMode(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    UCHAR MsiCap, MsixCap;
+    USHORT MsiControl, MsixControl;
+
+    IwlPciInterruptCaps(Adapter, &MsiCap, &MsiControl, &MsixCap, &MsixControl);
+    if (MsixCap && (MsixControl & PCI_MSIX_FLAGS_ENABLE))
+        return "MSI-X enabled";
+    if (MsiCap && (MsiControl & PCI_MSI_FLAGS_ENABLE))
+        return "MSI enabled";
+    return "line based";
+}
+
+/* Ask for the message interrupt the INF enables (MSISupported); NDIS answers with the connection
+ * it made in InterruptType, which carries the message count but does not tell MSI from MSI-X, so
+ * the mode in the log is read back from the configuration space (IwlPciInterruptMode) */
 NDIS_STATUS
 IwlRegisterInterrupt(
     _In_ PIWL_ADAPTER Adapter)
@@ -1683,16 +1744,11 @@ IwlRegisterInterrupt(
         DPRINT1("IWLBE: interrupt registration failed 0x%08lx, polling only\n", Status);
         Adapter->InterruptHandle = NULL;
     }
-    else if (Characteristics.InterruptType == NDIS_CONNECT_MESSAGE_BASED &&
-             Characteristics.MessageInfoTable)
-    {
-        Adapter->MsiMessages = Characteristics.MessageInfoTable->MessageCount;
-        DPRINT1("IWLBE: interrupt registered: MSI, %lu message(s)\n", Adapter->MsiMessages);
-    }
     else
     {
-        Adapter->MsiMessages = 0;
-        DPRINT1("IWLBE: interrupt registered: line based\n");
+        Adapter->MsiMessages = (Characteristics.InterruptType == NDIS_CONNECT_MESSAGE_BASED &&
+                                Characteristics.MessageInfoTable) ? Characteristics.MessageInfoTable->MessageCount : 0;
+        DPRINT1("IWLBE: interrupt registered: %s, %lu message(s)\n", IwlPciInterruptMode(Adapter), Adapter->MsiMessages);
     }
     return NDIS_STATUS_SUCCESS;
 }
@@ -1788,7 +1844,7 @@ VOID
 IwlLogBootEnd(
     _In_ PIWL_ADAPTER Adapter)
 {
-    UCHAR Pointer = 0, Entry[2], MsiCap = 0, MsixCap = 0, Depth = 0;
+    UCHAR MsiCap = 0, MsixCap = 0;
     USHORT MsiControl = 0, MsixControl = 0;
     const UCHAR *Used = Adapter->RxUsedBd.Va, *Name;
     CHAR Text[512];
@@ -1833,29 +1889,7 @@ IwlLogBootEnd(
     }
     DPRINT1("%s\n", Text);
 
-    if (NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG,
-                        FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr), &Pointer, 1) == 1)
-    {
-        while (Pointer && Pointer != 0xFF && Depth++ < 48 &&
-               NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG, Pointer, Entry, 2) == 2)
-        {
-            if (Entry[0] == PCI_CAPABILITY_ID_MSI)
-            {
-                MsiCap = Pointer;
-                if (NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG, Pointer + 2,
-                                    &MsiControl, 2) != 2)
-                    MsiCap = 0;
-            }
-            else if (Entry[0] == PCI_CAPABILITY_ID_MSIX)
-            {
-                MsixCap = Pointer;
-                if (NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG, Pointer + 2,
-                                    &MsixControl, 2) != 2)
-                    MsixCap = 0;
-            }
-            Pointer = Entry[1];
-        }
-    }
+    IwlPciInterruptCaps(Adapter, &MsiCap, &MsiControl, &MsixCap, &MsixControl);
     DPRINT1("IWLBE: pci int: msi cap 0x%02x ctl 0x%04x msix cap 0x%02x ctl 0x%04x (msi ena %u, msix ena %u, mask %u)\n",
             MsiCap, MsiControl, MsixCap, MsixControl,
             (MsiControl & PCI_MSI_FLAGS_ENABLE) != 0, (MsixControl & PCI_MSIX_FLAGS_ENABLE) != 0,
