@@ -239,6 +239,9 @@ typedef struct _IWL_ADAPTER
     UCHAR NotifCommand;
     ULONG NotifLength;
     UCHAR NotifData[IWL_NOTIF_MAX];
+    /* The error-table addresses of the last ALIVE (iwlhw.h IWL_ALIVE_*_ERR_TABLE); 0 = none */
+    ULONG ErrorTableLmac[2];
+    ULONG ErrorTableUmac;
 
     IWL_TXQ MgmtQueue;
     IWL_TXQ DataQueue;
@@ -578,6 +581,11 @@ VOID
 IwlLogRxSample(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG Milliseconds);
+
+/* The error-table addresses of the ALIVE notification last delivered */
+VOID
+IwlNoteAliveErrorTables(
+    _In_ PIWL_ADAPTER Adapter);
 
 ULONG
 IwlMillisecondsSince(
