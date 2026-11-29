@@ -373,8 +373,16 @@
 #define IWL_FW_CTXT_ACTION_REMOVE       3
 #define IWL_FW_CTXT_INVALID             0xFFFFFFFF
 
-/* INIT_EXTENDED_CFG */
+/* INIT_EXTENDED_CFG: struct iwl_init_extended_cfg_cmd of fw/api/alive.h, one word of
+ * enum iwl_extended_cfg_flags (DEBUG_CFG 0, NVM 1, PHY 2) naming the commands the firmware waits
+ * for before it finishes init; the reference sends BIT(NVM) and adds BIT(PHY) only for a device
+ * with tx antenna diversity (mvm/fw.c iwl_run_unified_mvm_ucode). NVM_ACCESS_COMPLETE follows it:
+ * NVM_ACCESS_COMPLETE of fw/api/nvm-reg.h (REGULATORY_AND_NVM_GROUP 0x0, declared version 1),
+ * struct iwl_nvm_access_complete_cmd, one reserved word */
+#define IWL_INIT_NVM                    IWL_BIT(1)
 #define IWL_INIT_PHY                    IWL_BIT(2)
+#define IWL_CMD_NVM_ACCESS_COMPLETE     0x00
+#define IWL_NVM_ACCESS_COMPLETE_SIZE    4
 
 /* PHY_CONFIGURATION, 28 bytes */
 #define IWL_PHY_CFG_CMD_SIZE            28
