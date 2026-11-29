@@ -2000,14 +2000,15 @@ IwlLogRxFrame(
     _In_ ULONG Flag)
 {
     const UCHAR *Packet = Adapter->RbVa[Vid - 1];
-    CHAR Text[256];
-    ULONG i, Length, Lines;
+    CHAR Text[320];
+    ULONG i, Length, Lines, Bytes;
 
     if (!Packet)
         return;
     Lines = (ULONG)InterlockedIncrement(&Adapter->RxFrameLines);
     if (Lines > IWL_RX_FRAME_LINES)
         return;
+    Bytes = Lines == 1 ? IWL_RX_FRAME_BYTES_FIRST : IWL_RX_FRAME_BYTES;
     Length = 0;
     IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: rx frame ");
     IwlAppendDec(Text, sizeof(Text), &Length, Lines);
@@ -2028,7 +2029,7 @@ IwlLogRxFrame(
     IwlAppendText(Text, sizeof(Text), &Length, " seq 0x");
     IwlAppendHex(Text, sizeof(Text), &Length, IwlLe16(Packet + 6), 4);
     IwlAppendText(Text, sizeof(Text), &Length, ":");
-    for (i = 0; i < IWL_RX_FRAME_BYTES; i++)
+    for (i = 0; i < Bytes; i++)
     {
         IwlAppendText(Text, sizeof(Text), &Length, " ");
         IwlAppendHex(Text, sizeof(Text), &Length, Packet[i], 2);
