@@ -545,6 +545,11 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
                     WlanSvcIndicateMsm(iface, WLANSVC_NOTIFICATION_MSM_DISCONNECTED,
                                        NwifiReasonFromStatus(pNotif->StatusCode));
                     WlanSvcIndicateAcm(iface, wlan_notification_acm_disconnected);
+
+                    /* A lost link is an event, not a tick: scan for the network (or
+                     * another one) now and restart the periodic thread's spacing. */
+                    iface->LastAutoConnectTick = 0;
+                    WlanSvcRequestScan();
                 }
             }
             break;

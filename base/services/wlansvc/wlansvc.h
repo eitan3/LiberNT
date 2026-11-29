@@ -302,6 +302,10 @@ typedef struct _WLANSVC_INTERFACE
     BOOL                  AutoConfigEnabled;
     ULONGLONG             LastAutoConnectTick;
 
+    /* The network the user disconnected (uSSIDLength 0: none); auto-connect
+     * leaves it alone until the user connects again. */
+    DOT11_SSID            ManualDisconnectSsid;
+
     /* Scan/BSS cache. */
     LIST_ENTRY            BssListHead;
     ULONG                 BssCount;

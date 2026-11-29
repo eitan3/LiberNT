@@ -761,6 +761,8 @@ DWORD _RpcConnect(
         return ERROR_INVALID_STATE;
     }
 
+    /* A connect by the user releases the network the user had disconnected. */
+    iface->ManualDisconnectSsid.uSSIDLength = 0;
     dwResult = WlanSvcConnect(iface, *pConnectionParameters);
     LeaveCriticalSection(&WlanSvcLock);
     return dwResult;
@@ -784,6 +786,10 @@ DWORD _RpcDisconnect(
         return ERROR_NOT_FOUND;
     }
 
+    /* Windows does not auto-connect again to the network the user disconnected
+     * until the user connects; other networks stay eligible. */
+    if (iface->Connected)
+        iface->ManualDisconnectSsid = iface->ConnectedSsid;
     dwResult = WlanSvcDisconnect(iface);
     LeaveCriticalSection(&WlanSvcLock);
     if (dwResult == ERROR_SUCCESS)

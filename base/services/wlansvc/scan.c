@@ -640,7 +640,15 @@ WlanSvcTryAutoConnect(PWLANSVC_INTERFACE Iface)
     {
         PWLANSVC_BSS_ENTRY bss =
             CONTAINING_RECORD(entry, WLANSVC_BSS_ENTRY, ListEntry);
-        PWLANSVC_PROFILE prof = WlanSvcMatchProfileForBss(Iface, bss);
+        PWLANSVC_PROFILE prof;
+
+        /* Not the network the user disconnected, until the user connects again. */
+        if (Iface->ManualDisconnectSsid.uSSIDLength != 0 &&
+            bss->Ssid.uSSIDLength == Iface->ManualDisconnectSsid.uSSIDLength &&
+            memcmp(bss->Ssid.ucSSID, Iface->ManualDisconnectSsid.ucSSID, bss->Ssid.uSSIDLength) == 0)
+            continue;
+
+        prof = WlanSvcMatchProfileForBss(Iface, bss);
 
         if (prof == NULL || !prof->AutoConnect || prof->KeyRejected)
             continue;
