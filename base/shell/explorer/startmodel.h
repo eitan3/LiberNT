@@ -83,6 +83,7 @@ SM2ITEM* SM2FindChild(SM2ITEM *pParent, LPCWSTR pszName, BOOL bFolder);
 VOID SM2EnumFolder(LPCWSTR pszDir, SM2ITEM *pParent, BOOL bFilesOnly);
 VOID SM2BuildTree(SM2ITEM *pRoot);
 VOID SM2FlattenTree(SM2ITEM *pParent, CAtlArray<SM2ITEM*> &Flat);
+VOID SM2BuildVisibleTree(SM2ITEM *pParent, int nDepth, CAtlArray<SM2ITEM*> &Vis, CAtlArray<int> &Depth);
 VOID SM2AdoptCaches(const CAtlArray<SM2ITEM*> &Flat, const CAtlArray<SM2ITEM*> &Old);
 BOOL SM2NormalizePath(LPCWSTR pszPath, CStringW &Path);
 ULONGLONG SM2GetLastUsed(LPCWSTR pszKey, LPCWSTR pszPath);

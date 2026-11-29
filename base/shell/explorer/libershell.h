@@ -250,10 +250,13 @@ UINT LiberStart_ScrollOffset(UINT offset, UINT count, UINT columns, UINT visible
 #define LIBER_START_ROW_H       56
 #define LIBER_START_RECENT_ROWS 3
 #define LIBER_START_RECENT_HEAD 46
+#define LIBER_START_TREE_INDENT 16
+#define LIBER_START_TREE_DEPTH  6
 
 int LiberStart_GridWidth(UINT columns);
 UINT LiberStart_RecentRows(UINT rows);
 UINT LiberStart_TileSlot(UINT index, UINT columns, BOOL rtl);
+int LiberStart_TreeIndent(int depth);
 
 VOID LiberControlCenter_Toggle(IN const RECT *prcAnchor);
 BOOL LiberControlCenter_IsOpen(VOID);

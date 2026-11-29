@@ -863,23 +863,11 @@ public:
         }
     }
 
-    VOID AddTreeVis(SM2ITEM *pParent, int nDepth)
-    {
-        for (SIZE_T i = 0; i < pParent->Children.GetCount(); i++)
-        {
-            SM2ITEM *p = pParent->Children[i];
-            m_TreeVis.Add(p);
-            m_TreeDepth.Add(nDepth);
-            if (p->bFolder && p->bExpanded)
-                AddTreeVis(p, nDepth + 1);
-        }
-    }
-
     VOID BuildTreeVis()
     {
         m_TreeVis.SetCount(0);
         m_TreeDepth.SetCount(0);
-        AddTreeVis(&m_Root, 0);
+        SM2BuildVisibleTree(&m_Root, 0, m_TreeVis, m_TreeDepth);
     }
 
     VOID ClearRecentExecutables()

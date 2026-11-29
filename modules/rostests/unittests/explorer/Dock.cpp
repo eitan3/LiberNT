@@ -698,6 +698,13 @@ static void TestStartGrid()
         ok(bijective, "%u columns: mirroring maps each tile to one cell of its row\n", columns);
     }
 
+    ok(LiberStart_TreeIndent(0) == 0 && LiberStart_TreeIndent(1) == LIBER_START_TREE_INDENT &&
+       LiberStart_TreeIndent(2) == 2 * LIBER_START_TREE_INDENT,
+       "each tree level indents by one step\n");
+    ok(LiberStart_TreeIndent(LIBER_START_TREE_DEPTH) == LIBER_START_TREE_DEPTH * LIBER_START_TREE_INDENT &&
+       LiberStart_TreeIndent(LIBER_START_TREE_DEPTH + 5) == LIBER_START_TREE_DEPTH * LIBER_START_TREE_INDENT,
+       "deep levels stop indenting\n");
+
     ok(LiberStart_ScrollOffset(0, 100, 8, 40, 1) == 8, "an 8x5 grid scrolls by eight\n");
     ok(LiberStart_ScrollOffset(56, 100, 8, 40, 1) == 64 && LiberStart_ScrollOffset(64, 100, 8, 40, 1) == 64,
        "an 8x5 grid stops on the last full page\n");

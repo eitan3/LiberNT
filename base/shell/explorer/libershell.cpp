@@ -622,6 +622,12 @@ UINT LiberStart_TileSlot(UINT index, UINT columns, BOOL rtl)
     return index - column + (rtl ? columns - 1 - column : column);
 }
 
+int LiberStart_TreeIndent(int depth)
+{
+    ATLASSERT(depth >= 0);
+    return min(depth, LIBER_START_TREE_DEPTH) * LIBER_START_TREE_INDENT;
+}
+
 UINT LiberStart_LoadRecentFiles(LIBER_RECENT_FILE *pFiles, UINT cMax)
 {
     WCHAR szDir[MAX_PATH], szPattern[MAX_PATH];

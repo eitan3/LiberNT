@@ -66,6 +66,61 @@ static void TestTree()
     ok(root.Children.GetCount() == 0 && !root.bExpanded, "Clear empties the tree\n");
 }
 
+static void TestVisibleTree()
+{
+    SM2ITEM root;
+    SM2ITEM *tools = Item(&root, L"Tools", TRUE);
+    SM2ITEM *system = Item(tools, L"System", TRUE);
+    Item(&root, L"Notepad", FALSE);
+    Item(tools, L"Paint", FALSE);
+    Item(system, L"Disk Cleanup", FALSE);
+    Item(&root, L"Empty", TRUE);
+    CAtlArray<SM2ITEM*> vis;
+    CAtlArray<int> depth;
+
+    SM2SortTree(&root);
+    SM2BuildVisibleTree(&root, 0, vis, depth);
+    ok(vis.GetCount() == 3 && depth.GetCount() == 3, "collapsed tree shows %u root rows\n", (UINT)vis.GetCount());
+    ok(vis.GetCount() == 3 && !wcscmp(vis[0]->szName, L"Notepad") && !wcscmp(vis[1]->szName, L"Empty") &&
+       !wcscmp(vis[2]->szName, L"Tools"), "root rows keep the tree order, items before folders\n");
+    ok(depth.GetCount() == 3 && depth[0] == 0 && depth[1] == 0 && depth[2] == 0, "root rows have depth 0\n");
+
+    system->bExpanded = TRUE;
+    vis.SetCount(0);
+    depth.SetCount(0);
+    SM2BuildVisibleTree(&root, 0, vis, depth);
+    ok(vis.GetCount() == 3, "an expanded folder inside a collapsed one stays hidden: %u rows\n", (UINT)vis.GetCount());
+
+    tools->bExpanded = TRUE;
+    vis.SetCount(0);
+    depth.SetCount(0);
+    SM2BuildVisibleTree(&root, 0, vis, depth);
+    ok(vis.GetCount() == 6 && depth.GetCount() == 6, "expanded tree shows %u rows\n", (UINT)vis.GetCount());
+    if (vis.GetCount() == 6 && depth.GetCount() == 6)
+    {
+        ok(vis[2] == tools && depth[2] == 0, "the expanded folder keeps its row\n");
+        ok(!wcscmp(vis[3]->szName, L"Paint") && depth[3] == 1, "its items follow it one level deeper\n");
+        ok(vis[4] == system && depth[4] == 1, "its subfolder follows its items\n");
+        ok(!wcscmp(vis[5]->szName, L"Disk Cleanup") && depth[5] == 2, "a nested expanded folder goes two deep\n");
+    }
+
+    system->bExpanded = FALSE;
+    vis.SetCount(0);
+    depth.SetCount(0);
+    SM2BuildVisibleTree(&root, 0, vis, depth);
+    ok(vis.GetCount() == 5 && vis[4] == system, "collapsing a subfolder hides only its rows\n");
+
+    SM2BuildVisibleTree(tools, 3, vis, depth);
+    ok(vis.GetCount() == 7 && depth.GetCount() == 7 && vis[0] == root.Children[0] && depth[5] == 3 && depth[6] == 3,
+       "rows are appended at the given depth\n");
+
+    root.Clear();
+    vis.SetCount(0);
+    depth.SetCount(0);
+    SM2BuildVisibleTree(&root, 0, vis, depth);
+    ok(vis.GetCount() == 0 && depth.GetCount() == 0, "an empty tree has no rows\n");
+}
+
 static void TestAdoptCaches()
 {
     SM2ITEM oldRoot, newRoot;
@@ -106,6 +161,7 @@ static void TestPaths()
 START_TEST(StartModel)
 {
     TestTree();
+    TestVisibleTree();
     TestAdoptCaches();
     TestPaths();
 }

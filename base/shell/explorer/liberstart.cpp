@@ -107,15 +107,18 @@ static HICON LoadAppIcon(SM2ITEM *item)
 class CAppTile : public Control
 {
 public:
-    CAppTile(BOOL row, BOOL rtl) : m_Item(NULL), m_Row(row), m_Rtl(rtl)
+    CAppTile(BOOL row, BOOL rtl) : m_Item(NULL), m_Depth(-1), m_Row(row), m_Rtl(rtl)
     {
         SetSize(-1, row ? LIBER_CLASSIC_ROW_H : LIBER_START_TILE_H);
     }
 
-    void SetItem(SM2ITEM *item, BOOL keepSpace)
+    void SetItem(SM2ITEM *item, BOOL keepSpace, int depth)
     {
         ATLASSERT(!item || !keepSpace);
+        ATLASSERT(depth >= -1 && (depth < 0 || (m_Row && item)));
+        ATLASSERT(!item || !item->bFolder || depth >= 0);
         m_Item = item;
+        m_Depth = depth;
         SetVisible(item != NULL || keepSpace);
         SetFocusable(item != NULL);
         SetHitTestable(item != NULL);
@@ -126,7 +129,7 @@ public:
     void OnClick() { Raise(ControlClicked); }
     BOOL OnContextMenu(POINT screen)
     {
-        if (!m_Item)
+        if (!m_Item || m_Item->bFolder)
             return FALSE;
         LiberStart_TileMenu(m_Item, screen);
         return TRUE;
@@ -141,6 +144,11 @@ protected:
         if (!m_Item)
             return;
         PaintHover(this, context, rc, (float)(m_Row ? LIBER_RADIUS_R6 : LIBER_RADIUS_CARD));
+        if (m_Depth >= 0)
+        {
+            PaintTreeRow(context, rc);
+            return;
+        }
         if (!m_Item->bSmallTried)
         {
             m_Item->bSmallTried = TRUE;
@@ -165,7 +173,40 @@ protected:
     }
 
 private:
+    void PaintTreeRow(PaintContext &context, const RectF &rc)
+    {
+        const ThemeTokens &tokens = context.Tokens;
+        float indent = (float)LiberStart_TreeIndent(m_Depth);
+        RectF icon = { rc.X + 28.0f + indent, rc.Y + (rc.Height - 24.0f) / 2, 24.0f, 24.0f };
+        RectF text = { rc.X + 62.0f + indent, rc.Y, max(0.0f, rc.Width - 70.0f - indent), rc.Height };
+
+        ATLASSERT(m_Row && m_Item);
+        if (m_Item->bFolder)
+        {
+            RectF chevron = { rc.X + 8.0f + indent, rc.Y + (rc.Height - 16.0f) / 2, 16.0f, 16.0f };
+            RectF glyph = { icon.X + 2.0f, icon.Y + 2.0f, 20.0f, 20.0f };
+            /* FIXME: a collapsed folder keeps chevron_right in right-to-left until chevron_left_16_regular is added */
+            context.Painter.Icon(m_Item->bExpanded ? L"chevron_down_16_regular" : L"chevron_right_16_regular",
+                                 Mirror(rc, chevron, m_Rtl), tokens.Color(LIBER_COLOR_TEXT2));
+            context.Painter.Icon(m_Item->bExpanded ? L"folder_open_20_regular" : L"folder_20_regular",
+                                 Mirror(rc, glyph, m_Rtl), tokens.Color(LIBER_COLOR_TEXT1));
+        }
+        else
+        {
+            if (!m_Item->bSmallTried)
+            {
+                m_Item->bSmallTried = TRUE;
+                m_Item->hLargeIcon = LoadAppIcon(m_Item);
+            }
+            if (m_Item->hLargeIcon)
+                context.Painter.Image(m_Item->hLargeIcon, Mirror(rc, icon, m_Rtl));
+        }
+        context.Painter.Text(m_Item->szName, Mirror(rc, text, m_Rtl), LIBER_TYPE_BODY, tokens.Color(LIBER_COLOR_TEXT1),
+                             TextStart(m_Rtl) | TextMiddle | TextEllipsis);
+    }
+
     SM2ITEM *m_Item;
+    int m_Depth;
     BOOL m_Row;
     BOOL m_Rtl;
 };
@@ -540,6 +581,7 @@ private:
     void AddSystemApps();
     void CollectDefaultPins(CAtlArray<SM2ITEM *> &pins);
     SM2ITEM *FindApp(LPCWSTR path);
+    void Activate(SM2ITEM *item);
     void ShowPowerMenu(UINT kinds);
 
     CStartSurface m_Surface;
@@ -556,6 +598,7 @@ private:
     SM2ITEM m_Tree;
     CAtlArray<SM2ITEM *> m_Apps;
     CAtlArray<SM2ITEM *> m_Shown;
+    CAtlArray<int> m_ShownDepth;
     RECT m_Anchor;
     UINT m_Columns;
     UINT m_Rows;
@@ -876,6 +919,21 @@ SM2ITEM *CLiberStart::FindApp(LPCWSTR path)
     return NULL;
 }
 
+void CLiberStart::Activate(SM2ITEM *item)
+{
+    ATLASSERT(item);
+    if (!item->bFolder)
+    {
+        Close();
+        SM2LaunchItem(item);
+        return;
+    }
+    ATLASSERT(m_Style == LIBER_START_STYLE_CLASSIC && m_AllApps && !m_Search->Query()[0]);
+    item->bExpanded = !item->bExpanded;
+    Filter();
+    m_Surface.Render(AnimationClock::Now());
+}
+
 void CLiberStart::Filter()
 {
     LPCWSTR query = m_Search->Query();
@@ -883,7 +941,12 @@ void CLiberStart::Filter()
     UINT pinCount = 0;
 
     m_Shown.SetCount(0);
-    if (!query[0] && !m_AllApps)
+    m_ShownDepth.SetCount(0);
+    if (!query[0] && m_AllApps && m_Style == LIBER_START_STYLE_CLASSIC)
+    {
+        SM2BuildVisibleTree(&m_Tree, 0, m_Shown, m_ShownDepth);
+    }
+    else if (!query[0] && !m_AllApps)
     {
         if (!LiberStart_LoadPins(s_Pins, _countof(s_Pins), &pinCount))
         {
@@ -916,6 +979,8 @@ void CLiberStart::Show()
     BOOL searching = m_Search->Query()[0] != 0;
 
     ATLASSERT(m_Visible > 0 && m_Visible % m_SlotColumns == 0);
+    ATLASSERT(m_ShownDepth.GetCount() == 0 || m_ShownDepth.GetCount() == count);
+    ATLASSERT(m_ShownDepth.GetCount() == 0 || m_SlotColumns == 1);
     m_Offset = LiberStart_ScrollOffset(m_Offset, count, m_SlotColumns, m_Visible, 0);
     ATLASSERT(m_Offset % m_SlotColumns == 0 && (m_Offset == 0 || m_Offset < count));
     shown = count > m_Offset ? min(m_Visible, count - m_Offset) : 0;
@@ -925,7 +990,8 @@ void CLiberStart::Show()
         BOOL rowUsed = (k / m_SlotColumns) * m_SlotColumns < shown;
 
         ATLASSERT(slot < m_Visible && m_Tiles[slot]);
-        m_Tiles[slot]->SetItem(k < shown ? m_Shown[m_Offset + k] : NULL, k >= shown && m_Rtl && rowUsed);
+        m_Tiles[slot]->SetItem(k < shown ? m_Shown[m_Offset + k] : NULL, k >= shown && m_Rtl && rowUsed,
+                               k < shown && m_ShownDepth.GetCount() ? m_ShownDepth[m_Offset + k] : -1);
     }
     if (m_Style == LIBER_START_STYLE_CLASSIC)
     {
@@ -1003,8 +1069,7 @@ BOOL CLiberStart::OnKey(UINT vk)
     }
     if (vk == VK_RETURN && !m_Surface.Input().Focus() && m_Offset < m_Shown.GetCount())
     {
-        SM2LaunchItem(m_Shown[m_Offset]);
-        Close();
+        Activate(m_Shown[m_Offset]);
         return TRUE;
     }
     return FALSE;
@@ -1059,6 +1124,7 @@ BOOL CLiberStart::Open(const RECT *prcAnchor)
         m_Apps.SetCount(0);
         SM2FlattenTree(&m_Tree, m_Apps);
         AddSystemApps();
+        SM2SortTree(&m_Tree);
         LiberStart_SortApps(m_Apps.GetData(), m_Apps.GetCount());
         m_Loaded = TRUE;
     }
@@ -1244,10 +1310,7 @@ void CLiberStart::OnControlEvent(Widget *source, ControlEvent event)
     {
         SM2ITEM *item = m_Tiles[id - LST_TILE]->Item();
         if (item)
-        {
-            Close();
-            SM2LaunchItem(item);
-        }
+            Activate(item);
     }
     else if (id >= LST_RECENT && id < LST_RECENT + m_RecentCount)
     {

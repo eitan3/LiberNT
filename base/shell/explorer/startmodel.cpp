@@ -147,6 +147,21 @@ SM2FlattenTree(SM2ITEM *pParent, CAtlArray<SM2ITEM*> &Flat)
 }
 
 VOID
+SM2BuildVisibleTree(SM2ITEM *pParent, int nDepth, CAtlArray<SM2ITEM*> &Vis, CAtlArray<int> &Depth)
+{
+    ATLASSERT(pParent && nDepth >= 0 && Vis.GetCount() == Depth.GetCount());
+    for (SIZE_T i = 0; i < pParent->Children.GetCount(); i++)
+    {
+        SM2ITEM *p = pParent->Children[i];
+        Vis.Add(p);
+        Depth.Add(nDepth);
+        if (p->bFolder && p->bExpanded)
+            SM2BuildVisibleTree(p, nDepth + 1, Vis, Depth);
+    }
+    ATLASSERT(Vis.GetCount() == Depth.GetCount());
+}
+
+VOID
 SM2AdoptCaches(const CAtlArray<SM2ITEM*> &Flat, const CAtlArray<SM2ITEM*> &Old)
 {
     SIZE_T Next = 0;
