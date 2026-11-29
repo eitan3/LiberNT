@@ -64,6 +64,14 @@ target_include_directories(iwlbe_err PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_err PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.err COMMAND iwlbe_err)
 
+# the LINK_CONFIG_CMD builder (iwllink.h): every field it writes against the reference's command at
+# _VER_9 for a station link without HE: the ADD of the start, the MODIFY of a join before the
+# authentication, the beacon timing after it, the deactivation, the edge cases
+add_executable(iwlbe_link t_link.c)
+target_include_directories(iwlbe_link PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_link PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.link COMMAND iwlbe_link)
+
 # the MSI-X tables' pure logic (iwlmsix.h): the IVAR entry and byte of every cause the reference
 # maps, the enabled sets of each phase, the acknowledgement mask, and the translation of the two
 # cause registers into CSR_INT's layout, against the reference's numbers
