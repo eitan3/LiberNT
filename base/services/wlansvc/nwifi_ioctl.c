@@ -597,7 +597,11 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
         case NwifiNotifyRoamingEnd:
             if (iface != NULL)
             {
-                WlanSvcUpdateLinkState(iface);
+                /* A lost roam is followed by a disconnection event, which reports the link
+                 * loss; the live query here would already see the link down and that event
+                 * would then find nothing left to report. */
+                if (pNotif->StatusCode == 0)
+                    WlanSvcUpdateLinkState(iface);
                 WlanSvcIndicateMsm(iface, WLANSVC_NOTIFICATION_MSM_ROAMING_END,
                                    pNotif->StatusCode == 0 ? WLAN_REASON_CODE_SUCCESS : WLAN_REASON_CODE_UNKNOWN);
             }
