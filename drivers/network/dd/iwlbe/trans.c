@@ -737,49 +737,66 @@ IwlAppendChar(
 
 /* The cache type a shared-memory block actually received, read from its hardware page table entry:
  * the kernel maps its page tables into every address space (MI_AMD64_SELF_BASE and
- * MiAmd64SelfMapSlotAddress of ntos/mm/arch/amd64/hardware.h:28-44 with index 493 of
+ * MiAmd64SelfMapSlotAddress of ntos/mm/arch/amd64/hardware.h:33-44 with index 493 of
  * archdef.h:34: the page-directory slots at 0xfffff6fb40000000, the page-table slots at
- * 0xfffff68000000000) and dereferences them itself (boot.c:22).  MmIsAddressValid is no gate
+ * 0xfffff68000000000) and dereferences them itself (boot.c:22).  The slot is addressed with the
+ * kernel's arithmetic: the address shifted (21 at the page-directory level, 12 at the page-table
+ * level) and masked to the 48-bit physical-address width (27 and 36 index bits,
+ * hardware.h:33-43: the shift at :36, the mask at :42); a kernel address is sign-extended, so an
+ * unmasked shift names a slot outside the self-map and faults.  MmIsAddressValid is no gate
  * here: it answers from the memory manager's own tables (ntio.c MmIsAddressValid ->
  * MiTranslateCurrentAddress), which do not describe the self-map region, and called every block
- * invalid.  An entry's bit 0 says present, bit 7 a large page, bit 4 cache-disabled and bit 3
- * write-through (Intel SDM Vol. 3, figure 4-11 and 4-14); the memory manager sets both for
- * MiCacheNone and only write-through for write-combined (amd64/pte.c:45-48).  'n'
- * cache-disabled, 'w' write-through, 'c' cacheable, 'u' unknown: the entry could not be read or
- * is not present, never a guess. */
+ * invalid.  An entry's bit 0 says present,
+ * bit 7 a large page, bit 4 cache-disabled and bit 3 write-through (Intel SDM Vol. 3, figures
+ * 4-11 and 4-14); the memory manager sets both for MiCacheNone and only write-through for
+ * write-combined (amd64/pte.c:45-48).  'n' cache-disabled, 'w' write-through, 'c' cacheable,
+ * 'u' unknown: the entry could not be read or is not present, never a guess. */
 #ifdef _M_AMD64
+/* The hardware entry mapping Va: its page-directory entry, or for a 4 KB page the page-table
+ * entry under it; FALSE when a slot cannot be read or is not present */
+static
+BOOLEAN
+IwlPteOf(
+    _In_ const VOID *Va,
+    _Out_ PULONGLONG Value)
+{
+    ULONGLONG Address = (ULONG_PTR)Va, Slot;
+
+    Slot = 0xFFFFF6FB40000000ULL + (((Address >> 21) & ((1ULL << 27) - 1)) << 3);
+    __try
+    {
+        *Value = *(volatile ULONGLONG *)(ULONG_PTR)Slot;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return FALSE;
+    }
+    if (!(*Value & 0x1))
+        return FALSE;
+    if (*Value & 0x80)
+        return TRUE;
+
+    Slot = 0xFFFFF68000000000ULL + (((Address >> 12) & ((1ULL << 36) - 1)) << 3);
+    __try
+    {
+        *Value = *(volatile ULONGLONG *)(ULONG_PTR)Slot;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return FALSE;
+    }
+    return (*Value & 0x1) != 0;
+}
+
 static
 CHAR
 IwlCacheTypeOf(
     _In_ const VOID *Va)
 {
-    ULONGLONG Value, Slot;
+    ULONGLONG Value;
 
-    Slot = 0xFFFFF6FB40000000ULL + (((ULONG_PTR)Va >> 21) << 3);
-    __try
-    {
-        Value = *(volatile ULONGLONG *)(ULONG_PTR)Slot;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
+    if (!IwlPteOf(Va, &Value))
         return 'u';
-    }
-    if (!(Value & 0x1))
-        return 'u';
-    if (!(Value & 0x80))
-    {
-        Slot = 0xFFFFF68000000000ULL + (((ULONG_PTR)Va >> 12) << 3);
-        __try
-        {
-            Value = *(volatile ULONGLONG *)(ULONG_PTR)Slot;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            return 'u';
-        }
-        if (!(Value & 0x1))
-            return 'u';
-    }
     if (Value & 0x10)
         return 'n';
     if (Value & 0x08)
@@ -788,6 +805,16 @@ IwlCacheTypeOf(
 }
 #else
 #define IwlCacheTypeOf(Va) 'u'
+static
+BOOLEAN
+IwlPteOf(
+    _In_ const VOID *Va,
+    _Out_ PULONGLONG Value)
+{
+    UNREFERENCED_PARAMETER(Va);
+    *Value = 0;
+    return FALSE;
+}
 #endif
 
 static
@@ -809,7 +836,7 @@ IwlLogFwMap(
     _In_ ULONG Umac,
     _In_ ULONG Paging)
 {
-    ULONGLONG Pa, Low;
+    ULONGLONG Pa, Low, Entry, Frame;
     ULONG i, First, Cross = 0, Align = 0, Total = 0, Used;
     CHAR Flags[RTL_NUMBER_OF(Adapter->FwDram) + 1], Text[512];
 
@@ -823,6 +850,25 @@ IwlLogFwMap(
             Umac ? IwlDmaAddress(&Adapter->FwDram[Lmac]) : 0, Umac ? IwlCacheTypeOf(Adapter->FwDram[Lmac].Va) : '-',
             Paging ? IwlDmaAddress(&Adapter->FwDram[Lmac + Umac]) : 0,
             Paging ? IwlCacheTypeOf(Adapter->FwDram[Lmac + Umac].Va) : '-');
+
+    /* the slot read is the one mapping the block: the entry's frame (MI_AMD64_PTE_FRAME of
+     * hardware.h:27, a large page's low bits cleared) is the physical address the bus gave it */
+    if (IwlPteOf(Adapter->ContextInfo.Va, &Entry))
+    {
+        Pa = IwlDmaAddress(&Adapter->ContextInfo);
+        Frame = Entry & 0x000FFFFFFFFFF000ULL;
+        if (Entry & 0x80)
+        {
+            Frame &= ~0x1FFFFFULL;
+            Pa &= ~0x1FFFFFULL;
+        }
+        else
+            Pa &= ~0xFFFULL;
+        DPRINT1("IWLBE: cache letter check: va 0x%016llx pte 0x%016llx frame 0x%016llx pa 0x%016llx %s\n",
+                (ULONG_PTR)Adapter->ContextInfo.Va, Entry, Frame, Pa, Frame == Pa ? "match" : "MISMATCH");
+    }
+    else
+        DPRINT1("IWLBE: cache letter check: va 0x%016llx no entry\n", (ULONG_PTR)Adapter->ContextInfo.Va);
 
     for (i = 0; i < Adapter->FwDramCount; i++)
     {
