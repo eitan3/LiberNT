@@ -24,7 +24,13 @@
  *                              not associated (:135), is_assoc 0 until the association (:130) then 1 with
  *                              assoc_id the AID (:121, :138); :25-83 the common part: id_and_color the
  *                              MAC's id (:40), the type (:43), the MLD address (:45), no HE for a link
- *                              without it (:47-48, :65-66)
+ *                              without it (:47-48, :65-66); nic_not_ack_enabled the inverse of
+ *                              iwl_mvm_is_nic_ack_enabled (:53-54), which reads the device's own HE
+ *                              capability's ACK_EN bit (mvm/mac80211.c:2400-2413): the capability
+ *                              iwl-nvm-parse.c:563-576 declares for a station carries 32BIT_BA_BITMAP
+ *                              alone in mac_cap_info[2] and no later code adds ACK_EN to it (:898-904,
+ *                              mac80211.c:3555-3556 touch other octets), so the bit is clear and the
+ *                              field is 1
  *   fw/api/mac-cfg.h:32-34, 115-117   SESSION_PROTECTION_CMD 0x5 and its notification 0xFB of MAC_CONF_GROUP
  *   mvm/time-event.c:1415-1468   iwl_mvm_schedule_session_protection: id_and_color the link's fw id in the
  *                              MLD API (:722-730, "link ID == MAC ID" at :960), action ADD, conf_id
@@ -55,13 +61,10 @@ typedef struct _IWL_MAC_PARAMS
 
 /* Build MAC_CONFIG_CMD (IWL_MAC_CMD_SIZE bytes) as the reference's station context: the identifiers and
  * the type for every action, the address, the filters of a station (multicast frames; beacons, which
- * the driver keeps on after the association as its link watchdog counts them), is_assoc and the AID.
- * The fields the reference leaves at zero for a link without HE stay zero: the wifi generation
- * support, the client's data_policy, ctwin and the nan tail.  nic_not_ack_enabled is zero too: the
- * reference sets it to the inverse of the ACK-enabled bit of the device's own HE capability
- * (mvm/mac80211.c:2400-2413), a capability declared in a cfg file that is not in the reference set,
- * so the driver's value is not checked against it.  Size is the caller's buffer and must be at
- * least IWL_MAC_CMD_SIZE. */
+ * the driver keeps on after the association as its link watchdog counts them), is_assoc and the AID,
+ * nic_not_ack_enabled 1 as the reference sends it for this device.  The fields the reference leaves at
+ * zero for a link without HE stay zero: the wifi generation support, the client's data_policy, ctwin
+ * and the nan tail.  Size is the caller's buffer and must be at least IWL_MAC_CMD_SIZE. */
 static inline
 void
 IwlMacConfigBuild(
@@ -83,6 +86,7 @@ IwlMacConfigBuild(
         for (i = 0; i < IWL_LINK_ADDRESS_LENGTH; i++)
             Cmd[IWL_MAC_ADDRESS + i] = P->Address[i];
     IwlLinkPutLe32(Cmd + IWL_MAC_FILTER_FLAGS, IWL_MAC_FILTER_ACCEPT_GRP | IWL_MAC_FILTER_IN_BEACON);
+    IwlLinkPutLe32(Cmd + IWL_MAC_NIC_NOT_ACK, 1);
     Cmd[IWL_MAC_CLIENT_IS_ASSOC] = P->Associated ? 1 : 0;
     IwlLinkPutLe16(Cmd + IWL_MAC_CLIENT_ASSOC_ID, P->Aid);
 }
