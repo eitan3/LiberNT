@@ -83,6 +83,7 @@ NDIS_OID IwlSupportedOids[] =
     OID_DOT11_CIPHER_DEFAULT_KEY,
     OID_DOT11_CIPHER_DEFAULT_KEY_ID,
     OID_DOT11_CIPHER_KEY_MAPPING_KEY,
+    OID_DOT11_PRIVACY_EXEMPTION_LIST,
     OID_WDI_SET_SAE_AUTH_PARAMS,
 };
 
@@ -220,6 +221,35 @@ IwlDot11Query(
             Capability.uPMKIDCacheSize = Sizes[8];
             Capability.uMaxNumPerSTADefaultKeyTables = Sizes[9];
             return IwlQueryBuffer(Request, &Capability, sizeof(Capability));
+        }
+
+        case OID_DOT11_PRIVACY_EXEMPTION_LIST:
+        {
+            UCHAR Buffer[FIELD_OFFSET(DOT11_PRIVACY_EXEMPTION_LIST, PrivacyExemptionEntries) +
+                           IWL_PRIVACY_EXEMPTIONS * sizeof(DOT11_PRIVACY_EXEMPTION)];
+            PDOT11_PRIVACY_EXEMPTION_LIST List = (PDOT11_PRIVACY_EXEMPTION_LIST)Buffer;
+            ULONG i, Count, Needed;
+
+            /* the stored list as the OID set it (IwlSetPrivacyExemption), the EtherTypes back in network
+             * byte order; uTotalNumOfEntries is the stored count as a set carries it */
+            RtlZeroMemory(Buffer, sizeof(Buffer));
+            List->Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+            List->Header.Revision = DOT11_PRIVACY_EXEMPTION_LIST_REVISION_1;
+            List->Header.Size = sizeof(DOT11_PRIVACY_EXEMPTION_LIST);
+            NdisAcquireSpinLock(&Adapter->Lock);
+            Count = Adapter->PrivacyExemptionCount;
+            for (i = 0; i < Count && i < IWL_PRIVACY_EXEMPTIONS; i++)
+            {
+                List->PrivacyExemptionEntries[i].usEtherType = RtlUshortByteSwap(Adapter->PrivacyExemption[i].EtherType);
+                List->PrivacyExemptionEntries[i].usExemptionActionType = Adapter->PrivacyExemption[i].Action;
+                List->PrivacyExemptionEntries[i].usExemptionPacketType = Adapter->PrivacyExemption[i].PacketType;
+            }
+            NdisReleaseSpinLock(&Adapter->Lock);
+            List->uNumOfEntries = i;
+            List->uTotalNumOfEntries = i;
+            Needed = FIELD_OFFSET(DOT11_PRIVACY_EXEMPTION_LIST, PrivacyExemptionEntries) +
+                     i * sizeof(DOT11_PRIVACY_EXEMPTION);
+            return IwlQueryBuffer(Request, Buffer, Needed);
         }
 
 
@@ -555,6 +585,57 @@ IwlSetKeyMappingKey(
     return NDIS_STATUS_SUCCESS;
 }
 
+/* OID_DOT11_PRIVACY_EXEMPTION_LIST (windot11.h:1190-1216): the list replaces the stored one (an empty
+ * list clears it), each entry's EtherType in network byte order, the action and the packet type of
+ * the OID's defines; the transmit path reads it (iwlsec.h) under the lock */
+static
+NDIS_STATUS
+IwlSetPrivacyExemption(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_reads_bytes_(Length) const VOID *Buffer,
+    _In_ ULONG Length)
+{
+    const DOT11_PRIVACY_EXEMPTION_LIST *List = Buffer;
+    IWL_PRIVACY_EXEMPTION Entries[IWL_PRIVACY_EXEMPTIONS];
+    ULONG i, j, Count;
+
+    if (Length < FIELD_OFFSET(DOT11_PRIVACY_EXEMPTION_LIST, PrivacyExemptionEntries))
+        return NDIS_STATUS_INVALID_LENGTH;
+    Count = List->uNumOfEntries;
+    if (Count > IWL_PRIVACY_EXEMPTIONS ||
+        Length < FIELD_OFFSET(DOT11_PRIVACY_EXEMPTION_LIST, PrivacyExemptionEntries) + Count * sizeof(DOT11_PRIVACY_EXEMPTION))
+    {
+        return NDIS_STATUS_INVALID_LENGTH;
+    }
+
+    for (i = 0; i < Count; i++)
+    {
+        if (List->PrivacyExemptionEntries[i].usEtherType == 0 ||
+            List->PrivacyExemptionEntries[i].usExemptionActionType > DOT11_EXEMPT_ON_KEY_MAPPING_KEY_UNAVAILABLE ||
+            List->PrivacyExemptionEntries[i].usExemptionPacketType < DOT11_EXEMPT_UNICAST ||
+            List->PrivacyExemptionEntries[i].usExemptionPacketType > DOT11_EXEMPT_BOTH)
+        {
+            return NDIS_STATUS_INVALID_DATA;
+        }
+        for (j = 0; j < i; j++)
+        {
+            if (List->PrivacyExemptionEntries[i].usEtherType == List->PrivacyExemptionEntries[j].usEtherType)
+                return NDIS_STATUS_INVALID_DATA;
+        }
+        Entries[i].EtherType = RtlUshortByteSwap(List->PrivacyExemptionEntries[i].usEtherType);
+        Entries[i].Action = List->PrivacyExemptionEntries[i].usExemptionActionType;
+        Entries[i].PacketType = List->PrivacyExemptionEntries[i].usExemptionPacketType;
+    }
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    RtlZeroMemory(Adapter->PrivacyExemption, sizeof(Adapter->PrivacyExemption));
+    if (Count)
+        RtlCopyMemory(Adapter->PrivacyExemption, Entries, Count * sizeof(Entries[0]));
+    Adapter->PrivacyExemptionCount = Count;
+    NdisReleaseSpinLock(&Adapter->Lock);
+    return NDIS_STATUS_SUCCESS;
+}
+
 static
 VOID
 IwlQueueCommand(
@@ -852,6 +933,10 @@ IwlDot11Set(
 
         case OID_DOT11_CIPHER_KEY_MAPPING_KEY:
             Status = IwlSetKeyMappingKey(Adapter, Buffer, Length);
+            break;
+
+        case OID_DOT11_PRIVACY_EXEMPTION_LIST:
+            Status = IwlSetPrivacyExemption(Adapter, Buffer, Length);
             break;
 
         default:

@@ -2344,7 +2344,7 @@ IwlQueueFrame(
 {
     ULONG Slot, Index, PayloadOffset, Tbs, Filled, Length = HeaderLength + PayloadLength;
     ULONGLONG Address;
-    PUCHAR Buffer, Tfd, Cmd;
+    PUCHAR Buffer, Tfd;
 
     if (IWL_TX_CMD_HEADER + IWL_TX_CMD_SIZE + 4 + Length > IWL_TXQ_BUFFER_SIZE)
         return STATUS_INVALID_PARAMETER;
@@ -2370,12 +2370,10 @@ IwlQueueFrame(
     Buffer[0] = IWL_CMD_TX;
     Buffer[1] = 0;
     IwlPutLe16(Buffer + 2, IWL_CMD_SEQ(Queue->Id, Slot));
-    Cmd = Buffer + IWL_TX_CMD_HEADER;
-    IwlPutLe16(Cmd + 0, Length);
-    IwlPutLe16(Cmd + 2, TxFlags);
-    IwlPutLe32(Cmd + 4, ((HeaderLength / 2) << IWL_TX_OFFLOAD_MH_SHIFT) |
-                        ((HeaderLength & 3) ? IWL_TX_OFFLOAD_PAD : 0));
-    IwlPutLe32(Cmd + 16, RateFlags);
+    /* the TX command as iwlsec.h builds it: the length, the caller's flags (ENCRYPT_DIS on every
+     * frame, the firmware encrypts nothing), the offload assist and the rate; the PN word, the
+     * timestamp and the reserved word zero */
+    IwlTxCmdBuild(Buffer + IWL_TX_CMD_HEADER, IWL_TX_CMD_SIZE, (USHORT)Length, HeaderLength, RateFlags, TxFlags);
 
     RtlCopyMemory(Buffer + IWL_TX_CMD_HEADER + IWL_TX_CMD_SIZE, Header, HeaderLength);
     PayloadOffset = (IWL_TX_CMD_HEADER + IWL_TX_CMD_SIZE + HeaderLength + 3) & ~3UL;
