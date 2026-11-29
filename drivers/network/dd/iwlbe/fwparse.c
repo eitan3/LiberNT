@@ -23,6 +23,7 @@ IwlParseFirmware(
 {
     const UCHAR *Data = Fw->File;
     ULONG Offset = IWL_UCODE_TLV_START, Type, Length, Index;
+    PIWL_CMD_VERSION Entry;
 
     if (!Data || Fw->FileLength < IWL_UCODE_TLV_START ||
         IwlReadLe32(Data) != 0 || IwlReadLe32(Data + 4) != IWL_UCODE_MAGIC)
@@ -33,6 +34,7 @@ IwlParseFirmware(
     Fw->Iml = NULL;
     Fw->Pnvm = NULL;
     Fw->PcCount = 0;
+    Fw->CmdVersionCount = 0;
 
     while (Fw->FileLength - Offset >= 8)
     {
@@ -99,6 +101,20 @@ IwlParseFirmware(
                 }
                 break;
 
+            case IWL_TLV_CMD_VERSIONS:
+                /* whole entries only: a trailing partial entry is not a declaration */
+                for (Index = 0;
+                     Index + IWL_FW_CMD_VERSION_ENTRY_SIZE <= Length && Fw->CmdVersionCount < IWL_FW_CMD_VERSION_MAX;
+                     Index += IWL_FW_CMD_VERSION_ENTRY_SIZE)
+                {
+                    Entry = &Fw->CmdVersions[Fw->CmdVersionCount++];
+                    Entry->Command = Data[Offset + Index];
+                    Entry->Group = Data[Offset + Index + 1];
+                    Entry->CommandVersion = Data[Offset + Index + 2];
+                    Entry->NotificationVersion = Data[Offset + Index + 3];
+                }
+                break;
+
             default:
                 break;
         }
@@ -111,6 +127,64 @@ IwlParseFirmware(
     if (!Fw->SectionCount || !Fw->Iml)
         return STATUS_INVALID_IMAGE_FORMAT;
     return STATUS_SUCCESS;
+}
+
+static
+const IWL_CMD_VERSION *
+IwlFindCmdVersion(
+    _In_ const IWL_FIRMWARE *Fw,
+    _In_ UCHAR Group,
+    _In_ UCHAR Command)
+{
+    ULONG i;
+
+    for (i = 0; i < Fw->CmdVersionCount; i++)
+    {
+        if (Fw->CmdVersions[i].Group == Group && Fw->CmdVersions[i].Command == Command)
+            return &Fw->CmdVersions[i];
+    }
+    return NULL;
+}
+
+UCHAR
+IwlFirmwareCmdVer(
+    _In_ const IWL_FIRMWARE *Fw,
+    _In_ UCHAR Group,
+    _In_ UCHAR Command)
+{
+    const IWL_CMD_VERSION *Entry;
+
+    /* a legacy command is sent and declared under group 1 (fw/img.c:44); a declared 99 is the
+     * reference's "not declared" and reads the same here */
+    Entry = IwlFindCmdVersion(Fw, Group ? Group : IWL_GRP_LONG, Command);
+    return Entry ? Entry->CommandVersion : IWL_FW_CMD_VER_UNKNOWN;
+}
+
+UCHAR
+IwlFirmwareNotifVer(
+    _In_ const IWL_FIRMWARE *Fw,
+    _In_ UCHAR Group,
+    _In_ UCHAR Command)
+{
+    const IWL_CMD_VERSION *Entry = IwlFindCmdVersion(Fw, Group, Command);
+
+    return Entry ? Entry->NotificationVersion : IWL_FW_CMD_VER_UNKNOWN;
+}
+
+ULONG
+IwlMccRespHeader(
+    _In_ const IWL_FIRMWARE *Fw)
+{
+    UCHAR Version = IwlFirmwareNotifVer(Fw, IWL_GRP_LONG, IWL_CMD_MCC_UPDATE);
+
+    /* mvm/nvm.c iwl_mvm_update_mcc: the v8 header from notification version 8 (an undeclared
+     * version is the reference's default 0, not a version), else the v4 one when the image
+     * declares the 11ax capability, else the v3 one */
+    if (Version != IWL_FW_CMD_VER_UNKNOWN && Version >= 8)
+        return IWL_MCC_RESP_HEADER_V8;
+    if (Fw->Capabilities[IWL_FW_CAPA_MCC_11AX / 32] & IWL_BIT(IWL_FW_CAPA_MCC_11AX % 32))
+        return IWL_MCC_RESP_HEADER_V4;
+    return IWL_MCC_RESP_HEADER_V3;
 }
 
 static

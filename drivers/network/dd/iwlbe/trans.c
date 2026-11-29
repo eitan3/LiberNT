@@ -1127,6 +1127,62 @@ IwlSetTb(
     IwlPutLe64(Tb + 2, Address);
 }
 
+/* The command versions the driver's structures were written for, by the (group, command) the image
+ * declares them under (TLV 48; a legacy command under IWL_GRP_LONG). A command the image declares
+ * with another version is not sent; one it does not declare goes out as before (the reference's
+ * IWL_FW_CMD_VER_UNKNOWN default). */
+static const struct
+{
+    UCHAR Group;
+    UCHAR Command;
+    UCHAR Version;
+    PCSTR Name;
+} IwlCommandVersions[] =
+{
+    { IWL_GRP_LONG, IWL_CMD_TX_ANT_CONFIGURATION, 1, "TX_ANT_CONFIGURATION" },
+    { IWL_GRP_LONG, IWL_CMD_BT_CONFIG, 6, "BT_CONFIG" },
+    { IWL_GRP_LONG, IWL_CMD_POWER_TABLE, 7, "POWER_TABLE" },
+    { IWL_GRP_LONG, IWL_CMD_MCC_UPDATE, 1, "MCC_UPDATE" },
+    { IWL_GRP_LONG, IWL_CMD_PHY_CONFIGURATION, 3, "PHY_CONFIGURATION" },
+    { IWL_GRP_LONG, IWL_CMD_PHY_CONTEXT, 6, "PHY_CONTEXT" },
+    { IWL_GRP_LONG, IWL_CMD_SCAN_CFG, 5, "SCAN_CFG" },
+    { IWL_GRP_LONG, IWL_CMD_SCAN_REQ_UMAC, 18, "SCAN_REQ_UMAC" },
+    { IWL_GRP_SYSTEM, IWL_CMD_SOC_CONFIGURATION, 2, "SOC_CONFIGURATION" },
+    { IWL_GRP_SYSTEM, IWL_CMD_INIT_EXTENDED_CFG, 1, "INIT_EXTENDED_CFG" },
+    { IWL_GRP_MAC_CONF, IWL_CMD_SESSION_PROTECTION, 2, "SESSION_PROTECTION" },
+    { IWL_GRP_MAC_CONF, IWL_CMD_MAC_CONFIG, 4, "MAC_CONFIG" },
+    { IWL_GRP_MAC_CONF, IWL_CMD_LINK_CONFIG, 9, "LINK_CONFIG" },
+    { IWL_GRP_MAC_CONF, IWL_CMD_STA_CONFIG, 3, "STA_CONFIG" },
+    { IWL_GRP_MAC_CONF, IWL_CMD_STA_REMOVE, 1, "STA_REMOVE" },
+    { IWL_GRP_DATA_PATH, IWL_CMD_SCD_QUEUE_CONFIG, 3, "SCD_QUEUE_CONFIG" },
+};
+
+static
+BOOLEAN
+IwlCommandVersionMatches(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ UCHAR Group,
+    _In_ UCHAR Command)
+{
+    ULONG i;
+    UCHAR Declared;
+
+    for (i = 0; i < RTL_NUMBER_OF(IwlCommandVersions); i++)
+    {
+        if (IwlCommandVersions[i].Group != (Group ? Group : IWL_GRP_LONG) || IwlCommandVersions[i].Command != Command)
+            continue;
+        Declared = IwlFirmwareCmdVer(&Adapter->Fw, Group, Command);
+        if (Declared != IWL_FW_CMD_VER_UNKNOWN && Declared != IwlCommandVersions[i].Version)
+        {
+            DPRINT1("IWLBE: %s declared version %u, the driver's structure is version %u: not sent\n",
+                    IwlCommandVersions[i].Name, Declared, IwlCommandVersions[i].Version);
+            return FALSE;
+        }
+        break;
+    }
+    return TRUE;
+}
+
 NTSTATUS
 IwlSendCommand(
     _In_ PIWL_ADAPTER Adapter,
@@ -1149,6 +1205,8 @@ IwlSendCommand(
         *Returned = 0;
     if (IWL_CMD_HEADER_WIDE + Length > IWL_CMD_BUFFER_SIZE)
         return STATUS_INVALID_PARAMETER;
+    if (!IwlCommandVersionMatches(Adapter, Group, Command))
+        return STATUS_NOT_SUPPORTED;
 
     KeWaitForSingleObject(&Adapter->CommandLock, Executive, KernelMode, FALSE, NULL);
     if (!Queue->Ready || Adapter->FirmwareDead || !Adapter->Registers)
