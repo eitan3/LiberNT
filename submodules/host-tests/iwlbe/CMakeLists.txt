@@ -57,6 +57,13 @@ target_include_directories(iwlbe_cap PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_cap PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.cap COMMAND iwlbe_cap)
 
+# the decode of the firmware's UMAC and LMAC error tables (iwlerr.h): the recorded assert of a
+# join, the blank tables, the names of fw/img.c's lookup with its CPU nibble, the command word
+add_executable(iwlbe_err t_err.c)
+target_include_directories(iwlbe_err PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_err PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.err COMMAND iwlbe_err)
+
 # the MSI-X tables' pure logic (iwlmsix.h): the IVAR entry and byte of every cause the reference
 # maps, the enabled sets of each phase, the acknowledgement mask, and the translation of the two
 # cause registers into CSR_INT's layout, against the reference's numbers
