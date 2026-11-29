@@ -637,7 +637,7 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.animationinfo.iMinAnimate = !!SpiLoadInt(KEY_METRIC, VAL_MINANIMATE, TRUE);
 
     g_bWindowSnapEnabled = SpiLoadInt(KEY_DESKTOP, VAL_SNAP_ENABLED, TRUE);
-    g_bLiberExperience = SpiLoadDWord(L"Software\\LiberNT\\Shell\\Design", L"Experience", 0) == 1;
+    g_bLiberExperience = SpiLoadDWord(L"Software\\LiberNT\\Shell\\Design", L"Experience", 1) == 1;
     gspv.bDockMoving = SpiLoadInt(KEY_DESKTOP, VAL_SNAP_DOCKMOVING, TRUE);
 
     /* Make sure we don't use broken values */

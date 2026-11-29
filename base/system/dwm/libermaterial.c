@@ -192,7 +192,7 @@ DwmLiberReadDim(
 {
     static const WCHAR Design[] = L"Software\\LiberNT\\Shell\\Design";
 
-    Dim->Enabled = DwmLiberReadDword(Design, L"Experience", 0) == 1 &&
+    Dim->Enabled = DwmLiberReadDword(Design, L"Experience", 1) == 1 &&
                    DwmLiberReadDword(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                                      L"SystemUsesLightTheme", 1) == 0;
     Dim->Shade = DwmLiberReadDword(Design, L"WallpaperDim", 0) == 1 ? DwmLiberReadDword(Design, L"DimShade", 0) & 0xFFFFFF

@@ -183,7 +183,7 @@ static void TestExperience()
     had = RegQueryValueExW(key, LIBER_EXPERIENCE_VALUE, NULL, &type, (BYTE *)&saved, &size) == ERROR_SUCCESS;
 
     RegDeleteValueW(key, LIBER_EXPERIENCE_VALUE);
-    ok(LiberExperience_Get() == LIBER_EXPERIENCE_CLASSIC && !LiberExperience_IsLiber(), "Classic by default\n");
+    ok(LiberExperience_Get() == LIBER_EXPERIENCE_LIBER && LiberExperience_IsLiber(), "Liber by default\n");
     value = LIBER_EXPERIENCE_LIBER;
     RegSetValueExW(key, LIBER_EXPERIENCE_VALUE, 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     ok(LiberExperience_IsLiber(), "Liber when the value is 1\n");
@@ -191,7 +191,7 @@ static void TestExperience()
     RegSetValueExW(key, LIBER_EXPERIENCE_VALUE, 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     ok(LiberExperience_Get() == LIBER_EXPERIENCE_CLASSIC, "unknown values mean Classic\n");
     RegSetValueExW(key, LIBER_EXPERIENCE_VALUE, 0, REG_SZ, (BYTE *)L"1", 4);
-    ok(LiberExperience_Get() == LIBER_EXPERIENCE_CLASSIC, "a string value means Classic\n");
+    ok(LiberExperience_Get() == LIBER_EXPERIENCE_LIBER, "a string value means the default\n");
 
     RegDeleteValueW(key, LIBER_EXPERIENCE_VALUE);
     if (had)
@@ -805,16 +805,16 @@ static void TestStartDesignValues()
 
     LiberExperience_StartGrid(&columns, &rows);
     ok(columns == 6 && rows == 3, "the default grid is 6x3, got %ux%u\n", columns, rows);
-    ok(LiberExperience_StartStyle() == LIBER_START_STYLE_LIBER, "the Liber Start menu by default\n");
+    ok(LiberExperience_StartStyle() == LIBER_START_STYLE_CLASSIC, "the classic Start menu by default\n");
     value = 8;
     RegSetValueExW(key, L"StartColumns", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     value = 5;
     RegSetValueExW(key, L"StartRows", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
-    value = LIBER_START_STYLE_CLASSIC;
+    value = LIBER_START_STYLE_LIBER;
     RegSetValueExW(key, L"StartStyle", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     LiberExperience_StartGrid(&columns, &rows);
     ok(columns == 8 && rows == 5, "the stored grid is read, got %ux%u\n", columns, rows);
-    ok(LiberExperience_StartStyle() == LIBER_START_STYLE_CLASSIC, "the classic Start menu is read\n");
+    ok(LiberExperience_StartStyle() == LIBER_START_STYLE_LIBER, "the Liber Start menu is read\n");
     value = 2;
     RegSetValueExW(key, L"StartColumns", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     value = 9;
@@ -822,7 +822,7 @@ static void TestStartDesignValues()
     RegSetValueExW(key, L"StartStyle", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     LiberExperience_StartGrid(&columns, &rows);
     ok(columns == 6 && rows == 3, "an unknown grid means the default, got %ux%u\n", columns, rows);
-    ok(LiberExperience_StartStyle() == LIBER_START_STYLE_LIBER, "an unknown style means the Liber Start menu\n");
+    ok(LiberExperience_StartStyle() == LIBER_START_STYLE_CLASSIC, "an unknown style means the classic Start menu\n");
 
     for (UINT i = 0; i < _countof(Names); i++)
     {
@@ -899,13 +899,13 @@ static void TestDesignValues()
     hadFont = RegQueryValueExW(key, L"UiFont", NULL, NULL, (BYTE *)savedFont, &fontSize) == ERROR_SUCCESS;
 
     RegDeleteValueW(key, L"SurfaceTint");
-    ok(LiberExperience_SurfaceTint() == 1, "Soft tint by default\n");
+    ok(LiberExperience_SurfaceTint() == 2, "Vivid tint by default\n");
     value = 2;
     RegSetValueExW(key, L"SurfaceTint", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     ok(LiberExperience_SurfaceTint() == 2, "Vivid tint\n");
     value = 9;
     RegSetValueExW(key, L"SurfaceTint", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
-    ok(LiberExperience_SurfaceTint() == 1, "unknown tint means Soft\n");
+    ok(LiberExperience_SurfaceTint() == 2, "unknown tint means Vivid\n");
 
     RegDeleteValueW(key, L"UiFont");
     ok(!LiberExperience_UiFont(font, _countof(font)) && font[0] == 0, "no desktop font by default\n");

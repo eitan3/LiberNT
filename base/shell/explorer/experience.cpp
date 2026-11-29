@@ -22,7 +22,7 @@ static DWORD ReadDword(HKEY root, LPCWSTR key, LPCWSTR value, DWORD fallback)
 
 DWORD LiberExperience_Get(VOID)
 {
-    DWORD value = ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, LIBER_EXPERIENCE_VALUE, LIBER_EXPERIENCE_CLASSIC);
+    DWORD value = ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, LIBER_EXPERIENCE_VALUE, LIBER_EXPERIENCE_LIBER);
     return value == LIBER_EXPERIENCE_LIBER ? LIBER_EXPERIENCE_LIBER : LIBER_EXPERIENCE_CLASSIC;
 }
 
@@ -33,8 +33,8 @@ BOOL LiberExperience_IsLiber(VOID)
 
 DWORD LiberExperience_SurfaceTint(VOID)
 {
-    DWORD tint = ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"SurfaceTint", 1);
-    return tint <= 2 ? tint : 1;
+    DWORD tint = ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"SurfaceTint", 2);
+    return tint <= 2 ? tint : 2;
 }
 
 VOID LiberExperience_SetDimShade(COLORREF shade)
@@ -64,15 +64,15 @@ VOID LiberExperience_SetGlassTint(double hue, double tint)
 
 DWORD LiberExperience_TaskbarStyle(VOID)
 {
-    DWORD style = ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"TaskbarStyle", 0);
-    return style <= 2 ? style : 0;
+    DWORD style = ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"TaskbarStyle", 2);
+    return style <= 2 ? style : 2;
 }
 
 UINT LiberExperience_Placement(VOID)
 {
     UINT placement = 0;
 
-    if (ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"TaskbarAlignment", 0) == 1)
+    if (ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"TaskbarAlignment", 1) != 0)
         placement |= LIBER_PLACEMENT_CORNER;
     if (ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"Direction", 0) == 1)
         placement |= LIBER_PLACEMENT_RTL;
@@ -101,10 +101,10 @@ VOID LiberExperience_StartGrid(UINT *pColumns, UINT *pRows)
 
 DWORD LiberExperience_StartStyle(VOID)
 {
-    return ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"StartStyle", LIBER_START_STYLE_LIBER) ==
-                   LIBER_START_STYLE_CLASSIC
-               ? LIBER_START_STYLE_CLASSIC
-               : LIBER_START_STYLE_LIBER;
+    return ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"StartStyle", LIBER_START_STYLE_CLASSIC) ==
+                   LIBER_START_STYLE_LIBER
+               ? LIBER_START_STYLE_LIBER
+               : LIBER_START_STYLE_CLASSIC;
 }
 
 DWORD LiberExperience_Accent(VOID)

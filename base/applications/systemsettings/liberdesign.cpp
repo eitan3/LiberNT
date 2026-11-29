@@ -37,16 +37,16 @@ LiberDesign_Load(HKEY hKey, LIBER_DESIGN *pDesign)
 
     assert(pDesign);
     ZeroMemory(pDesign, sizeof(*pDesign));
-    pDesign->Experience = ReadValue(hKey, L"Experience", 0) == 1 ? 1 : 0;
-    pDesign->SurfaceTint = ReadValue(hKey, L"SurfaceTint", 1);
+    pDesign->Experience = ReadValue(hKey, L"Experience", 1) == 1 ? 1 : 0;
+    pDesign->SurfaceTint = ReadValue(hKey, L"SurfaceTint", 2);
     if (pDesign->SurfaceTint > 2)
-        pDesign->SurfaceTint = 1;
+        pDesign->SurfaceTint = 2;
     accent = ReadValue(hKey, L"Accent", LIBER_DESIGN_ACCENT_FOLLOW);
     pDesign->Accent = accent < LIBER_DESIGN_ACCENT_PRESETS ? accent : LIBER_DESIGN_ACCENT_FOLLOW;
-    pDesign->TaskbarStyle = ReadValue(hKey, L"TaskbarStyle", 0);
+    pDesign->TaskbarStyle = ReadValue(hKey, L"TaskbarStyle", 2);
     if (pDesign->TaskbarStyle > 2)
-        pDesign->TaskbarStyle = 0;
-    pDesign->TaskbarAlignment = ReadValue(hKey, L"TaskbarAlignment", 0) == 1 ? 1 : 0;
+        pDesign->TaskbarStyle = 2;
+    pDesign->TaskbarAlignment = ReadValue(hKey, L"TaskbarAlignment", 1) == 0 ? 0 : 1;
     pDesign->WallpaperDim = ReadValue(hKey, L"WallpaperDim", 0) == 1 ? 1 : 0;
     pDesign->Widgets = ReadValue(hKey, L"Widgets", 1) != 0 ? 1 : 0;
     pDesign->Direction = ReadValue(hKey, L"Direction", 0) == 1 ? 1 : 0;
@@ -55,9 +55,9 @@ LiberDesign_Load(HKEY hKey, LIBER_DESIGN *pDesign)
                                       LIBER_DESIGN_START_COLUMNS_MAX, LIBER_DESIGN_START_COLUMNS_DEFAULT);
     pDesign->StartRows = ReadRange(hKey, L"StartRows", LIBER_DESIGN_START_ROWS_MIN, LIBER_DESIGN_START_ROWS_MAX,
                                    LIBER_DESIGN_START_ROWS_DEFAULT);
-    pDesign->StartStyle = ReadValue(hKey, L"StartStyle", LIBER_DESIGN_START_LIBER) == LIBER_DESIGN_START_CLASSIC
-                              ? LIBER_DESIGN_START_CLASSIC
-                              : LIBER_DESIGN_START_LIBER;
+    pDesign->StartStyle = ReadValue(hKey, L"StartStyle", LIBER_DESIGN_START_CLASSIC) == LIBER_DESIGN_START_LIBER
+                              ? LIBER_DESIGN_START_LIBER
+                              : LIBER_DESIGN_START_CLASSIC;
     if (!hKey || RegGetValueW(hKey, NULL, L"UiFont", RRF_RT_REG_SZ, NULL, pDesign->UiFont, &size) != ERROR_SUCCESS)
         pDesign->UiFont[0] = UNICODE_NULL;
     pDesign->UiFont[LF_FACESIZE - 1] = UNICODE_NULL;

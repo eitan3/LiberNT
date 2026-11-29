@@ -656,10 +656,12 @@ static LONG g_ThemeLiber = -1;
 static LONG
 ThemeReadLiber(void)
 {
-    DWORD value = 0, size = sizeof(value);
+    DWORD value = 1, size = sizeof(value);
 
-    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Shell\\Design", L"Experience", RRF_RT_REG_DWORD,
-                        NULL, &value, &size) == ERROR_SUCCESS && value == 1;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Shell\\Design", L"Experience", RRF_RT_REG_DWORD,
+                     NULL, &value, &size) != ERROR_SUCCESS)
+        value = 1;
+    return value == 1;
 }
 
 static BOOL
