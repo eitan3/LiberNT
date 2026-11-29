@@ -13,6 +13,8 @@
 #define NDEBUG
 #include <debug.h>
 
+#include "match.h"
+
 static const DOT11_BSSID_LIST *
 WlanSvcRestrictingBssids(const DOT11_BSSID_LIST *List)
 {
@@ -44,9 +46,13 @@ WlanSvcBssDesired(const DOT11_BSSID_LIST *Desired, const DOT11_MAC_ADDRESS *Bssi
     return FALSE;
 }
 
-/* Find the strongest cached BSS matching an SSID (+ optional BSS type). */
+/* Find the strongest cached BSS matching an SSID (+ optional BSS type).  The
+ * SSID match is match.h's rule: for a nonBroadcast profile the hidden BSS (an
+ * empty SSID) the scan directed at that SSID found is a candidate; any other
+ * hidden BSS is not. */
 static PWLANSVC_BSS_ENTRY
-WlanSvcPickBss(PWLANSVC_INTERFACE Iface, PDOT11_SSID pSsid, DOT11_BSS_TYPE BssType, const DOT11_BSSID_LIST *Desired)
+WlanSvcPickBss(PWLANSVC_INTERFACE Iface, PDOT11_SSID pSsid, DOT11_BSS_TYPE BssType,
+               const DOT11_BSSID_LIST *Desired, BOOL NonBroadcast)
 {
     PLIST_ENTRY entry;
     PWLANSVC_BSS_ENTRY best = NULL;
@@ -58,8 +64,9 @@ WlanSvcPickBss(PWLANSVC_INTERFACE Iface, PDOT11_SSID pSsid, DOT11_BSS_TYPE BssTy
         PWLANSVC_BSS_ENTRY bss =
             CONTAINING_RECORD(entry, WLANSVC_BSS_ENTRY, ListEntry);
 
-        if (pSsid->uSSIDLength != bss->Ssid.uSSIDLength ||
-            memcmp(pSsid->ucSSID, bss->Ssid.ucSSID, pSsid->uSSIDLength) != 0)
+        if (!WlanSvcBssIsProfileNetwork(pSsid->uSSIDLength, pSsid->ucSSID, NonBroadcast,
+                                        bss->Ssid.uSSIDLength, bss->Ssid.ucSSID,
+                                        Iface->ScanSsid.uSSIDLength, Iface->ScanSsid.ucSSID))
             continue;
         if (BssType != dot11_BSS_type_any && bss->BssType != BssType)
             continue;
@@ -169,9 +176,11 @@ WlanSvcConnect(PWLANSVC_INTERFACE Iface, const PWLAN_CONNECTION_PARAMETERS pPara
 
     /* Choose a BSS from the cache. Scanning is asynchronous and must not be
      * overlapped with the firmware join; profile connects can still let the
-     * lower miniport select a BSSID when the cache is empty. */
+     * lower miniport select a BSSID when the cache is empty (a hidden network
+     * is found by the miniport's own probe for the profile's SSID). */
     desired = WlanSvcRestrictingBssids(pParams->pDesiredBssidList);
-    bss = WlanSvcPickBss(Iface, &ssid, bssType, desired);
+    bss = WlanSvcPickBss(Iface, &ssid, bssType, desired,
+                         prof != NULL && prof->NonBroadcast);
     if (bss == NULL && (prof == NULL || desired != NULL))
         return ERROR_NOT_FOUND;
 
@@ -216,8 +225,11 @@ WlanSvcConnect(PWLANSVC_INTERFACE Iface, const PWLAN_CONNECTION_PARAMETERS pPara
     req.AuthAlgorithm = auth;
     req.UnicastCipher = cipher;
     req.MulticastCipher = groupCipher;
-    if (bss != NULL && desired != NULL)
-        req.DesiredBssid = bss->Bssid;  /* all-zero => any BSSID for the SSID */
+    /* The BSSID goes down when the caller restricted the list or when the BSS is
+     * the hidden one a scan directed at the profile's name found; otherwise all
+     * zeros: any BSSID for the SSID (the miniport selects). */
+    if (bss != NULL && (desired != NULL || (prof != NULL && prof->NonBroadcast)))
+        req.DesiredBssid = bss->Bssid;
 
     /* Remember the intended connection so the async complete can finalise it. */
     Iface->ConnectedSsid = ssid;

@@ -272,6 +272,9 @@ typedef struct _WLANSVC_PROFILE
     DOT11_SSID              Ssid;
     DOT11_BSS_TYPE          BssType;
     BOOL                    AutoConnect;
+    /* SSIDConfig/nonBroadcast (xs:boolean): the network does not broadcast its
+     * SSID; it is found only by a scan directed at the profile's name. */
+    BOOL                    NonBroadcast;
     DOT11_AUTH_ALGORITHM    Auth;
     DOT11_CIPHER_ALGORITHM  Cipher;
     BOOL                    SecurityEnabled;
@@ -310,6 +313,10 @@ typedef struct _WLANSVC_INTERFACE
     LIST_ENTRY            BssListHead;
     ULONG                 BssCount;
     DOT11_SSID            ScanRequestSsid;
+    /* The SSID the last scan probed for (zero length: a broadcast scan).  The
+     * cache keeps it so a hidden BSS, whose SSID IE is empty, can be told to
+     * be a nonBroadcast profile's own network: only a scan that named it found it. */
+    DOT11_SSID            ScanSsid;
 
     /* Profile store. */
     LIST_ENTRY            ProfileListHead;

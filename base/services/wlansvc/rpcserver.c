@@ -497,6 +497,11 @@ WlanSvcScanInterface(const GUID *pInterfaceGuid, PDOT11_SSID pDot11Ssid)
     interfaceIndex = iface->NwifiIndex;
     upperLuid = iface->UpperLuid;
     macAddress = iface->MacAddress;
+    /* The SSID this scan probes for stays with the interface: the cache it
+     * produces is read as "found by a scan directed at this name". */
+    iface->ScanSsid.uSSIDLength = 0;
+    if (pDot11Ssid != NULL)
+        iface->ScanSsid = *pDot11Ssid;
     LeaveCriticalSection(&WlanSvcLock);
 
     dwResult = NwifiScan(interfaceIndex, pDot11Ssid, dot11_BSS_type_any);

@@ -13,6 +13,7 @@ list(APPEND SOURCE
     nwifi_ioctl.c
     precomp.h
     wlansvc.h
+    match.h
     ${CMAKE_CURRENT_BINARY_DIR}/wlansvc_s.c)
 
 add_executable(wlansvc ${SOURCE} ifdesc.c wlansvc.rc)
