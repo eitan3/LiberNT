@@ -533,13 +533,14 @@ IwlResetTxRing(
     Queue->Write = 0;
 }
 
-static
-VOID
-IwlRestockRx(
-    _In_ PIWL_ADAPTER Adapter)
+/* The whole wait in milliseconds since a tick of KeQueryInterruptTime */
+ULONG
+IwlMillisecondsSince(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ LARGE_INTEGER Since)
 {
-    KeMemoryBarrier();
-    IwlWrite32(Adapter, HBUS_TARG_WRPTR, (Adapter->RxWrite & ~7UL) | IWL_RX_QUEUE_WRPTR(0));
+    UNREFERENCED_PARAMETER(Adapter);
+    return (ULONG)((KeQueryInterruptTime() - Since.QuadPart) / 10000);
 }
 
 static
@@ -894,6 +895,116 @@ IwlLogPrphEcho(
             IwlRead32(Adapter, CSR_GP_CNTRL));
 }
 
+/* The write pointer of the receive ring (pcie/rx.c iwl_pcie_rxq_inc_wr_ptr, family >= BZ:
+ * HBUS_TARG_WRPTR with the queue's id above bit 16, the count rounded down to 8) */
+static
+VOID
+IwlRestockRx(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    const UCHAR *Free = Adapter->RxFreeBd.Va;
+    IWL_BUS Bus;
+    ULONG Rid = 0xA5A5A5A5, Wid = 0xA5A5A5A5, Written;
+
+    KeMemoryBarrier();
+    Written = (Adapter->RxWrite & ~7UL) | IWL_RX_QUEUE_WRPTR(0);
+    IwlWrite32(Adapter, HBUS_TARG_WRPTR, Written);
+
+    /* Right after the write, twice at most while the firmware boots: the write pointer read
+     * back, the free ring's first entry as the CPU sees it, and the receive queue's free-ring
+     * indices of the RFH (iwl-fh.h:334-341: the reference writes them only in its own receive
+     * init, which the gen2 path skips, so the values come raw; 0xa5a5a5a5 = the NIC access was
+     * not granted) */
+    if (!Adapter->Loading || InterlockedIncrement(&Adapter->RxRestockLines) > IWL_RESTOCK_TRACE_MAX)
+        return;
+    IwlAdapterBus(&Bus, Adapter);
+    if (Bus.GrabNicAccess(Bus.Context))
+    {
+        Wid = IwlBusReadPrph(&Bus, RFH_Q0_FRBDCB_WIDX + IWL_UMAC_PRPH_OFFSET);
+        Rid = IwlBusReadPrph(&Bus, RFH_Q0_FRBDCB_RIDX + IWL_UMAC_PRPH_OFFSET);
+        Bus.ReleaseNicAccess(Bus.Context);
+    }
+    DPRINT1("IWLBE: rx restock %lu ms: wrptr 0x%08lx read-back 0x%08lx write %lu free0 id %lu pa 0x%016llx "
+            "frbdcb widx 0x%08lx ridx 0x%08lx isr %lu dpc %lu\n",
+            IwlMillisecondsSince(Adapter, Adapter->KickTick), Written, IwlRead32(Adapter, HBUS_TARG_WRPTR),
+            Adapter->RxWrite, IwlLe16(Free), (ULONGLONG)IwlLe32(Free + 8) | ((ULONGLONG)IwlLe32(Free + 12) << 32),
+            Wid, Rid, (ULONG)Adapter->IsrEntries, (ULONG)Adapter->DpcEntries);
+}
+
+/* The receive engine during the alive wait, from the waiter's samples (ucode.c): the first sample
+ * at which the status word's closed count differs from the last one logs one line with the
+ * interrupt registers raw at that moment, the receive engine's status (RFH_GEN_STATUS_AX210, the
+ * AX210 address the reference polls, iwl-fh.h:381) and UREG_CHICK read back (bit 24 is the MSI
+ * mode the host wrote before the kick, iwl-prph.h:455-456; the boot-end echo reads it after the
+ * error), then one line per used entry with the first bytes of its buffer; a count that keeps
+ * changing logs at most IWL_RX_TRACE_MAX lines in all.  Nothing is read from the device while the
+ * count is the last one seen; the peripheral reads go through the bus (iwlbe.bus_glue). */
+VOID
+IwlLogRxSample(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Milliseconds)
+{
+    const UCHAR *Used = Adapter->RxUsedBd.Va;
+    CHAR Text[320];
+    ULONG i, j, Length, Closed, Count, Vid, Value, Lines;
+    ULONG Chick = 0xA5A5A5A5, Rfh = 0xA5A5A5A5;
+    IWL_BUS Bus;
+
+    Closed = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
+    if (Closed == Adapter->RxClosedSeen)
+        return;
+    Lines = (ULONG)InterlockedIncrement(&Adapter->RxTraceLines);
+    Adapter->RxClosedSeen = Closed;
+    if (Lines > IWL_RX_TRACE_MAX)
+        return;
+
+    Count = (Closed - Adapter->RxRead) & (IWL_RX_RING_SIZE - 1);
+    Value = IwlRead32(Adapter, CSR_INT);
+    if (Lines > 1)
+    {
+        DPRINT1("IWLBE: rx closed %lu ms: closed 0x%03lx count %lu int 0x%08lx fh 0x%08lx\n",
+                Milliseconds, Closed, Count, Value, IwlRead32(Adapter, CSR_FH_INT_STATUS));
+        return;
+    }
+
+    IwlAdapterBus(&Bus, Adapter);
+    if (Bus.GrabNicAccess(Bus.Context))
+    {
+        Rfh = IwlBusReadPrph(&Bus, RFH_GEN_STATUS_AX210 + IWL_UMAC_PRPH_OFFSET);
+        Chick = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
+        Bus.ReleaseNicAccess(Bus.Context);
+    }
+    DPRINT1("IWLBE: rx first closed %lu ms: closed 0x%03lx count %lu int 0x%08lx fh 0x%08lx msix-hw 0x%08lx "
+            "msix-fh 0x%08lx rfh 0x%08lx chick 0x%08lx msi-bit24 %s isr %lu dpc %lu\n",
+            Milliseconds, Closed, Count, Value, IwlRead32(Adapter, CSR_FH_INT_STATUS),
+            IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD), IwlRead32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD), Rfh,
+            Chick, (Chick & UREG_CHICK_MSI_ENABLE) ? "set" : "clear",
+            (ULONG)Adapter->IsrEntries, (ULONG)Adapter->DpcEntries);
+
+    for (i = 0; i < Count && i < IWL_RX_TRACE_FRAMES; i++)
+    {
+        Vid = IwlLe16(Used + ((Adapter->RxRead + i) & (IWL_RX_RING_SIZE - 1)) * IWL_RX_USED_BD_SIZE);
+        Length = 0;
+        IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: rx frame ");
+        IwlAppendDec(Text, sizeof(Text), &Length, i);
+        IwlAppendText(Text, sizeof(Text), &Length, ": id ");
+        IwlAppendDec(Text, sizeof(Text), &Length, Vid);
+        IwlAppendText(Text, sizeof(Text), &Length, " flag 0x");
+        IwlAppendHex(Text, sizeof(Text), &Length,
+                     Used[((Adapter->RxRead + i) & (IWL_RX_RING_SIZE - 1)) * IWL_RX_USED_BD_SIZE + 2], 2);
+        if (Vid && Vid <= IWL_RX_POSTED && Adapter->RbVa[Vid - 1])
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, ":");
+            for (j = 0; j < IWL_RX_TRACE_BYTES; j++)
+            {
+                IwlAppendText(Text, sizeof(Text), &Length, " ");
+                IwlAppendHex(Text, sizeof(Text), &Length, Adapter->RbVa[Vid - 1][j], 2);
+            }
+        }
+        DPRINT1("%s\n", Text);
+    }
+}
+
 static
 ULONG
 IwlCountSections(
@@ -1024,7 +1135,10 @@ IwlKickFirmware(
 
     Adapter->LastLoadCauses = 0;
     Adapter->LoadCausesSeen = 0;
+    Adapter->RxClosedSeen = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
     InterlockedExchange(&Adapter->LoadTraceLines, 0);
+    InterlockedExchange(&Adapter->RxTraceLines, 0);
+    InterlockedExchange(&Adapter->RxRestockLines, 0);
     Adapter->KickTick.QuadPart = KeQueryInterruptTime();
     Adapter->Loading = TRUE;
     KeMemoryBarrier();
