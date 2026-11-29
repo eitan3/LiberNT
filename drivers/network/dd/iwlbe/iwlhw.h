@@ -175,6 +175,7 @@
 #define CSR_INT_BIT_HW_ERR              IWL_BIT(29)
 #define CSR_INT_BIT_RX_PERIODIC         IWL_BIT(28)
 #define CSR_INT_BIT_FH_TX               IWL_BIT(27)
+#define CSR_INT_BIT_SCD                 IWL_BIT(26)
 #define CSR_INT_BIT_SW_ERR              IWL_BIT(25)
 #define CSR_INT_BIT_RF_KILL             IWL_BIT(7)
 #define CSR_INT_BIT_CT_KILL             IWL_BIT(6)
@@ -230,6 +231,9 @@
 #define IWL_UMAC_PRPH_OFFSET            0x300000
 #define UREG_CHICK                      0xA05C00
 #define UREG_CHICK_MSI_ENABLE           IWL_BIT(24)
+/* iwl-prph.h:457: the register's MSI-X mode bit, what iwl_pcie_conf_msix_hw writes to it in MSI-X mode
+ * (pcie/trans.c:1153-1154) where the MSI mode writes bit 24 */
+#define UREG_CHICK_MSIX_ENABLE          IWL_BIT(25)
 #define UREG_DOORBELL_TO_ISR6           0xA05C04
 #define UREG_DOORBELL_TO_ISR6_PNVM      IWL_BIT(20)
 /* The power-down notifications the reference prints after the alive wait for AX210 and later

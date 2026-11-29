@@ -8,6 +8,7 @@
 #include "iwlbe.h"
 #include "iwlboot.h"
 #include "iwlict.h"
+#include "iwlmsix.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -217,6 +218,15 @@ VOID
 IwlDisableInterrupts(
     _In_ PIWL_ADAPTER Adapter)
 {
+    if (Adapter->MsixEnabled)
+    {
+        /* the two mask registers with every cause set: in MSI-X a cause is disabled when its bit
+         * stands in them (pcie/internal.h:900-906 writes the init sets, which are the enabled
+         * causes), and nothing is acknowledged there, as in that disable */
+        IwlWrite32(Adapter, CSR_MSIX_FH_INT_MASK_AD, 0xFFFFFFFF);
+        IwlWrite32(Adapter, CSR_MSIX_HW_INT_MASK_AD, 0xFFFFFFFF);
+        return;
+    }
     IwlWrite32(Adapter, CSR_INT_MASK, 0);
     IwlWrite32(Adapter, CSR_INT, 0xFFFFFFFF);
     IwlWrite32(Adapter, CSR_FH_INT_STATUS, 0xFFFFFFFF);
@@ -228,8 +238,19 @@ IwlEnableInterrupts(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG Mask)
 {
+    unsigned int Hw, Fh;
+
     Adapter->IntMask = Mask;
-    IwlWrite32(Adapter, CSR_INT_MASK, Mask);
+    if (!Adapter->MsixEnabled)
+    {
+        IwlWrite32(Adapter, CSR_INT_MASK, Mask);
+        return;
+    }
+    /* the enabled sets of the phase in the two registers' own layout (iwlmsix.h
+     * IwlMsixEnabledSets), written inverted: a cause is enabled when its bit is unset there */
+    IwlMsixEnabledSets(Mask, &Hw, &Fh);
+    IwlWrite32(Adapter, CSR_MSIX_FH_INT_MASK_AD, ~Fh);
+    IwlWrite32(Adapter, CSR_MSIX_HW_INT_MASK_AD, ~Hw);
 }
 
 /* The interrupt-cause table in DRAM, as the reference's MSI path uses it (pcie/rx.c
@@ -381,6 +402,40 @@ IwlAdapterBus(
     _Out_ PIWL_BUS Bus,
     _In_ PIWL_ADAPTER Adapter);
 
+/* The MSI-X tables before the firmware boots, as iwl_pcie_conf_msix_hw writes them for one vector
+ * (pcie/trans.c:1137-1166): UREG_CHICK's MSI-X bit (the peripheral is reachable here, the MAC clock
+ * started: the reference has STATUS_DEVICE_ENABLED set by apm_init, trans.c:317, before init_msix at
+ * 1831), receive queue 0 mapped to vector 0 with the no-auto-clear nibble since the vector serves
+ * the other causes too (iwl_pcie_map_rx_causes:1110-1135), every non-receive cause the same way
+ * (iwl_pcie_map_non_rx_causes:1089-1105), each cause's mask bit cleared as it is mapped, a cause
+ * being enabled when its bit is unset (pcie/internal.h:972-974), and the enabled sets read back
+ * from the mask registers (1168-1182).  The receive queue's table entry is the only one this driver
+ * has: its single queue.  The interrupt-cause table is not used in MSI-X mode (the reference
+ * allocates it on the MSI branch only, trans.c:3918-3924) */
+static
+VOID
+IwlMsixConfigure(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    ULONG i;
+
+    IwlWritePrph(Adapter, UREG_CHICK + IWL_UMAC_PRPH_OFFSET, UREG_CHICK_MSIX_ENABLE);
+    IwlWrite32(Adapter, CSR_MSIX_FH_INT_MASK_AD, ~(unsigned int)MSIX_FH_INT_CAUSES_Q(0));
+    IwlWrite8(Adapter, CSR_MSIX_RX_IVAR(0), IwlMsixIvarValue(0));
+    for (i = 0; i < IWL_MSIX_NON_RX_COUNT; i++)
+    {
+        IwlWrite8(Adapter,
+                  CSR_MSIX_IVAR(IwlMsixIvarAddress(IwlMsixNonRxCauses[i].Register, IwlMsixNonRxCauses[i].Bit)),
+                  IwlMsixIvarValue(0));
+        IwlClearBits(Adapter, IwlMsixNonRxCauses[i].Register, IwlMsixNonRxCauses[i].Bit);
+    }
+    Adapter->MsixFhInit = ~IwlRead32(Adapter, CSR_MSIX_FH_INT_MASK_AD);
+    Adapter->MsixHwInit = ~IwlRead32(Adapter, CSR_MSIX_HW_INT_MASK_AD);
+    DPRINT1("IWLBE: msix ivar: vector 0: rx0 0x%02x, %lu non-rx causes 0x%02x, enabled fh 0x%08lx hw 0x%08lx\n",
+            (ULONG)IwlMsixIvarValue(0), (ULONG)IWL_MSIX_NON_RX_COUNT, (ULONG)IwlMsixIvarValue(0),
+            Adapter->MsixFhInit, Adapter->MsixHwInit);
+}
+
 static
 NTSTATUS
 IwlApmInit(
@@ -398,7 +453,12 @@ IwlApmInit(
         return STATUS_IO_TIMEOUT;
     }
 
-    IwlWritePrph(Adapter, UREG_CHICK + IWL_UMAC_PRPH_OFFSET, UREG_CHICK_MSI_ENABLE);
+    /* the interrupt mode the bus left: MSI-X's bit and tables (IwlMsixConfigure), or the MSI bit
+     * (pcie/trans.c:1144-1145) with the interrupt-cause table below */
+    if (Adapter->MsixEnabled)
+        IwlMsixConfigure(Adapter);
+    else
+        IwlWritePrph(Adapter, UREG_CHICK + IWL_UMAC_PRPH_OFFSET, UREG_CHICK_MSI_ENABLE);
     /* the interrupt-mode bit read back right after the write, with the kick still ahead: at the umac
      * address the write went to and at the raw address without the offset (0xA05C00), under one hold;
      * the load lines (IwlWorkerThread) read it at every new cause set, telling at which one it
@@ -416,8 +476,9 @@ IwlApmInit(
         }
         DPRINT1("IWLBE: chick written: 0x%08lx raw 0x%08lx\n", Chick, ChickRaw);
     }
-    /* the interrupt-cause table before the firmware boots (pcie/trans.c:1382) */
-    IwlIctReset(Adapter);
+    /* the interrupt-cause table before the firmware boots (pcie/trans.c:1382), the MSI mode only */
+    if (!Adapter->MsixEnabled)
+        IwlIctReset(Adapter);
     Adapter->DeviceEnabled = TRUE;
     return STATUS_SUCCESS;
 }
@@ -501,7 +562,8 @@ IwlStopDevice(
     Adapter->DeviceEnabled = FALSE;
     Adapter->Loading = FALSE;
     IwlDisableInterrupts(Adapter);
-    IwlIctDisable(Adapter);
+    if (!Adapter->MsixEnabled)
+        IwlIctDisable(Adapter);
     Adapter->IntMask = 0;
     IwlClearBits(Adapter, CSR_GP_CNTRL, CSR_GP_CNTRL_BZ_MAC_INIT);
     IwlSoftwareReset(Adapter);
@@ -1120,8 +1182,20 @@ IwlLogPrphEcho(
             IwlRead32(Adapter, CSR_GP_CNTRL));
 }
 
+/* UREG_CHICK's interrupt-mode bit of the driver's mode (bit 24 the MSI mode, iwl-prph.h:456; bit 25
+ * the MSI-X mode, :457) and how the lines that read the register back name it */
+#define IWL_CHICK_MODE_NAME(Adapter)  ((Adapter)->MsixEnabled ? "msix-bit25" : "msi-bit24")
+
+FORCEINLINE
+ULONG
+IwlChickModeBit(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    return Adapter->MsixEnabled ? UREG_CHICK_MSIX_ENABLE : UREG_CHICK_MSI_ENABLE;
+}
+
 /* The interrupt-mode bit at the ALIVE cause, before the write pointer goes out: UREG_CHICK read,
- * written again with the MSI mode the host set before the kick (iwl-prph.h:455-456), read back.
+ * written again with the mode the host set before the kick (iwl-prph.h:455-457), read back.
  * The reference writes the bit once before the firmware boots (pcie/trans.c:1144-1145, from
  * _iwl_trans_pcie_start_hw:1831) and again after a hardware reset (iwl_trans_pcie_d3_resume,
  * pcie/trans.c:1565-1572, "since HW reset erased it"); its gen2 alive path only resets the ICT
@@ -1141,7 +1215,7 @@ IwlRearmChickAtAlive(
         Before = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
         Bus.ReleaseNicAccess(Bus.Context);
     }
-    IwlWritePrph(Adapter, UREG_CHICK + IWL_UMAC_PRPH_OFFSET, UREG_CHICK_MSI_ENABLE);
+    IwlWritePrph(Adapter, UREG_CHICK + IWL_UMAC_PRPH_OFFSET, IwlChickModeBit(Adapter));
     IwlAdapterBus(&Bus, Adapter);
     if (Bus.GrabNicAccess(Bus.Context))
     {
@@ -1188,7 +1262,7 @@ IwlRestockRx(
     Adapter->RxRestocked = TRUE;
 
     /* Right after the write, twice at most while the firmware boots: UREG_CHICK read back before
-     * anything else (bit 24 is the MSI mode the host wrote before the kick, iwl-prph.h:455-456;
+     * anything else (the interrupt-mode bit the host wrote before the kick, iwl-prph.h:455-457;
      * read here it shows the mode during the run, where the boot-end echo only shows it after the
      * error), then the write pointer read back and the free ring's first entry as the CPU sees it.
      * The free ring's index registers of the RFH (iwl-fh.h:334-341) are not read here: both answered
@@ -1205,10 +1279,10 @@ IwlRestockRx(
         Bus.ReleaseNicAccess(Bus.Context);
     }
     DPRINT1("IWLBE: rx restock %lu ms: wrptr 0x%08lx read-back 0x%08lx write %lu free0 id %lu pa 0x%016llx "
-            "chick 0x%08lx msi-bit24 %s isr %lu dpc %lu\n",
+            "chick 0x%08lx %s %s isr %lu dpc %lu\n",
             Adapter->RxRestockMs, Written, IwlRead32(Adapter, HBUS_TARG_WRPTR),
             Adapter->RxWrite, IwlLe16(Free), (ULONGLONG)IwlLe32(Free + 8) | ((ULONGLONG)IwlLe32(Free + 12) << 32),
-            Chick, (Chick & UREG_CHICK_MSI_ENABLE) ? "set" : "clear",
+            Chick, IWL_CHICK_MODE_NAME(Adapter), (Chick & IwlChickModeBit(Adapter)) ? "set" : "clear",
             (ULONG)Adapter->IsrEntries, (ULONG)Adapter->DpcEntries);
 }
 
@@ -1355,19 +1429,24 @@ IwlLogRxSample(
     _In_ ULONG Milliseconds)
 {
     const UCHAR *Used = Adapter->RxUsedBd.Va, *Free = Adapter->RxFreeBd.Va;
-    ULONG Closed, Count, Lines, Int, Fh, Read;
+    ULONG Closed, Count, Lines, Int, Fh, Read, MsixFh;
     ULONG Chick = 0xA5A5A5A5, Rfh = 0xA5A5A5A5;
     IWL_BUS Bus;
 
     Int = IwlRead32(Adapter, CSR_INT);
     Fh = IwlRead32(Adapter, CSR_FH_INT_STATUS);
+    /* the MSI-X block's flow handler causes beside them: receive queue 0 is the receive interrupt
+     * in that mode (MSIX_FH_INT_CAUSES_Q(0), pcie/rx.c:2324-2333), raw as the first-closed line
+     * prints it */
+    MsixFh = IwlRead32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD);
     Closed = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
     if (!Adapter->RxIntSeen &&
-        ((Fh & (CSR_FH_INT_BIT_RX_CHNL0 | CSR_FH_INT_BIT_RX_CHNL1)) || (Int & CSR_INT_BIT_FH_RX)))
+        ((Fh & (CSR_FH_INT_BIT_RX_CHNL0 | CSR_FH_INT_BIT_RX_CHNL1)) || (Int & CSR_INT_BIT_FH_RX) ||
+         (MsixFh & MSIX_FH_INT_CAUSES_Q(0))))
     {
         Adapter->RxIntSeen = TRUE;
-        DPRINT1("IWLBE: rx int first %lu ms: int 0x%08lx fh 0x%08lx closed 0x%03lx\n",
-                Milliseconds, Int, Fh, Closed);
+        DPRINT1("IWLBE: rx int first %lu ms: int 0x%08lx fh 0x%08lx msix-fh 0x%08lx closed 0x%03lx\n",
+                Milliseconds, Int, Fh, MsixFh, Closed);
     }
 
     /* the receive engine's status since the restock: one line whenever the word changes */
@@ -1454,7 +1533,7 @@ IwlLogRxSample(
             IwlLe32(Used + 3 * IWL_RX_USED_BD_SIZE),
             Int, Fh,
             IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD), IwlRead32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD), Rfh,
-            Chick, (Chick & UREG_CHICK_MSI_ENABLE) ? "set" : "clear",
+            Chick, IWL_CHICK_MODE_NAME(Adapter), (Chick & IwlChickModeBit(Adapter)) ? "set" : "clear",
             (ULONG)Adapter->IsrEntries, (ULONG)Adapter->DpcEntries);
 }
 
@@ -1536,6 +1615,7 @@ IwlKickFirmware(
     _In_ PIWL_ADAPTER Adapter)
 {
     NTSTATUS Status;
+    ULONG i;
 
     Status = IwlPrepareCardHw(Adapter);
     if (!NT_SUCCESS(Status))
@@ -1605,6 +1685,13 @@ IwlKickFirmware(
     InterlockedExchange(&Adapter->RfhLines, 0);
     InterlockedExchange(&Adapter->RxFrameLines, 0);
     InterlockedExchange(&Adapter->IctTraceLines, 0);
+    /* the first-interrupt record of the MSI-X vectors starts with the load (IwlMsixNoteFirst) */
+    RtlZeroMemory(Adapter->MsixFirstFh, sizeof(Adapter->MsixFirstFh));
+    RtlZeroMemory(Adapter->MsixFirstHw, sizeof(Adapter->MsixFirstHw));
+    RtlZeroMemory(Adapter->MsixFirstInt, sizeof(Adapter->MsixFirstInt));
+    RtlZeroMemory(Adapter->MsixFirstCauses, sizeof(Adapter->MsixFirstCauses));
+    for (i = 0; i < IWL_MSIX_VECTORS_MAX; i++)
+        InterlockedExchange(&Adapter->MsixFirstTaken[i], 0);
     Adapter->RfhSeen = 0xA5A5A5A5;
     Adapter->RxRestocked = FALSE;
     Adapter->RxRestockMs = 0;
@@ -2218,14 +2305,49 @@ IwlRestockRxFromIsr(
     }
 }
 
+/* The two MSI-X mask registers with every cause set, what the service routine and the NDIS
+ * disable handler leave (IwlDisableInterrupts writes the same words); the worker re-arms the
+ * phase's sets (IwlEnableInterrupts) */
+static
+VOID
+IwlMsixMask(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    IwlWrite32(Adapter, CSR_MSIX_FH_INT_MASK_AD, 0xFFFFFFFF);
+    IwlWrite32(Adapter, CSR_MSIX_HW_INT_MASK_AD, 0xFFFFFFFF);
+}
+
+/* The first interrupt on a vector, taken once: the words as read are stored, then the interlocked
+ * exchange publishes them (2 = printed by the worker, IwlLogMsixFirst); nothing is printed at
+ * device level */
+static
+VOID
+IwlMsixNoteFirst(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG MessageId,
+    _In_ ULONG Fh,
+    _In_ ULONG Hw,
+    _In_ ULONG Raw,
+    _In_ ULONG Causes)
+{
+    if (MessageId >= IWL_MSIX_VECTORS_MAX || Adapter->MsixFirstTaken[MessageId])
+        return;
+    Adapter->MsixFirstFh[MessageId] = Fh;
+    Adapter->MsixFirstHw[MessageId] = Hw;
+    Adapter->MsixFirstInt[MessageId] = Raw;
+    Adapter->MsixFirstCauses[MessageId] = Causes;
+    InterlockedExchange(&Adapter->MsixFirstTaken[MessageId], 1);
+}
+
 static
 BOOLEAN
 IwlIsr(
     _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG MessageId,
     _Out_ PBOOLEAN QueueDefaultInterruptDpc,
     _Out_ PULONG TargetProcessors)
 {
-    ULONG Causes, Raw, Ict, Fh;
+    ULONG Causes, Raw, Ict, Fh, MsixFh, MsixHw;
 
     InterlockedIncrement(&Adapter->IsrEntries);
     *QueueDefaultInterruptDpc = FALSE;
@@ -2234,18 +2356,54 @@ IwlIsr(
         return FALSE;
 
     Raw = IwlRead32(Adapter, CSR_INT);
-    Causes = (Raw == 0xFFFFFFFF) ? 0 : Raw;
-    /* the causes of the table beside CSR_INT's (iwlict.h), read here without the lock and without
-     * draining it (IwlIctPeek): the worker drains the table and prints what the table alone
-     * carried; nothing is printed or locked at device level */
-    Ict = IwlIctPeek(Adapter);
-    if (Ict && !Causes)
+    Fh = 0;
+    if (Adapter->MsixEnabled)
     {
-        Adapter->IctIsrOnlyCause = Ict;
-        Adapter->IctIsrRaw = Raw;
-        InterlockedIncrement(&Adapter->IctIsrOnlyCount);
+        /* the two cause registers of the MSI-X block (pcie/rx.c:2294-2300), acknowledged as read
+         * before anything else, as that handler does: the flow handler's causes but the receive
+         * queues' own bits and queue 0 (IwlMsixFhAckMask), the hardware's whole; then translated
+         * into CSR_INT's layout (IwlMsixCauses).  CSR_INT is read beside them for the two legacy
+         * causes, WAKEUP and SW_ERR: in the MSI-X block WAKEUP is the hardware register's bit 1
+         * (MSIX_HW_INT_CAUSES_REG_WAKEUP, pcie/rx.c:2443) and SW_ERR its bit 5 for this family
+         * (2382-2386), so CSR_INT's bit 25 is read here as the legacy number only; the word is
+         * acknowledged as read (write 1 to clear, iwl-csr.h:194-195) so nothing stale stays in it.
+         * A word of all ones is a device that answers nothing, as in the MSI mode */
+        MsixHw = IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD);
+        MsixFh = IwlRead32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD);
+        if (MsixHw != 0xFFFFFFFF)
+            IwlWrite32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD, MsixHw);
+        if (MsixFh != 0xFFFFFFFF)
+            IwlWrite32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD, MsixFh & IwlMsixFhAckMask());
+        Causes = IwlMsixCauses(MsixFh == 0xFFFFFFFF ? 0 : MsixFh, MsixHw == 0xFFFFFFFF ? 0 : MsixHw);
+        if (Raw != 0xFFFFFFFF)
+        {
+            if (Raw)
+                IwlWrite32(Adapter, CSR_INT, Raw);
+            Raw &= CSR_INT_BIT_WAKEUP | CSR_INT_BIT_SW_ERR;
+            Causes |= Raw;
+        }
+        else
+        {
+            Raw = 0;
+        }
+        IwlMsixNoteFirst(Adapter, MessageId, MsixFh, MsixHw, Raw, Causes);
+        Ict = 0;
     }
-    Causes |= Ict;
+    else
+    {
+        Causes = (Raw == 0xFFFFFFFF) ? 0 : Raw;
+        /* the causes of the table beside CSR_INT's (iwlict.h), read here without the lock and without
+         * draining it (IwlIctPeek): the worker drains the table and prints what the table alone
+         * carried; nothing is printed or locked at device level */
+        Ict = IwlIctPeek(Adapter);
+        if (Ict && !Causes)
+        {
+            Adapter->IctIsrOnlyCause = Ict;
+            Adapter->IctIsrRaw = Raw;
+            InterlockedIncrement(&Adapter->IctIsrOnlyCount);
+        }
+        Causes |= Ict;
+    }
     if (!Causes)
         return FALSE;
     /* the cause set the service routine took, kept for the worker's load line (isr-seen): one
@@ -2257,10 +2415,17 @@ IwlIsr(
     if (Causes & CSR_INT_BIT_ALIVE)
         IwlRestockRxFromIsr(Adapter);
 
-    Fh = IwlRead32(Adapter, CSR_FH_INT_STATUS);
-    IwlWrite32(Adapter, CSR_INT_MASK, 0);
-    IwlWrite32(Adapter, CSR_INT, Causes);
-    IwlWrite32(Adapter, CSR_FH_INT_STATUS, Fh);
+    if (Adapter->MsixEnabled)
+    {
+        IwlMsixMask(Adapter);
+    }
+    else
+    {
+        Fh = IwlRead32(Adapter, CSR_FH_INT_STATUS);
+        IwlWrite32(Adapter, CSR_INT_MASK, 0);
+        IwlWrite32(Adapter, CSR_INT, Causes);
+        IwlWrite32(Adapter, CSR_FH_INT_STATUS, Fh);
+    }
     InterlockedOr(&Adapter->PendingCauses, (LONG)Causes);
     *QueueDefaultInterruptDpc = TRUE;
     return TRUE;
@@ -2274,10 +2439,10 @@ IwlInterrupt(
     _Out_ PBOOLEAN QueueDefaultInterruptDpc,
     _Out_ PULONG TargetProcessors)
 {
-    return IwlIsr(MiniportInterruptContext, QueueDefaultInterruptDpc, TargetProcessors);
+    return IwlIsr(MiniportInterruptContext, 0, QueueDefaultInterruptDpc, TargetProcessors);
 }
 
-/* The message (MSI) form: one message for this device, so the id is the same every time */
+/* The message form (MSI or MSI-X): the id is the vector the bus routed, 0 for the one message */
 static
 BOOLEAN
 NTAPI
@@ -2287,9 +2452,7 @@ IwlMessageInterrupt(
     _Out_ PBOOLEAN QueueDefaultInterruptDpc,
     _Out_ PULONG TargetProcessors)
 {
-    UNREFERENCED_PARAMETER(MessageId);
-
-    return IwlIsr(MiniportInterruptContext, QueueDefaultInterruptDpc, TargetProcessors);
+    return IwlIsr(MiniportInterruptContext, MessageId, QueueDefaultInterruptDpc, TargetProcessors);
 }
 
 static
@@ -2340,17 +2503,22 @@ VOID
 IwlMaskInterrupt(
     _In_ PIWL_ADAPTER Adapter)
 {
-    if (Adapter->Registers)
+    if (!Adapter->Registers)
+        return;
+    if (Adapter->MsixEnabled)
+        IwlMsixMask(Adapter);
+    else
         IwlWrite32(Adapter, CSR_INT_MASK, 0);
 }
 
+/* the phase's mask again in the mode's registers (IwlEnableInterrupts) */
 static
 VOID
 IwlUnmaskInterrupt(
     _In_ PIWL_ADAPTER Adapter)
 {
     if (Adapter->Registers)
-        IwlWrite32(Adapter, CSR_INT_MASK, Adapter->IntMask);
+        IwlEnableInterrupts(Adapter, Adapter->IntMask);
 }
 
 static
@@ -2437,27 +2605,27 @@ IwlPciInterruptCaps(
     }
 }
 
-/* The mode by the enable bits the bus set: it enables the one it routed and clears the other
- * (drivers/bus/pci/pdo.c PdoStartDevice); a capability left disabled is not the interrupt in use */
+/* Whether the bus left the function's MSI-X capability enabled: it enables the one it routed and
+ * clears the other (drivers/bus/pci/pdo.c PdoStartDevice), so the INF's AllowMSIX, which that
+ * policy reads, shows here whatever the bus made of it; a capability left disabled is not the
+ * interrupt in use */
 static
-PCSTR
-IwlPciInterruptMode(
+BOOLEAN
+IwlPciMsixEnabled(
     _In_ PIWL_ADAPTER Adapter)
 {
     UCHAR MsiCap, MsixCap;
     USHORT MsiControl, MsixControl;
 
     IwlPciInterruptCaps(Adapter, &MsiCap, &MsiControl, &MsixCap, &MsixControl);
-    if (MsixCap && (MsixControl & PCI_MSIX_FLAGS_ENABLE))
-        return "MSI-X enabled";
-    if (MsiCap && (MsiControl & PCI_MSI_FLAGS_ENABLE))
-        return "MSI enabled";
-    return "line based";
+    return MsixCap != 0 && (MsixControl & PCI_MSIX_FLAGS_ENABLE) != 0;
 }
 
 /* Ask for the message interrupt the INF enables (MSISupported); NDIS answers with the connection
  * it made in InterruptType, which carries the message count but does not tell MSI from MSI-X, so
- * the mode in the log is read back from the configuration space (IwlPciInterruptMode) */
+ * the mode is read back from the configuration space (IwlPciMsixEnabled): the device is programmed
+ * for MSI-X only when the bus enabled it and the message reached NDIS, else for the single-message
+ * MSI mode as before */
 NDIS_STATUS
 IwlRegisterInterrupt(
     _In_ PIWL_ADAPTER Adapter)
@@ -2510,7 +2678,9 @@ IwlRegisterInterrupt(
     {
         Adapter->MsiMessages = (Characteristics.InterruptType == NDIS_CONNECT_MESSAGE_BASED &&
                                 Characteristics.MessageInfoTable) ? Characteristics.MessageInfoTable->MessageCount : 0;
-        DPRINT1("IWLBE: interrupt registered: %s, %lu message(s)\n", IwlPciInterruptMode(Adapter), Adapter->MsiMessages);
+        Adapter->MsixEnabled = (Adapter->MsiMessages != 0 && IwlPciMsixEnabled(Adapter));
+        DPRINT1("IWLBE: interrupt mode: %s, %lu message(s)\n",
+                Adapter->MsixEnabled ? "msi-x" : (Adapter->MsiMessages ? "msi" : "line"), Adapter->MsiMessages);
     }
     return NDIS_STATUS_SUCCESS;
 }
@@ -2786,6 +2956,27 @@ IwlLogBootEnd(
             (MsixControl & PCI_MSIX_FLAGS_MASKALL) != 0);
 }
 
+/* The first interrupt on each MSI-X vector as the service routine recorded it (IwlMsixNoteFirst),
+ * one line per vector, once: the cause registers as read, CSR_INT as read beside them and the
+ * causes the service routine took from them */
+static
+VOID
+IwlLogMsixFirst(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    ULONG i;
+
+    for (i = 0; i < IWL_MSIX_VECTORS_MAX; i++)
+    {
+        if (InterlockedCompareExchange(&Adapter->MsixFirstTaken[i], 1, 1) != 1 ||
+            InterlockedCompareExchange(&Adapter->MsixFirstTaken[i], 2, 1) != 1)
+            continue;
+        DPRINT1("IWLBE: msix first int vector %lu: fh 0x%08lx hw 0x%08lx int 0x%08lx causes 0x%08lx\n",
+                i, Adapter->MsixFirstFh[i], Adapter->MsixFirstHw[i], Adapter->MsixFirstInt[i],
+                Adapter->MsixFirstCauses[i]);
+    }
+}
+
 static
 VOID
 NTAPI
@@ -2794,7 +2985,7 @@ IwlWorkerThread(
 {
     PIWL_ADAPTER Adapter = Context;
     LARGE_INTEGER Timeout, Now;
-    ULONG Causes, Polled, Fh;
+    ULONG Causes, Polled, Fh, MsixFh, MsixHw;
 
     Timeout.QuadPart = -(LONGLONG)IWL_WORKER_POLL_MS * 10000;
     while (!Adapter->WorkerStop)
@@ -2816,18 +3007,48 @@ IwlWorkerThread(
                 DPRINT1("IWLBE: ict cause 0x%08lx (CSR_INT 0x%08lx)\n",
                         Adapter->IctIsrOnlyCause, Adapter->IctIsrRaw);
             }
-            Polled = IwlRead32(Adapter, CSR_INT);
             Fh = 0;
-            if (Polled && Polled != 0xFFFFFFFF)
+            if (Adapter->MsixEnabled)
             {
-                Fh = IwlRead32(Adapter, CSR_FH_INT_STATUS);
-                IwlWrite32(Adapter, CSR_INT, Polled);
-                IwlWrite32(Adapter, CSR_FH_INT_STATUS, Fh);
-                Causes |= Polled;
+                /* the two cause registers of the MSI-X block, acknowledged and translated as the
+                 * service routine does (IwlIsr), with CSR_INT's two legacy causes beside them; a
+                 * word of all ones is a device that answers nothing, the hardware error as before */
+                MsixHw = IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD);
+                if (MsixHw == 0xFFFFFFFF)
+                {
+                    Causes |= CSR_INT_BIT_HW_ERR;
+                }
+                else
+                {
+                    MsixFh = IwlRead32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD);
+                    IwlWrite32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD, MsixHw);
+                    if (MsixFh != 0xFFFFFFFF)
+                        IwlWrite32(Adapter, CSR_MSIX_FH_INT_CAUSES_AD, MsixFh & IwlMsixFhAckMask());
+                    Causes |= IwlMsixCauses(MsixFh == 0xFFFFFFFF ? 0 : MsixFh, MsixHw);
+                    Polled = IwlRead32(Adapter, CSR_INT);
+                    if (Polled != 0xFFFFFFFF && Polled)
+                    {
+                        IwlWrite32(Adapter, CSR_INT, Polled);
+                        Causes |= Polled & (CSR_INT_BIT_WAKEUP | CSR_INT_BIT_SW_ERR);
+                    }
+                }
+                /* the first interrupt on each vector, one line per vector, once */
+                IwlLogMsixFirst(Adapter);
             }
-            else if (Polled == 0xFFFFFFFF)
+            else
             {
-                Causes |= CSR_INT_BIT_HW_ERR;
+                Polled = IwlRead32(Adapter, CSR_INT);
+                if (Polled && Polled != 0xFFFFFFFF)
+                {
+                    Fh = IwlRead32(Adapter, CSR_FH_INT_STATUS);
+                    IwlWrite32(Adapter, CSR_INT, Polled);
+                    IwlWrite32(Adapter, CSR_FH_INT_STATUS, Fh);
+                    Causes |= Polled;
+                }
+                else if (Polled == 0xFFFFFFFF)
+                {
+                    Causes |= CSR_INT_BIT_HW_ERR;
+                }
             }
 
             /* the receive rings before anything else: a notification this pass dispatches must be
@@ -2835,8 +3056,9 @@ IwlWorkerThread(
             IwlServiceRx(Adapter);
 
             /* While the firmware boots, one line per new interrupt cause set, bounded, with UREG_CHICK
-             * read back (bit 24 is the interrupt mode the host wrote before the kick, iwl-prph.h:455-456)
-             * and the cause sets the service routine took so far (isr-seen) beside the worker's own (int) */
+             * read back (its mode bit is the interrupt mode the host wrote before the kick,
+             * iwl-prph.h:455-457) and the cause sets the service routine took so far (isr-seen) beside
+             * the worker's own (int) */
             if (Adapter->Loading)
                 Adapter->LoadCausesSeen |= Causes;
             if (Adapter->Loading && Causes && Causes != Adapter->LastLoadCauses)
@@ -2867,8 +3089,10 @@ IwlWorkerThread(
                  * service routine's write of the pointer and before the worker's own (IwlLogRfhRegs) */
                 IwlLogRfhRegs(Adapter, "alive");
                 IwlRearmChickAtAlive(Adapter);
-                /* the table again at the ALIVE cause, before the pointer (trans-gen2.c:381) */
-                IwlIctReset(Adapter);
+                /* the table again at the ALIVE cause, before the pointer (trans-gen2.c:381), the MSI
+                 * mode only: in MSI-X mode the table is never enabled */
+                if (!Adapter->MsixEnabled)
+                    IwlIctReset(Adapter);
                 IwlRestockRx(Adapter);
             }
             if (Causes & CSR_INT_BIT_RF_KILL)
@@ -2880,8 +3104,9 @@ IwlWorkerThread(
             if (Causes & (CSR_INT_BIT_HW_ERR | CSR_INT_BIT_SW_ERR))
                 IwlReportError(Adapter, Causes);
 
+            /* the phase's mask again, in the registers of the mode */
             if (Adapter->IntMask)
-                IwlWrite32(Adapter, CSR_INT_MASK, Adapter->IntMask);
+                IwlEnableInterrupts(Adapter, Adapter->IntMask);
         }
 
         IwlTxPump(Adapter);

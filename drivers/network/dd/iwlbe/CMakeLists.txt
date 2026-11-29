@@ -24,6 +24,7 @@ list(APPEND SOURCE
     iwlhw.h
     iwlboot.h
     iwlict.h
+    iwlmsix.h
     iwldisc.h
     iwlwait.h
     iwlcap.h)
