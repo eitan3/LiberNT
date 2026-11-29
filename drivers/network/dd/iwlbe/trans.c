@@ -999,6 +999,37 @@ IwlLogPrphEcho(
             IwlRead32(Adapter, CSR_GP_CNTRL));
 }
 
+/* The interrupt-mode bit at the ALIVE cause, before the write pointer goes out: UREG_CHICK read,
+ * written again with the MSI mode the host set before the kick (iwl-prph.h:455-456), read back.
+ * The reference writes the bit once before the firmware boots (pcie/trans.c:1144-1145, from
+ * _iwl_trans_pcie_start_hw:1831) and again after a hardware reset (iwl_trans_pcie_d3_resume,
+ * pcie/trans.c:1565-1572, "since HW reset erased it"); its gen2 alive path only resets the ICT
+ * table and re-enables the interrupts (trans-gen2.c:376-401).  Measured: the bit reads clear at
+ * the restock's first line, while the firmware runs.  0xa5a5a5a5 = the NIC access was not granted */
+static
+VOID
+IwlRearmChickAtAlive(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    IWL_BUS Bus;
+    ULONG Before = 0xA5A5A5A5, After = 0xA5A5A5A5;
+
+    IwlAdapterBus(&Bus, Adapter);
+    if (Bus.GrabNicAccess(Bus.Context))
+    {
+        Before = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
+        Bus.ReleaseNicAccess(Bus.Context);
+    }
+    IwlWritePrph(Adapter, UREG_CHICK + IWL_UMAC_PRPH_OFFSET, UREG_CHICK_MSI_ENABLE);
+    IwlAdapterBus(&Bus, Adapter);
+    if (Bus.GrabNicAccess(Bus.Context))
+    {
+        After = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
+        Bus.ReleaseNicAccess(Bus.Context);
+    }
+    DPRINT1("IWLBE: alive chick: before 0x%08lx after 0x%08lx\n", Before, After);
+}
+
 /* The write pointer of the receive ring (pcie/rx.c iwl_pcie_rxq_inc_wr_ptr, family >= BZ:
  * HBUS_TARG_WRPTR with the queue's id above bit 16, the count rounded down to 8).  The first
  * write after the kick goes out on the ALIVE cause; it tells the alive wait's sampler to begin
@@ -2496,7 +2527,10 @@ IwlWorkerThread(
             }
 
             if (Causes & CSR_INT_BIT_ALIVE)
+            {
+                IwlRearmChickAtAlive(Adapter);
                 IwlRestockRx(Adapter);
+            }
             if (Causes & CSR_INT_BIT_RF_KILL)
                 DPRINT1("IWLBE: radio switch %s\n",
                         (IwlRead32(Adapter, CSR_GP_CNTRL) & CSR_GP_CNTRL_RFKILL) ? "on" : "off");
