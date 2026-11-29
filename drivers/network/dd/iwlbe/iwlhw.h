@@ -167,10 +167,11 @@
 #define UREG_CHICK_MSI_ENABLE           IWL_BIT(24)
 #define UREG_DOORBELL_TO_ISR6           0xA05C04
 #define UREG_DOORBELL_TO_ISR6_PNVM      IWL_BIT(20)
-/* UREG_UCODE_LOAD_STATUS: the boot progress the ROM/IML mirrors; re-declared from Linux iwlwifi
- * iwl-prph.h (GPL-2.0 OR BSD-3-Clause). The prph info mirrors (the page whose address the context
- * information carries) are struct iwl_prph_info of fw/api/ctxt-info-v2.h (GPL-2.0 OR BSD-3-Clause). */
-#define UREG_UCODE_LOAD_STATUS          0xA05C40
+/* The prph info mirrors (the page whose address the context information carries) are struct
+ * iwl_prph_info of fw/api/ctxt-info-v2.h (GPL-2.0 OR BSD-3-Clause): the boot stage, the IPC
+ * status and the sleep notification, written by the firmware. UREG_UCODE_LOAD_STATUS of
+ * iwl-prph.h is not one of them: the driver writes it for the uCode in the old load flow only
+ * (pcie/trans.c iwl_pcie_load_cpu_sections_8000) and the self-load path never touches it. */
 #define IWL_PI_BOOT_STAGE               0
 #define IWL_PI_IPC_STATUS               4
 #define IWL_PI_SLEEP_NOTIF              8
