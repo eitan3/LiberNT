@@ -735,34 +735,50 @@ IwlAppendChar(
     Buffer[*Used] = 0;
 }
 
-/* The cache type a shared-memory block actually received, read from its page table entry: the
- * x64 kernel maps its page tables into every address space (PDE_BASE and PTE_BASE of
- * sdk/include/xdk/amd64/mm.h, ntos/include/internal/amd64/mm.h MiAddressToPte); an entry's bit 0
- * says present, bit 7 a large page, bit 4 cache-disabled and bit 3 write-through (Intel SDM Vol. 3,
- * figure 4-11 and 4-14). 'n' cache-disabled, 'w' write-through, 'c' cacheable, '?' not readable. */
+/* The cache type a shared-memory block actually received, read from its hardware page table entry:
+ * the kernel maps its page tables into every address space (MI_AMD64_SELF_BASE and
+ * MiAmd64SelfMapSlotAddress of ntos/mm/arch/amd64/hardware.h:28-44 with index 493 of
+ * archdef.h:34: the page-directory slots at 0xfffff6fb40000000, the page-table slots at
+ * 0xfffff68000000000) and dereferences them itself (boot.c:22).  MmIsAddressValid is no gate
+ * here: it answers from the memory manager's own tables (ntio.c MmIsAddressValid ->
+ * MiTranslateCurrentAddress), which do not describe the self-map region, and called every block
+ * invalid.  An entry's bit 0 says present, bit 7 a large page, bit 4 cache-disabled and bit 3
+ * write-through (Intel SDM Vol. 3, figure 4-11 and 4-14); the memory manager sets both for
+ * MiCacheNone and only write-through for write-combined (amd64/pte.c:45-48).  'n'
+ * cache-disabled, 'w' write-through, 'c' cacheable, 'u' unknown: the entry could not be read or
+ * is not present, never a guess. */
 #ifdef _M_AMD64
 static
 CHAR
 IwlCacheTypeOf(
     _In_ const VOID *Va)
 {
-    volatile ULONGLONG *Entry;
-    ULONGLONG Value;
+    ULONGLONG Value, Slot;
 
-    Entry = (volatile ULONGLONG *)(0xFFFFF6FB40000000ULL + (((ULONG_PTR)Va >> 21) << 3));
-    if (!MmIsAddressValid((PVOID)Entry))
-        return '?';
-    Value = *Entry;
+    Slot = 0xFFFFF6FB40000000ULL + (((ULONG_PTR)Va >> 21) << 3);
+    __try
+    {
+        Value = *(volatile ULONGLONG *)(ULONG_PTR)Slot;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 'u';
+    }
     if (!(Value & 0x1))
-        return '?';
+        return 'u';
     if (!(Value & 0x80))
     {
-        Entry = (volatile ULONGLONG *)(0xFFFFF68000000000ULL + (((ULONG_PTR)Va >> 12) << 3));
-        if (!MmIsAddressValid((PVOID)Entry))
-            return '?';
-        Value = *Entry;
+        Slot = 0xFFFFF68000000000ULL + (((ULONG_PTR)Va >> 12) << 3);
+        __try
+        {
+            Value = *(volatile ULONGLONG *)(ULONG_PTR)Slot;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return 'u';
+        }
         if (!(Value & 0x1))
-            return '?';
+            return 'u';
     }
     if (Value & 0x10)
         return 'n';
@@ -771,7 +787,7 @@ IwlCacheTypeOf(
     return 'c';
 }
 #else
-#define IwlCacheTypeOf(Va) '?'
+#define IwlCacheTypeOf(Va) 'u'
 #endif
 
 static
@@ -803,10 +819,10 @@ IwlLogFwMap(
             IwlDmaAddress(&Adapter->PrphScratch), IwlCacheTypeOf(Adapter->PrphScratch.Va),
             IwlDmaAddress(&Adapter->PrphInfo), IwlCacheTypeOf(Adapter->PrphInfo.Va),
             IwlDmaAddress(&Adapter->ImlDma), Adapter->Fw.ImlLength, IwlCacheTypeOf(Adapter->ImlDma.Va),
-            Lmac ? IwlDmaAddress(&Adapter->FwDram[0]) : 0, Lmac ? IwlCacheTypeOf(Adapter->FwDram[0].Va) : '?',
-            Umac ? IwlDmaAddress(&Adapter->FwDram[Lmac]) : 0, Umac ? IwlCacheTypeOf(Adapter->FwDram[Lmac].Va) : '?',
+            Lmac ? IwlDmaAddress(&Adapter->FwDram[0]) : 0, Lmac ? IwlCacheTypeOf(Adapter->FwDram[0].Va) : '-',
+            Umac ? IwlDmaAddress(&Adapter->FwDram[Lmac]) : 0, Umac ? IwlCacheTypeOf(Adapter->FwDram[Lmac].Va) : '-',
             Paging ? IwlDmaAddress(&Adapter->FwDram[Lmac + Umac]) : 0,
-            Paging ? IwlCacheTypeOf(Adapter->FwDram[Lmac + Umac].Va) : '?');
+            Paging ? IwlCacheTypeOf(Adapter->FwDram[Lmac + Umac].Va) : '-');
 
     for (i = 0; i < Adapter->FwDramCount; i++)
     {
@@ -856,7 +872,7 @@ IwlLogRxMap(
             IwlDmaAddress(&Adapter->RxFreeBd), IwlCacheTypeOf(Adapter->RxFreeBd.Va),
             IwlDmaAddress(&Adapter->RxUsedBd), IwlCacheTypeOf(Adapter->RxUsedBd.Va),
             IwlDmaAddress(&Adapter->RxStatus), IwlCacheTypeOf(Adapter->RxStatus.Va),
-            Adapter->RbPa[0], IWL_RB_SIZE, Adapter->RbVa[0] ? IwlCacheTypeOf(Adapter->RbVa[0]) : '?', IWL_RX_POSTED,
+            Adapter->RbPa[0], IWL_RB_SIZE, Adapter->RbVa[0] ? IwlCacheTypeOf(Adapter->RbVa[0]) : '-', IWL_RX_POSTED,
             IWL_RX_RING_SIZE, IwlLog2(IWL_RX_RING_SIZE));
     DPRINT1("IWLBE: rx cfg: control 0x%08lx ext 0x%08lx rbd 0x%016llx rbd-rsvd 0x%08lx ci-ver %u/%u "
             "cr_head 0x%016llx tr_tail 0x%016llx cr_tail 0x%016llx mtr 0x%016llx+%u mcr 0x%016llx+%u\n",
