@@ -72,6 +72,14 @@ target_include_directories(iwlbe_link PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_link PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.link COMMAND iwlbe_link)
 
+# the join's commands (iwllink.h, iwlctx.h) against the reference's layouts at the versions the image
+# declares, filled as the reference fills them for a station link on channel 48, 20 MHz, without HE:
+# every differing byte with its field name, and the payload lines the driver logs
+add_executable(iwlbe_join t_join.c)
+target_include_directories(iwlbe_join PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_join PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.join COMMAND iwlbe_join)
+
 # the RX MPDU descriptor's layout by notification version and the signal from its energies
 # (iwlrxmpdu.h): the v3 layout the image declares, v1, S8_MIN and the maximum
 add_executable(iwlbe_rxmpdu t_rxmpdu.c)
