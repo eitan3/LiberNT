@@ -6,6 +6,7 @@
  */
 
 #include "iwlbe.h"
+#include "iwlctx.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -33,17 +34,12 @@ IwlSendPhyContext(
     _In_ UCHAR Channel)
 {
     UCHAR Cmd[IWL_PHY_CMD_SIZE];
+    IWL_PHY_PARAMS Params;
 
-    RtlZeroMemory(Cmd, sizeof(Cmd));
-    IwlPutLe32(Cmd + IWL_PHY_ID_AND_COLOR, IWL_PHY_ID);
-    IwlPutLe32(Cmd + IWL_PHY_ACTION, Action);
-    IwlPutLe32(Cmd + IWL_PHY_CHANNEL, Channel);
-    Cmd[IWL_PHY_BAND] = IwlBandOf(Channel);
-    Cmd[IWL_PHY_WIDTH] = 0;
-    Cmd[IWL_PHY_CTRL_POS] = 0;
-    /* the rest of the command stays zero as the reference's builder leaves it (iwlhw.h PHY_CONTEXT:
-     * lmac_id, the sbb union and dsp_cfg_flags 0, secondary_ctrl_chnl_loc never set,
-     * mvm/phy-ctxt.c:137-153) */
+    Params.Action = Action;
+    Params.IdAndColor = IWL_PHY_ID;
+    Params.Channel = Channel;
+    IwlPhyContextBuild(Cmd, sizeof(Cmd), &Params);
     return IwlSendCommand(Adapter, IWL_GRP_LEGACY, IWL_CMD_PHY_CONTEXT, Cmd, sizeof(Cmd), NULL, 0, NULL);
 }
 
@@ -54,16 +50,14 @@ IwlSendMac(
     _In_ ULONG Action)
 {
     UCHAR Cmd[IWL_MAC_CMD_SIZE];
-    BOOLEAN Associated = Adapter->Aid != 0;
+    IWL_MAC_PARAMS Params;
 
-    RtlZeroMemory(Cmd, sizeof(Cmd));
-    IwlPutLe32(Cmd + IWL_MAC_ID_AND_COLOR, IWL_MAC_ID);
-    IwlPutLe32(Cmd + IWL_MAC_ACTION, Action);
-    IwlPutLe32(Cmd + IWL_MAC_TYPE, IWL_MAC_TYPE_BSS_STA);
-    RtlCopyMemory(Cmd + IWL_MAC_ADDRESS, Adapter->CurrentAddress, IWL_ADDRESS_LENGTH);
-    IwlPutLe32(Cmd + IWL_MAC_FILTER_FLAGS, IWL_MAC_FILTER_ACCEPT_GRP | IWL_MAC_FILTER_IN_BEACON);
-    Cmd[IWL_MAC_CLIENT_IS_ASSOC] = Associated ? 1 : 0;
-    IwlPutLe16(Cmd + IWL_MAC_CLIENT_ASSOC_ID, Adapter->Aid);
+    Params.Action = Action;
+    Params.IdAndColor = IWL_MAC_ID;
+    Params.Address = Adapter->CurrentAddress;
+    Params.Associated = Adapter->Aid != 0;
+    Params.Aid = (unsigned short)Adapter->Aid;
+    IwlMacConfigBuild(Cmd, sizeof(Cmd), &Params);
     return IwlSendCommand(Adapter, IWL_GRP_MAC_CONF, IWL_CMD_MAC_CONFIG, Cmd, sizeof(Cmd), NULL, 0, NULL);
 }
 
@@ -121,11 +115,7 @@ IwlProtectSession(
 {
     UCHAR Cmd[IWL_SESSION_CMD_SIZE];
 
-    RtlZeroMemory(Cmd, sizeof(Cmd));
-    IwlPutLe32(Cmd + 0, IWL_LINK_FW_ID);
-    IwlPutLe32(Cmd + 4, IWL_FW_CTXT_ACTION_ADD);
-    IwlPutLe32(Cmd + 8, IWL_SESSION_CONF_ASSOC);
-    IwlPutLe32(Cmd + 12, IWL_SESSION_DURATION_TU);
+    IwlSessionProtectBuild(Cmd, sizeof(Cmd), IWL_LINK_FW_ID, IWL_SESSION_DURATION_TU);
     IwlSendCommand(Adapter, IWL_GRP_MAC_CONF, IWL_CMD_SESSION_PROTECTION, Cmd, sizeof(Cmd), NULL, 0, NULL);
 }
 
