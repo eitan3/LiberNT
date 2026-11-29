@@ -696,7 +696,6 @@ Rt25RefreshLink(
     NDIS_SUPPORTED_PAUSE_FUNCTIONS Pause = NdisPauseFunctionsUnknown;
     ULONG SpeedMbps;
     USHORT Status, PhyStatus = 0, PhyBasic = 0;
-    ULONG Debug;
     BOOLEAN Changed;
 
     if (!Adapter->HardwareRunning)
@@ -705,17 +704,6 @@ Rt25RefreshLink(
     NdisAcquireSpinLock(&Adapter->PhyLock);
 
     Status = Rt25Read16(Adapter, RT25_REG_PHYSTATUS);
-
-    /* Bring-up aid: log the raw MAC and PHY link words whenever they change. */
-    Rt25ReadPhy(Adapter, RT25_PHY_PHYSR, &PhyStatus);
-    Rt25ReadPhy(Adapter, RT25_PHY_BMSR, &PhyBasic);
-    Debug = ((ULONG)Status << 16) ^ ((ULONG)PhyStatus << 8) ^ PhyBasic ^ 1;
-    if (Debug != Adapter->LinkDebug)
-    {
-        Adapter->LinkDebug = Debug;
-        DPRINT1("RTL8125: link words: MAC PHYSTATUS 0x%04x, PHY BMSR 0x%04x, PHYSR 0x%04x\n",
-                Status, PhyBasic, PhyStatus);
-    }
 
     if (Status != 0xFFFF && (Status & RT25_PHYSTATUS_LINK))
     {
@@ -751,6 +739,12 @@ Rt25RefreshLink(
 
     if (Changed)
     {
+        /* the raw MAC and PHY link words, on a link change only: the PHY's register toggles with no
+         * cable plugged, and a line per poll buried the log */
+        Rt25ReadPhy(Adapter, RT25_PHY_PHYSR, &PhyStatus);
+        Rt25ReadPhy(Adapter, RT25_PHY_BMSR, &PhyBasic);
+        DPRINT1("RTL8125: link words: MAC PHYSTATUS 0x%04x, PHY BMSR 0x%04x, PHYSR 0x%04x\n",
+                Status, PhyBasic, PhyStatus);
         DPRINT1("RTL8125: link %s, %I64u Mbps\n",
                 Connect == MediaConnectStateConnected ? "up" : "down",
                 Speed == NDIS_LINK_SPEED_UNKNOWN ? 0 : Speed / 1000000);
