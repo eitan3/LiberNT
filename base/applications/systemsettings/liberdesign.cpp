@@ -37,7 +37,7 @@ LiberDesign_Load(HKEY hKey, LIBER_DESIGN *pDesign)
 
     assert(pDesign);
     ZeroMemory(pDesign, sizeof(*pDesign));
-    pDesign->Experience = ReadValue(hKey, L"Experience", 1) == 1 ? 1 : 0;
+    pDesign->Experience = ReadValue(hKey, L"Experience", 0) == 1 ? 1 : 0;
     pDesign->SurfaceTint = ReadValue(hKey, L"SurfaceTint", 2);
     if (pDesign->SurfaceTint > 2)
         pDesign->SurfaceTint = 2;

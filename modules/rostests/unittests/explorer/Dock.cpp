@@ -183,7 +183,7 @@ static void TestExperience()
     had = RegQueryValueExW(key, LIBER_EXPERIENCE_VALUE, NULL, &type, (BYTE *)&saved, &size) == ERROR_SUCCESS;
 
     RegDeleteValueW(key, LIBER_EXPERIENCE_VALUE);
-    ok(LiberExperience_Get() == LIBER_EXPERIENCE_LIBER && LiberExperience_IsLiber(), "Liber by default\n");
+    ok(LiberExperience_Get() == LIBER_EXPERIENCE_CLASSIC && !LiberExperience_IsLiber(), "Classic by default\n");
     value = LIBER_EXPERIENCE_LIBER;
     RegSetValueExW(key, LIBER_EXPERIENCE_VALUE, 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     ok(LiberExperience_IsLiber(), "Liber when the value is 1\n");
@@ -191,7 +191,7 @@ static void TestExperience()
     RegSetValueExW(key, LIBER_EXPERIENCE_VALUE, 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     ok(LiberExperience_Get() == LIBER_EXPERIENCE_CLASSIC, "unknown values mean Classic\n");
     RegSetValueExW(key, LIBER_EXPERIENCE_VALUE, 0, REG_SZ, (BYTE *)L"1", 4);
-    ok(LiberExperience_Get() == LIBER_EXPERIENCE_LIBER, "a string value means the default\n");
+    ok(LiberExperience_Get() == LIBER_EXPERIENCE_CLASSIC, "a string value means Classic\n");
 
     RegDeleteValueW(key, LIBER_EXPERIENCE_VALUE);
     if (had)

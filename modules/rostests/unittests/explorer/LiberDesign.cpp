@@ -39,7 +39,7 @@ static BOOL HasValue(HKEY key, LPCWSTR value)
 
 static void CheckDefaults(const LIBER_DESIGN &design, const char *what)
 {
-    ok(design.Experience == 1, "%s: experience %lu\n", what, design.Experience);
+    ok(design.Experience == 0, "%s: experience %lu\n", what, design.Experience);
     ok(design.SurfaceTint == 2, "%s: tint %lu\n", what, design.SurfaceTint);
     ok(design.Accent == LIBER_DESIGN_ACCENT_FOLLOW, "%s: accent %lu\n", what, design.Accent);
     ok(design.TaskbarStyle == 2, "%s: taskbar style %lu\n", what, design.TaskbarStyle);
@@ -130,7 +130,7 @@ static void TestLoad(HKEY key)
     RegSetValueExW(key, L"Experience", 0, REG_SZ, (const BYTE *)L"1", sizeof(L"1"));
     SetDword(key, L"UiFont", 1);
     LiberDesign_Load(key, &design);
-    ok(design.Experience == 1, "a string experience means the default\n");
+    ok(design.Experience == 0, "a string experience means Classic\n");
     ok(design.UiFont[0] == 0, "a DWORD font means the default font\n");
 }
 
@@ -141,7 +141,7 @@ static void TestChanges(void)
     LiberDesign_Load(NULL, &stored);
     pending = stored;
     ok(LiberDesign_Changes(&stored, &pending) == 0, "nothing changed\n");
-    pending.Experience = 0;
+    pending.Experience = 1;
     ok(LiberDesign_Changes(&stored, &pending) == LIBER_DESIGN_CHANGE_EXPERIENCE, "experience\n");
     pending = stored;
     pending.SurfaceTint = 1;
@@ -181,7 +181,7 @@ static void TestChanges(void)
     ok(LiberDesign_Changes(&stored, &pending) == LIBER_DESIGN_CHANGE_FONT, "font\n");
     wcscpy(stored.UiFont, L"VERDANA");
     ok(LiberDesign_Changes(&stored, &pending) == 0, "font names compare without case\n");
-    pending.Experience = 0;
+    pending.Experience = 1;
     pending.Widgets = 0;
     ok(LiberDesign_Changes(&stored, &pending) == (LIBER_DESIGN_CHANGE_EXPERIENCE | LIBER_DESIGN_CHANGE_WIDGETS),
        "several changes\n");
@@ -279,7 +279,7 @@ static void TestRebase(void)
 
     LiberDesign_Load(NULL, &base);
     pending = base;
-    pending.Experience = 0;
+    pending.Experience = 1;
     wcscpy(pending.UiFont, L"Verdana");
     stored = base;
     stored.Widgets = 0;
@@ -291,7 +291,7 @@ static void TestRebase(void)
     stored.StartStyle = LIBER_DESIGN_START_LIBER;
     wcscpy(stored.UiFont, L"Tahoma");
     LiberDesign_Rebase(&base, &stored, &pending);
-    ok(pending.Experience == 0, "an edited value stays pending\n");
+    ok(pending.Experience == 1, "an edited value stays pending\n");
     ok(!wcscmp(pending.UiFont, L"Verdana"), "an edited font stays pending, got %ls\n", pending.UiFont);
     ok(pending.Direction == 1, "an edited direction stays pending\n");
     ok(pending.StartColumns == 8, "edited start columns stay pending\n");
@@ -303,7 +303,7 @@ static void TestRebase(void)
        "only the edits are pending, got 0x%x\n", LiberDesign_Changes(&stored, &pending));
 
     base = stored;
-    stored.Experience = 0;
+    stored.Experience = 1;
     stored.Direction = 1;
     stored.StartColumns = 8;
     LiberDesign_Rebase(&base, &stored, &pending);
