@@ -13,6 +13,8 @@
 #define NDEBUG
 #include <debug.h>
 
+#include "match.h"
+
 VOID
 WlanSvcFlushBssList(PWLANSVC_INTERFACE Iface)
 {
@@ -396,7 +398,8 @@ WlanSvcDoScan(PWLANSVC_INTERFACE Iface, PDOT11_SSID pSsid)
     return WlanSvcRefreshBssCache(Iface);
 }
 
-/* Find a stored profile targeting this BSS's SSID. */
+/* Find a stored profile targeting this BSS (the rule is match.h's: a hidden BSS
+ * is a nonBroadcast profile's only when the scan that produced the cache named it). */
 PWLANSVC_PROFILE
 WlanSvcMatchProfileForBss(PWLANSVC_INTERFACE Iface, PWLANSVC_BSS_ENTRY bss)
 {
@@ -409,9 +412,9 @@ WlanSvcMatchProfileForBss(PWLANSVC_INTERFACE Iface, PWLANSVC_BSS_ENTRY bss)
         PWLANSVC_PROFILE prof =
             CONTAINING_RECORD(entry, WLANSVC_PROFILE, ListEntry);
 
-        if (prof->Ssid.uSSIDLength == bss->Ssid.uSSIDLength &&
-            memcmp(prof->Ssid.ucSSID, bss->Ssid.ucSSID,
-                   bss->Ssid.uSSIDLength) == 0)
+        if (WlanSvcBssIsProfileNetwork(prof->Ssid.uSSIDLength, prof->Ssid.ucSSID, prof->NonBroadcast,
+                                       bss->Ssid.uSSIDLength, bss->Ssid.ucSSID,
+                                       Iface->ScanSsid.uSSIDLength, Iface->ScanSsid.ucSSID))
         {
             return prof;
         }
@@ -642,16 +645,17 @@ WlanSvcTryAutoConnect(PWLANSVC_INTERFACE Iface)
             CONTAINING_RECORD(entry, WLANSVC_BSS_ENTRY, ListEntry);
         PWLANSVC_PROFILE prof;
 
-        /* Not the network the user disconnected, until the user connects again. */
-        if (Iface->ManualDisconnectSsid.uSSIDLength != 0 &&
-            bss->Ssid.uSSIDLength == Iface->ManualDisconnectSsid.uSSIDLength &&
-            memcmp(bss->Ssid.ucSSID, Iface->ManualDisconnectSsid.ucSSID, bss->Ssid.uSSIDLength) == 0)
-            continue;
-
         prof = WlanSvcMatchProfileForBss(Iface, bss);
 
+        /* Not the network the user disconnected, until the user connects again
+         * (the profile's SSID, so a hidden BSS is covered too). */
         if (prof == NULL || !prof->AutoConnect || prof->KeyRejected)
             continue;
+        if (Iface->ManualDisconnectSsid.uSSIDLength != 0 &&
+            prof->Ssid.uSSIDLength == Iface->ManualDisconnectSsid.uSSIDLength &&
+            memcmp(prof->Ssid.ucSSID, Iface->ManualDisconnectSsid.ucSSID, prof->Ssid.uSSIDLength) == 0)
+            continue;
+
         if (best == NULL || bss->Rssi > best->Rssi)
         {
             best = bss;

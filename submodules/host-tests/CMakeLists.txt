@@ -27,6 +27,7 @@ option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
 option(HOST_TEST_IWLBE "Build the Intel BE200 miniport's boot builders and register sequences" ON)
+option(HOST_TEST_WLANSVC "Build the WLAN service's BSS-to-profile matching rule" ON)
 option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
 option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
 option(HOST_TEST_LNTWEB "Build native web view page script tests" ON)
@@ -85,6 +86,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_IWLBE)
     add_subdirectory(iwlbe)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WLANSVC)
+    add_subdirectory(wlansvc)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_ACPI)
