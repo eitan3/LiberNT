@@ -72,6 +72,13 @@ target_include_directories(iwlbe_link PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_link PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.link COMMAND iwlbe_link)
 
+# the RX MPDU descriptor's layout by notification version and the signal from its energies
+# (iwlrxmpdu.h): the v3 layout the image declares, v1, S8_MIN and the maximum
+add_executable(iwlbe_rxmpdu t_rxmpdu.c)
+target_include_directories(iwlbe_rxmpdu PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_rxmpdu PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.rxmpdu COMMAND iwlbe_rxmpdu)
+
 # the MSI-X tables' pure logic (iwlmsix.h): the IVAR entry and byte of every cause the reference
 # maps, the enabled sets of each phase, the acknowledgement mask, and the translation of the two
 # cause registers into CSR_INT's layout, against the reference's numbers

@@ -67,16 +67,37 @@ IwlHandleRxMpdu(
     _In_reads_bytes_(Length) PUCHAR Payload,
     _In_ ULONG Length)
 {
+    IWL_RX_MPDU_LAYOUT Layout;
     PUCHAR Frame;
-    ULONG FrameLength, Status, MicCrc;
-    UCHAR Band, Channel;
+    ULONG FrameLength, Status, MicCrc, Words[16], i;
+    UCHAR Band, Channel, NotifVersion;
     LONG Rssi;
 
-    if (Length < IWL_RX_MPDU_DESC_SIZE)
+    /* the descriptor's layout by the notification version the image declares (iwlrxmpdu.h): the
+     * energy and the channel come from the same descriptor as the band and the status */
+    NotifVersion = IwlFirmwareNotifVer(&Adapter->Fw, IWL_GRP_LEGACY, IWL_CMD_RX_MPDU);
+    IwlRxMpduLayout(NotifVersion, &Layout);
+    if (Length < Layout.Size)
         return;
 
+    /* the first frame of every scan, its descriptor whole: the energies and the channel as the
+     * firmware wrote them for the scan list's rssi (one line a scan) */
+    if (Adapter->RxLoggedScan != Adapter->ScanUid)
+    {
+        Adapter->RxLoggedScan = Adapter->ScanUid;
+        for (i = 0; i < RTL_NUMBER_OF(Words) && i * 4 + 4 <= Length; i++)
+            Words[i] = IwlLe32(Payload + i * 4);
+        for (; i < RTL_NUMBER_OF(Words); i++)
+            Words[i] = 0;
+        DPRINT1("IWLBE: rx mpdu descriptor (scan %lu, first frame, notification version %u, %lu bytes): "
+                "%08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx\n",
+                Adapter->ScanUid, (ULONG)NotifVersion, Layout.Size,
+                Words[0], Words[1], Words[2], Words[3], Words[4], Words[5], Words[6], Words[7],
+                Words[8], Words[9], Words[10], Words[11], Words[12], Words[13], Words[14], Words[15]);
+    }
+
     FrameLength = IwlLe16(Payload + IWL_RX_MPDU_LEN);
-    if (FrameLength > Length - IWL_RX_MPDU_DESC_SIZE)
+    if (FrameLength > Length - Layout.Size)
     {
         Adapter->RxError++;
         return;
@@ -90,11 +111,11 @@ IwlHandleRxMpdu(
     }
 
     Band = (UCHAR)IWL_RX_BAND(Payload[IWL_RX_MPDU_PHY_BAND]);
-    Channel = Payload[IWL_RX_MPDU_CHANNEL];
+    Channel = Payload[Layout.Channel];
     if (Band != IWL_PHY_BAND_24 && Band != IWL_PHY_BAND_5)
         return;
 
-    Frame = Payload + IWL_RX_MPDU_DESC_SIZE;
+    Frame = Payload + Layout.Size;
     if (FrameLength < IWL_MIN_FRAME_LENGTH)
         return;
 
@@ -116,9 +137,9 @@ IwlHandleRxMpdu(
     if (FrameLength < IWL_MIN_FRAME_LENGTH)
         return;
 
-    Rssi = -(LONG)max(Payload[IWL_RX_MPDU_ENERGY_A], Payload[IWL_RX_MPDU_ENERGY_B]);
-    if (Rssi == 0)
-        Rssi = -100;
+    /* the signal as the reference derives it (mvm/rxmq.c iwl_mvm_get_signal_strength): the
+     * greater of the two chains' energies, negated; no chain is -128 */
+    Rssi = IwlRxMpduSignal(Payload[Layout.EnergyA], Payload[Layout.EnergyB]);
     Adapter->RxChannel = Channel;
 
     switch (Frame[0] & DOT11_FC0_TYPE_MASK)

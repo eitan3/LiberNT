@@ -19,6 +19,7 @@
 #include "iwlcap.h"
 #include "iwlerr.h"
 #include "iwllink.h"
+#include "iwlrxmpdu.h"
 
 #define IWL_TAG                         'lwIB'
 
@@ -341,6 +342,8 @@ typedef struct _IWL_ADAPTER
     ULONG Channels5GCount;
     ULONG ScanUid;
     ULONG RxChannel;
+    /* the scan whose first received MPDU was logged whole (rx.c IwlHandleRxMpdu): ScanUid once done */
+    ULONG RxLoggedScan;
 
     PKTHREAD WorkerThread;
     KEVENT WorkerEvent;
