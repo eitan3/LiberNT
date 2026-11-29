@@ -24,6 +24,13 @@ target_compile_definitions(iwlbe_fwparse PRIVATE
 target_compile_options(iwlbe_fwparse PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.fwparse COMMAND iwlbe_fwparse)
 
+# the command and notification offsets the driver writes and reads, pinned to the reference
+# layouts at the versions the shipped image declares
+add_executable(iwlbe_cmds t_cmds.c)
+target_include_directories(iwlbe_cmds PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_cmds PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.cmds COMMAND iwlbe_cmds)
+
 # the driver's register callbacks are reached only through the bus: the fake bus of iwlbe.bus
 # checks the context but cannot see a direct call elsewhere in the driver
 find_package(Python3 QUIET COMPONENTS Interpreter)
