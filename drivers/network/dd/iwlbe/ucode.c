@@ -274,8 +274,17 @@ IwlRunInitSequence(
 
     IwlArmNotification(Adapter, IWL_GRP_LEGACY, IWL_CMD_INIT_COMPLETE);
 
-    IwlPutLe32(Init, IWL_INIT_PHY);
+    /* the reference's init sequence for a device without tx antenna diversity (mvm/fw.c
+     * iwl_run_unified_mvm_ucode, cfg/bz.c iwl_gl_mac_cfg): INIT_EXTENDED_CFG with the NVM flag,
+     * then NVM_ACCESS_COMPLETE (an empty command, CMD_SEND_IN_RFKILL there), then the PHY
+     * configuration; the PHY flag is added only for a device with tx_with_siso_diversity */
+    IwlPutLe32(Init, IWL_INIT_NVM);
     Status = IwlSendCommand(Adapter, IWL_GRP_SYSTEM, IWL_CMD_INIT_EXTENDED_CFG, Init, sizeof(Init), NULL, 0, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(Init, sizeof(Init));
+    Status = IwlSendCommand(Adapter, IWL_GRP_REGULATORY, IWL_CMD_NVM_ACCESS_COMPLETE, Init, IWL_NVM_ACCESS_COMPLETE_SIZE, NULL, 0, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
 
