@@ -606,20 +606,15 @@ VOID
 IwlResetRx(
     _In_ PIWL_ADAPTER Adapter)
 {
-    PUCHAR Bd = Adapter->RxFreeBd.Va;
-    ULONG i;
-
     RtlZeroMemory(Adapter->RxFreeBd.Va, Adapter->RxFreeBd.Length);
     RtlZeroMemory(Adapter->RxUsedBd.Va, Adapter->RxUsedBd.Length);
     RtlZeroMemory(Adapter->RxStatus.Va, Adapter->RxStatus.Length);
 
-    for (i = 0; i < IWL_RX_POSTED; i++)
-    {
-        IwlPutLe16(Bd + i * IWL_RX_FREE_BD_SIZE, i + 1);
-        IwlPutLe64(Bd + i * IWL_RX_FREE_BD_SIZE + 8, Adapter->RbPa[i]);
-    }
+    /* the free ring stays zeroed until the first restock (IwlRestockRx): the reference's first write
+     * of it is the ALIVE-cause restock (pcie/rx.c:2006-2015 -> iwl_pcie_rxmq_restock), after the
+     * firmware configured the receive engine */
     Adapter->RxRead = 0;
-    Adapter->RxWrite = IWL_RX_POSTED;
+    Adapter->RxWrite = 0;
     Adapter->RxSkipFragment = FALSE;
 }
 
@@ -1144,9 +1139,22 @@ IwlRestockRx(
 {
     const UCHAR *Free = Adapter->RxFreeBd.Va;
     IWL_BUS Bus;
-    ULONG Chick = 0xA5A5A5A5, Written;
+    ULONG Chick = 0xA5A5A5A5, i, Written;
 
     KeMemoryBarrier();
+    /* The first restock, on the ALIVE cause, is the free ring's first write (pcie/rx.c:2006-2015
+     * -> iwl_pcie_rxmq_restock:246-288 -> iwl_pcie_restock_bd:222-241): every buffer is free and
+     * each gets its entry (id, address) at the write index, as the later restocks take the entries
+     * the worker recycled (IwlServiceRx); the pointer follows the entries */
+    if (!Adapter->RxRestocked)
+    {
+        for (i = 0; i < IWL_RX_POSTED; i++)
+        {
+            IwlPutLe16((PUCHAR)Adapter->RxFreeBd.Va + Adapter->RxWrite * IWL_RX_FREE_BD_SIZE, i + 1);
+            IwlPutLe64((PUCHAR)Adapter->RxFreeBd.Va + Adapter->RxWrite * IWL_RX_FREE_BD_SIZE + 8, Adapter->RbPa[i]);
+            Adapter->RxWrite = (Adapter->RxWrite + 1) & (IWL_RX_RING_SIZE - 1);
+        }
+    }
     Written = (Adapter->RxWrite & ~7UL) | IWL_RX_QUEUE_WRPTR(0);
     if (!Adapter->RxRestocked)
     {
@@ -1446,12 +1454,12 @@ IwlKickFirmware(
     Adapter->CmdQueue.Ready = TRUE;
 
     /* The receive engine is the firmware's (pcie/rx.c iwl_pcie_gen2_rx_init: "We don't configure
-     * the RFH. Restock will be done at alive, after firmware configured the RFH"): the host builds
-     * the free ring in memory, hands the rings to the firmware through the peripheral scratch and
-     * the context information (pcie/ctxt-info-v2.c:187-188, 267-268), writes no receive register
-     * and no write pointer before the kick; the first write pointer goes out on the ALIVE cause
-     * (pcie/rx.c iwl_pcie_rxq_inc_wr_ptr, called from the ALIVE restock). The interrupt coalescing
-     * default is the host's, as in that init (pcie/rx.c:1192) */
+     * the RFH. Restock will be done at alive, after firmware configured the RFH"): the host zeroes
+     * the rings, hands them to the firmware through the peripheral scratch and the context
+     * information (pcie/ctxt-info-v2.c:187-188, 267-268), writes no receive register and no free
+     * entry and no write pointer before the kick; the free ring's entries and the first write
+     * pointer go out on the ALIVE cause (pcie/rx.c iwl_pcie_rxmq_restock, called from the ALIVE
+     * restock). The interrupt coalescing default is the host's, as in that init (pcie/rx.c:1192) */
     IwlWrite8(Adapter, CSR_INT_COALESCING, IWL_HOST_INT_TIMEOUT_DEF);
     IwlSetBits(Adapter, CSR_MAC_SHADOW_REG_CTRL, CSR_MAC_SHADOW_ALL);
 
