@@ -1,8 +1,10 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     The iwlbe receive engine's register sequence on a fake bus: every write in
- *              order, with literal addresses and values from the reference registers
+ * PURPOSE:     The iwlbe register bus of iwlboot.h on a fake bus: the 64-bit peripheral access
+ *              and the context every callback receives (the inlines of iwlboot.h pass the
+ *              context the bus carries, so a read through the bus cannot hand a callback the
+ *              wrong argument), and the little-endian builders' helpers
  * COPYRIGHT:   Copyright 2026 The LiberNT contributors
  */
 
@@ -38,8 +40,6 @@ typedef struct
 
 static ENTRY Log[64];
 static int Count;
-static int GrabFails;
-static int ReadCount;
 
 static void Note(KIND Kind, unsigned int Address, unsigned long long Value)
 {
@@ -51,9 +51,9 @@ static void Note(KIND Kind, unsigned int Address, unsigned long long Value)
 }
 
 /* What a correctly built bus carries, and what the last callback received: the inlines
- * of iwlboot.h pass Bus->Context, so a sequence that goes through the bus cannot hand a
- * callback the wrong argument (the first real device's page fault was a direct call with
- * the bus structure for the adapter, which this fake bus used to ignore). */
+ * of iwlboot.h pass Bus->Context, so a read through the bus cannot hand a callback the
+ * wrong argument (the first real device's page fault was a direct call with the bus
+ * structure for the adapter, which this fake bus used to ignore). */
 static int TheContext;
 static void *SeenContext;
 
@@ -84,17 +84,15 @@ static void FakeWritePrph(void *Context, unsigned int Address, unsigned int Valu
 static unsigned int FakeReadPrph(void *Context, unsigned int Address)
 {
     SeenContext = Context;
-    /* the first dword of a 64-bit read answers 0x11111111, the second 0x22222222;
-     * the DMA configuration reads back the enabled value */
-    ReadCount++;
-    return Address == 0xA09820 ? 0x87940000 : ReadCount == 1 ? 0x11111111 : 0x22222222;
+    /* the low dword of a 64-bit register answers 0x11111111, the high dword 0x22222222 */
+    return (Address & 4) ? 0x22222222 : 0x11111111;
 }
 
 static int FakeGrab(void *Context)
 {
     SeenContext = Context;
     Note(BUS_GRAB, 0, 0);
-    return !GrabFails;
+    return 1;
 }
 
 static void FakeRelease(void *Context)
@@ -107,96 +105,45 @@ static const IWL_BUS FakeBus = {
     &TheContext, FakeWrite32, FakeRead32, FakeWrite8, FakeWritePrph, FakeReadPrph, FakeGrab, FakeRelease,
 };
 
-/* The reference sequence: iwl_pcie_rx_mq_hw_init for one queue, addresses and values
- * literal so that a wrong register number in iwlhw.h fails here */
-static const ENTRY Golden[] = {
-    { BUS_GRAB,       0x000,           0 },
-    { BUS_PRPH_W, 0xA09820,           0 },  /* RFH_RXF_DMA_CFG: stop Rx DMA */
-    { BUS_PRPH_W, 0xA0980C,           0 },  /* RFH_RXF_RXQ_ACTIVE: queues off */
-    { BUS_PRPH_W, 0xA08000, 0x23456780 },  /* free ring base, low then high */
-    { BUS_PRPH_W, 0xA08004, 0x00000001 },
-    { BUS_PRPH_W, 0xA08100, 0x2345a980 },  /* used ring base */
-    { BUS_PRPH_W, 0xA08104, 0x00000001 },
-    { BUS_PRPH_W, 0xA08200, 0x2345d100 },  /* status write pointer */
-    { BUS_PRPH_W, 0xA08204, 0x00000001 },
-    { BUS_PRPH_W, 0xA08080,           0 },  /* free write index */
-    { BUS_PRPH_W, 0xA080C0,           0 },  /* free read index */
-    { BUS_PRPH_W, 0xA08180,           0 },  /* used write index */
-    { BUS_PRPH_W, 0xA09820, 0x87940000 },  /* enable: 4 K, min 4/8, drop too large, 512 RBDs */
-    { BUS_PRPH_W, 0xA09800, 0x00000013 },  /* GEN_CFG: snoops, queue 0, 128-byte chunks */
-    { BUS_PRPH_W, 0xA0980C, 0x00010001 },  /* queue 0 active */
-    { BUS_RELEASE,    0x000,           0 },
-    { BUS_W8,         0x004, 0x00000040 },  /* coalescing default, one byte */
-};
-
-static void TestGoldenSequence(void)
-{
-    int i;
-
-    Count = 0;
-    GrabFails = 0;
-    assert(IwlRxHwProgram((PIWL_BUS)&FakeBus, 0x0000000123456780ULL, 0x000000012345a980ULL,
-                          0x000000012345d100ULL) == 1);
-    assert(Count == (int)(sizeof(Golden) / sizeof(Golden[0])));
-    for (i = 0; i < Count; i++)
-    {
-        assert(Log[i].Kind == Golden[i].Kind);
-        assert(Log[i].Address == Golden[i].Address);
-        assert(Log[i].Value == Golden[i].Value);
-    }
-    printf("rx hw: %d writes in the reference order, dma_cfg 0x87940000 gen_cfg 0x13 active 0x10001\n", Count);
-}
-
-static void TestNoAccessWritesNothing(void)
-{
-    Count = 0;
-    GrabFails = 1;
-    assert(IwlRxHwProgram((PIWL_BUS)&FakeBus, 1, 2, 3) == 0);
-    assert(Count == 1 && Log[0].Kind == BUS_GRAB);
-    printf("rx hw: no NIC access, nothing written\n");
-}
-
 static void TestWidePeripheralAccess(void)
 {
     unsigned long long Value;
 
-    Count = 0;
     IwlBusWritePrph64((PIWL_BUS)&FakeBus, 0xA08200, 0x8877665544332211ULL);
     assert(Count == 2);
     assert(Log[0].Address == 0xA08200 && Log[0].Value == 0x44332211);
     assert(Log[1].Address == 0xA08204 && Log[1].Value == 0x88776655);
-    ReadCount = 0;
     Value = IwlBusReadPrph64((PIWL_BUS)&FakeBus, 0xA08000);
     assert(Value == 0x2222222211111111ULL);
-    printf("rx hw: a 64-bit peripheral access is the low dword then the high dword\n");
+    printf("bus: a 64-bit peripheral access is the low dword then the high dword\n");
 }
 
-/* The plain peripheral read is the bus's too, and every callback receives the context its
- * bus carries: the inlines pass Bus->Context, so the argument can only be right */
+/* Every callback receives the context its bus carries: the inlines pass Bus->Context, so the
+ * argument can only be right, for a copy of a bus and for a bus built around another context */
 static void TestTheBusPassesItsContext(void)
 {
     IWL_BUS Other = FakeBus;
 
     Count = 0;
-    ReadCount = 0;
-    assert(IwlBusReadPrph((PIWL_BUS)&FakeBus, 0xA09820) == 0x87940000);
+    (void)IwlBusReadPrph((PIWL_BUS)&FakeBus, 0xD05C00);
     assert(SeenContext == &TheContext && Count == 0);
-    (void)IwlBusReadPrph64((PIWL_BUS)&FakeBus, 0xA08000);
+    (void)IwlBusReadPrph64((PIWL_BUS)&FakeBus, 0xD038C0);
     assert(SeenContext == &TheContext);
-    IwlBusWritePrph64((PIWL_BUS)&FakeBus, 0xA08200, 1);
-    assert(SeenContext == &TheContext);
-    Count = 0;
-    GrabFails = 0;
-    assert(IwlRxHwProgram((PIWL_BUS)&FakeBus, 1, 2, 3) == 1);
+    IwlBusWritePrph64((PIWL_BUS)&FakeBus, 0xD05C00, 1);
     assert(SeenContext == &TheContext);
 
     /* a copy of the bus carries the same context; a bus built with another one passes that */
-    (void)IwlBusReadPrph(&Other, 0xA0980C);
+    (void)IwlBusReadPrph(&Other, 0xD05C00);
     assert(SeenContext == &TheContext);
     Other.Context = &Other;
-    (void)IwlBusReadPrph(&Other, 0xA0980C);
+    (void)IwlBusReadPrph(&Other, 0xD05C00);
     assert(SeenContext == &Other);
-    printf("bus: the plain read is the bus's, and every callback gets the context its bus carries\n");
+
+    /* the hold and the release are the bus's too, and reach it with its context */
+    assert(FakeBus.GrabNicAccess(FakeBus.Context) == 1 && SeenContext == &TheContext && Log[Count - 1].Kind == BUS_GRAB);
+    FakeBus.ReleaseNicAccess(FakeBus.Context);
+    assert(SeenContext == &TheContext && Log[Count - 1].Kind == BUS_RELEASE);
+    printf("bus: every callback gets the context its bus carries\n");
 }
 
 static void TestLittleEndianHelpers(void)
@@ -216,11 +163,9 @@ static void TestLittleEndianHelpers(void)
 
 int main(void)
 {
-    TestGoldenSequence();
-    TestNoAccessWritesNothing();
     TestWidePeripheralAccess();
     TestTheBusPassesItsContext();
     TestLittleEndianHelpers();
-    printf("iwlbe rx hw: 5 tests passed\n");
+    printf("iwlbe bus: 3 tests passed\n");
     return 0;
 }

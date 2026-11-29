@@ -5,10 +5,10 @@
 
 set(IWLBE_DIR ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/iwlbe)
 
-add_executable(iwlbe_rxhw t_rxhw.c)
-target_include_directories(iwlbe_rxhw PRIVATE ${IWLBE_DIR})
-target_compile_options(iwlbe_rxhw PRIVATE -Wall -Wextra)
-add_test(NAME iwlbe.rxhw COMMAND iwlbe_rxhw)
+add_executable(iwlbe_bus t_bus.c)
+target_include_directories(iwlbe_bus PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_bus PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.bus COMMAND iwlbe_bus)
 
 add_executable(iwlbe_ctxt t_ctxt.c)
 target_include_directories(iwlbe_ctxt PRIVATE ${IWLBE_DIR})
@@ -24,8 +24,8 @@ target_compile_definitions(iwlbe_fwparse PRIVATE
 target_compile_options(iwlbe_fwparse PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.fwparse COMMAND iwlbe_fwparse)
 
-# the driver's register callbacks are reached only through the bus: the fake bus above
-# ignores its context and cannot see a direct call with the wrong one
+# the driver's register callbacks are reached only through the bus: the fake bus of iwlbe.bus
+# checks the context but cannot see a direct call elsewhere in the driver
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME iwlbe.bus_glue
