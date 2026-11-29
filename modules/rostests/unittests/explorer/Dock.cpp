@@ -14,6 +14,7 @@
 #include "experience.h"
 #include "liberdock.h"
 #include "libershell.h"
+#include "liberdesign.h"
 
 static void CheckRect(const RECT &rc, LONG l, LONG t, LONG r, LONG b, const char *what)
 {
@@ -638,6 +639,134 @@ static void TestStartPins()
     }
 }
 
+static void TestStartGrid()
+{
+    ok(LIBER_START_COLUMNS_MIN == LIBER_DESIGN_START_COLUMNS_MIN && LIBER_START_COLUMNS_MAX == LIBER_DESIGN_START_COLUMNS_MAX &&
+       LIBER_START_COLUMNS_DEFAULT == LIBER_DESIGN_START_COLUMNS_DEFAULT,
+       "Explorer and Settings agree on the columns\n");
+    ok(LIBER_START_ROWS_MIN == LIBER_DESIGN_START_ROWS_MIN && LIBER_START_ROWS_MAX == LIBER_DESIGN_START_ROWS_MAX &&
+       LIBER_START_ROWS_DEFAULT == LIBER_DESIGN_START_ROWS_DEFAULT,
+       "Explorer and Settings agree on the rows\n");
+    ok(LIBER_START_STYLE_LIBER == LIBER_DESIGN_START_LIBER && LIBER_START_STYLE_CLASSIC == LIBER_DESIGN_START_CLASSIC,
+       "Explorer and Settings agree on the styles\n");
+
+    ok(LiberStart_GridWidth(LIBER_START_COLUMNS_DEFAULT) == 660, "the default grid keeps the 660 width, got %d\n",
+       LiberStart_GridWidth(LIBER_START_COLUMNS_DEFAULT));
+    ok(LiberStart_GridWidth(4) == 660 - 2 * LIBER_START_TILE_PITCH && LiberStart_GridWidth(8) == 660 + 2 * LIBER_START_TILE_PITCH,
+       "each column adds one tile pitch: %d %d\n", LiberStart_GridWidth(4), LiberStart_GridWidth(8));
+    for (UINT columns = LIBER_START_COLUMNS_MIN; columns < LIBER_START_COLUMNS_MAX; columns++)
+    {
+        int tile = (LiberStart_GridWidth(columns) - 64 - (int)(columns - 1) * LIBER_START_GAP) / (int)columns;
+        ok(tile >= 96 && tile <= 99, "%u columns give %d dip tiles\n", columns, tile);
+        ok(LiberStart_GridWidth(columns + 1) > LiberStart_GridWidth(columns), "%u columns are narrower than %u\n",
+           columns, columns + 1);
+    }
+
+    ok(LiberStart_RecentRows(LIBER_START_ROWS_DEFAULT) == LIBER_START_RECENT_ROWS,
+       "the default grid keeps three recommended rows, got %u\n", LiberStart_RecentRows(LIBER_START_ROWS_DEFAULT));
+    ok(LiberStart_RecentRows(2) == 3, "two rows keep three recommended rows, got %u\n", LiberStart_RecentRows(2));
+    ok(LiberStart_RecentRows(4) == 1, "four rows leave one recommended row, got %u\n", LiberStart_RecentRows(4));
+    ok(LiberStart_RecentRows(5) == 0, "five rows leave no room for recommendations, got %u\n",
+       LiberStart_RecentRows(5));
+    for (UINT rows = LIBER_START_ROWS_MIN; rows <= LIBER_START_ROWS_MAX; rows++)
+    {
+        UINT recent = LiberStart_RecentRows(rows);
+        int height = (int)rows * (LIBER_START_TILE_H + LIBER_START_GAP) + (recent ? LIBER_START_RECENT_HEAD : 0) +
+                     (int)recent * (LIBER_START_ROW_H + LIBER_START_GAP);
+        ok(height <= LIBER_START_ROWS_DEFAULT * (LIBER_START_TILE_H + LIBER_START_GAP) + LIBER_START_RECENT_HEAD +
+                         LIBER_START_RECENT_ROWS * (LIBER_START_ROW_H + LIBER_START_GAP),
+           "%u rows stay within the default height: %d\n", rows, height);
+    }
+
+    ok(LiberStart_TileSlot(0, 6, FALSE) == 0 && LiberStart_TileSlot(5, 6, FALSE) == 5 &&
+       LiberStart_TileSlot(13, 6, FALSE) == 13,
+       "left to right keeps the order\n");
+    ok(LiberStart_TileSlot(0, 6, TRUE) == 5 && LiberStart_TileSlot(5, 6, TRUE) == 0, "right to left mirrors a row\n");
+    ok(LiberStart_TileSlot(6, 6, TRUE) == 11 && LiberStart_TileSlot(13, 6, TRUE) == 16,
+       "right to left stays in the same row\n");
+    ok(LiberStart_TileSlot(0, 1, TRUE) == 0 && LiberStart_TileSlot(7, 1, TRUE) == 7, "a list is not mirrored\n");
+    for (UINT columns = LIBER_START_COLUMNS_MIN; columns <= LIBER_START_COLUMNS_MAX; columns++)
+    {
+        UINT count = columns * LIBER_START_ROWS_MAX;
+        BOOL bijective = TRUE;
+        for (UINT i = 0; i < count; i++)
+        {
+            UINT slot = LiberStart_TileSlot(i, columns, TRUE);
+            if (slot >= count || LiberStart_TileSlot(slot, columns, TRUE) != i || slot / columns != i / columns)
+                bijective = FALSE;
+        }
+        ok(bijective, "%u columns: mirroring maps each tile to one cell of its row\n", columns);
+    }
+
+    ok(LiberStart_ScrollOffset(0, 100, 8, 40, 1) == 8, "an 8x5 grid scrolls by eight\n");
+    ok(LiberStart_ScrollOffset(56, 100, 8, 40, 1) == 64 && LiberStart_ScrollOffset(64, 100, 8, 40, 1) == 64,
+       "an 8x5 grid stops on the last full page\n");
+    ok(LiberStart_ScrollOffset(0, 8, 4, 8, 1) == 0, "a full 4x2 grid does not scroll\n");
+    ok(LiberStart_ScrollOffset(0, 9, 4, 8, 1) == 4, "a ninth pin scrolls a 4x2 grid by a row\n");
+    ok(LiberStart_ScrollOffset(48, 50, 8, 40, 0) == 16, "a stale offset is clamped to the last page, got %u\n",
+       LiberStart_ScrollOffset(48, 50, 8, 40, 0));
+    ok(LiberStart_ScrollOffset(12, 10, 6, 18, 0) == 0, "an offset is dropped when everything fits\n");
+    ok(LiberStart_ScrollOffset(0, 30, 1, 10, 3) == 3 && LiberStart_ScrollOffset(18, 30, 1, 10, 3) == 20,
+       "the classic list scrolls by three rows and stops at the end\n");
+
+    ok(LiberExperience_RangeValue(4, 4, 8, 6) == 4 && LiberExperience_RangeValue(8, 4, 8, 6) == 8,
+       "the bounds are accepted\n");
+    ok(LiberExperience_RangeValue(3, 4, 8, 6) == 6 && LiberExperience_RangeValue(9, 4, 8, 6) == 6 &&
+       LiberExperience_RangeValue(0xFFFFFFFF, 4, 8, 6) == 6,
+       "values outside the range mean the default\n");
+}
+
+static void TestStartDesignValues()
+{
+    static const LPCWSTR Names[] = { L"StartColumns", L"StartRows", L"StartStyle" };
+    DWORD saved[_countof(Names)], value;
+    BOOL had[_countof(Names)];
+    UINT columns = 0, rows = 0;
+    HKEY key;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &key,
+                        NULL) != ERROR_SUCCESS)
+    {
+        skip("cannot open the design key\n");
+        return;
+    }
+    for (UINT i = 0; i < _countof(Names); i++)
+    {
+        DWORD size = sizeof(saved[i]);
+        had[i] = RegQueryValueExW(key, Names[i], NULL, NULL, (BYTE *)&saved[i], &size) == ERROR_SUCCESS;
+        RegDeleteValueW(key, Names[i]);
+    }
+
+    LiberExperience_StartGrid(&columns, &rows);
+    ok(columns == 6 && rows == 3, "the default grid is 6x3, got %ux%u\n", columns, rows);
+    ok(LiberExperience_StartStyle() == LIBER_START_STYLE_LIBER, "the Liber Start menu by default\n");
+    value = 8;
+    RegSetValueExW(key, L"StartColumns", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
+    value = 5;
+    RegSetValueExW(key, L"StartRows", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
+    value = LIBER_START_STYLE_CLASSIC;
+    RegSetValueExW(key, L"StartStyle", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
+    LiberExperience_StartGrid(&columns, &rows);
+    ok(columns == 8 && rows == 5, "the stored grid is read, got %ux%u\n", columns, rows);
+    ok(LiberExperience_StartStyle() == LIBER_START_STYLE_CLASSIC, "the classic Start menu is read\n");
+    value = 2;
+    RegSetValueExW(key, L"StartColumns", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
+    value = 9;
+    RegSetValueExW(key, L"StartRows", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
+    RegSetValueExW(key, L"StartStyle", 0, REG_DWORD, (BYTE *)&value, sizeof(value));
+    LiberExperience_StartGrid(&columns, &rows);
+    ok(columns == 6 && rows == 3, "an unknown grid means the default, got %ux%u\n", columns, rows);
+    ok(LiberExperience_StartStyle() == LIBER_START_STYLE_LIBER, "an unknown style means the Liber Start menu\n");
+
+    for (UINT i = 0; i < _countof(Names); i++)
+    {
+        RegDeleteValueW(key, Names[i]);
+        if (had[i])
+            RegSetValueExW(key, Names[i], 0, REG_DWORD, (BYTE *)&saved[i], sizeof(saved[i]));
+    }
+    RegCloseKey(key);
+}
+
 static void TestRecentHelpers()
 {
     SYSTEMTIME now = { 2026, 11, 5, 27, 11, 20, 0, 0 }, then = now;
@@ -1081,4 +1210,6 @@ START_TEST(Dock)
     TestStartPins();
     TestTaskWindows();
     TestExperience();
+    TestStartGrid();
+    TestStartDesignValues();
 }

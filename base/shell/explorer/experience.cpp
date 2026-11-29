@@ -6,6 +6,7 @@
  */
 
 #include <windows.h>
+#include <assert.h>
 #include <math.h>
 
 #include "experience.h"
@@ -78,6 +79,32 @@ UINT LiberExperience_Placement(VOID)
     if (ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"TrayPosition", 0) == 1)
         placement |= LIBER_PLACEMENT_TRAY_START;
     return placement;
+}
+
+UINT LiberExperience_RangeValue(DWORD value, UINT minimum, UINT maximum, UINT fallback)
+{
+    assert(minimum <= fallback && fallback <= maximum);
+    return value >= minimum && value <= maximum ? (UINT)value : fallback;
+}
+
+VOID LiberExperience_StartGrid(UINT *pColumns, UINT *pRows)
+{
+    assert(pColumns && pRows);
+    *pColumns = LiberExperience_RangeValue(ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"StartColumns",
+                                                     LIBER_START_COLUMNS_DEFAULT),
+                                           LIBER_START_COLUMNS_MIN, LIBER_START_COLUMNS_MAX,
+                                           LIBER_START_COLUMNS_DEFAULT);
+    *pRows = LiberExperience_RangeValue(ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"StartRows",
+                                                  LIBER_START_ROWS_DEFAULT),
+                                        LIBER_START_ROWS_MIN, LIBER_START_ROWS_MAX, LIBER_START_ROWS_DEFAULT);
+}
+
+DWORD LiberExperience_StartStyle(VOID)
+{
+    return ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"StartStyle", LIBER_START_STYLE_LIBER) ==
+                   LIBER_START_STYLE_CLASSIC
+               ? LIBER_START_STYLE_CLASSIC
+               : LIBER_START_STYLE_LIBER;
 }
 
 DWORD LiberExperience_Accent(VOID)

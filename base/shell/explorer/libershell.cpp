@@ -595,6 +595,33 @@ UINT LiberStart_ScrollOffset(UINT offset, UINT count, UINT columns, UINT visible
     return offset > last ? last : offset;
 }
 
+int LiberStart_GridWidth(UINT columns)
+{
+    ATLASSERT(columns >= LIBER_START_COLUMNS_MIN && columns <= LIBER_START_COLUMNS_MAX);
+    return LIBER_START_WIDTH + ((int)columns - LIBER_START_COLUMNS_DEFAULT) * LIBER_START_TILE_PITCH;
+}
+
+UINT LiberStart_RecentRows(UINT rows)
+{
+    const int tileRow = LIBER_START_TILE_H + LIBER_START_GAP, recentRow = LIBER_START_ROW_H + LIBER_START_GAP;
+    int left = LIBER_START_ROWS_DEFAULT * tileRow + LIBER_START_RECENT_HEAD + LIBER_START_RECENT_ROWS * recentRow -
+               (int)rows * tileRow;
+
+    ATLASSERT(rows >= LIBER_START_ROWS_MIN && rows <= LIBER_START_ROWS_MAX);
+    if (left < LIBER_START_RECENT_HEAD + recentRow)
+        return 0;
+    return min((UINT)LIBER_START_RECENT_ROWS, (UINT)((left - LIBER_START_RECENT_HEAD) / recentRow));
+}
+
+UINT LiberStart_TileSlot(UINT index, UINT columns, BOOL rtl)
+{
+    UINT column;
+
+    ATLASSERT(columns > 0);
+    column = index % columns;
+    return index - column + (rtl ? columns - 1 - column : column);
+}
+
 UINT LiberStart_LoadRecentFiles(LIBER_RECENT_FILE *pFiles, UINT cMax)
 {
     WCHAR szDir[MAX_PATH], szPattern[MAX_PATH];

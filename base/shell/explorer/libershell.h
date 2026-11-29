@@ -65,16 +65,17 @@ private:
 class CLiberSectionHead : public LiberUI::Panel
 {
 public:
-    CLiberSectionHead(LPCWSTR title, LPCWSTR action, UINT actionId, LiberUI::IControlListener *listener)
+    CLiberSectionHead(LPCWSTR title, LPCWSTR action, UINT actionId, LiberUI::IControlListener *listener,
+                      BOOL rtl = FALSE)
     {
         m_Title = new LiberUI::Label(title, LIBER_TYPE_BODY_STRONG, LIBER_COLOR_TEXT1,
-                                     LiberUI::TextLeft | LiberUI::TextMiddle);
+                                     (rtl ? LiberUI::TextRight : LiberUI::TextLeft) | LiberUI::TextMiddle);
         m_Title->SetAlign(LiberUI::Align::Stretch, LiberUI::Align::Center);
         m_Action = new CLiberPillButton(action);
         m_Action->SetId(actionId);
         m_Action->SetListener(listener);
-        m_Action->SetAlign(LiberUI::Align::End, LiberUI::Align::Center);
-        Thickness pad = { 12, 0, 0, 0 };
+        m_Action->SetAlign(rtl ? LiberUI::Align::Start : LiberUI::Align::End, LiberUI::Align::Center);
+        Thickness pad = { rtl ? 0 : 12, 0, rtl ? 12 : 0, 0 };
         SetPadding(pad);
         SetSize(-1, 24);
         AddChild(m_Title);
@@ -241,6 +242,18 @@ BOOL LiberStart_SystemApp(UINT index, LPWSTR pszPath, UINT cchPath, LPCWSTR *pps
 UINT LiberStart_LoadRecentFiles(LIBER_RECENT_FILE *pFiles, UINT cMax);
 VOID LiberStart_FormatWhen(const SYSTEMTIME *pNow, const SYSTEMTIME *pThen, LPWSTR pszText, UINT cchText);
 UINT LiberStart_ScrollOffset(UINT offset, UINT count, UINT columns, UINT visible, int rows);
+
+#define LIBER_START_WIDTH       660
+#define LIBER_START_TILE_H      88
+#define LIBER_START_TILE_PITCH  98
+#define LIBER_START_GAP         2
+#define LIBER_START_ROW_H       56
+#define LIBER_START_RECENT_ROWS 3
+#define LIBER_START_RECENT_HEAD 46
+
+int LiberStart_GridWidth(UINT columns);
+UINT LiberStart_RecentRows(UINT rows);
+UINT LiberStart_TileSlot(UINT index, UINT columns, BOOL rtl);
 
 VOID LiberControlCenter_Toggle(IN const RECT *prcAnchor);
 BOOL LiberControlCenter_IsOpen(VOID);
