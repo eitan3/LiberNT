@@ -1871,6 +1871,167 @@ IwlCommandVersionMatches(
     return TRUE;
 }
 
+/* The UMAC and the two LMAC error tables at the addresses ALIVE reported (IwlNoteAliveErrorTables),
+ * IWL_ERR_TABLE_WORDS words each, read as the reference reads device memory (pcie/trans.c
+ * iwl_trans_pcie_read_mem: HBUS_TARG_MEM_RADDR, then HBUS_TARG_MEM_RDAT) under one NIC-access hold
+ * through the bus (iwlbe.bus_glue); a table with no address reads as all zeros.  FALSE when NIC
+ * access was not granted: the words stay as the caller had them */
+static
+BOOLEAN
+IwlReadFwErrorTables(
+    _In_ PIWL_ADAPTER Adapter,
+    _Out_writes_(IWL_ERR_TABLE_WORDS) ULONG *Umac,
+    _Out_writes_(IWL_ERR_TABLE_WORDS) ULONG *Lmac1,
+    _Out_writes_(IWL_ERR_TABLE_WORDS) ULONG *Lmac2)
+{
+    ULONG Addresses[3], i, w;
+    IWL_BUS Bus;
+
+    RtlZeroMemory(Umac, IWL_ERR_TABLE_WORDS * sizeof(ULONG));
+    RtlZeroMemory(Lmac1, IWL_ERR_TABLE_WORDS * sizeof(ULONG));
+    RtlZeroMemory(Lmac2, IWL_ERR_TABLE_WORDS * sizeof(ULONG));
+    Addresses[0] = Adapter->ErrorTableUmac;
+    Addresses[1] = Adapter->ErrorTableLmac[0];
+    Addresses[2] = Adapter->ErrorTableLmac[1];
+    IwlAdapterBus(&Bus, Adapter);
+    if (!Bus.GrabNicAccess(Bus.Context))
+        return FALSE;
+    for (i = 0; i < RTL_NUMBER_OF(Addresses); i++)
+    {
+        if (!Addresses[i])
+            continue;
+        for (w = 0; w < IWL_ERR_TABLE_WORDS; w++)
+        {
+            IwlWrite32(Adapter, HBUS_TARG_MEM_RADDR, Addresses[i] + 4 * w);
+            if (i == 0)
+                Umac[w] = IwlRead32(Adapter, HBUS_TARG_MEM_RDAT);
+            else if (i == 1)
+                Lmac1[w] = IwlRead32(Adapter, HBUS_TARG_MEM_RDAT);
+            else
+                Lmac2[w] = IwlRead32(Adapter, HBUS_TARG_MEM_RDAT);
+        }
+    }
+    Bus.ReleaseNicAccess(Bus.Context);
+    return TRUE;
+}
+
+/* One line of an error table as the timeout and the error path log it: the name, the address, the
+ * count of nonzero words and, when the count is not zero, the words themselves (a table of zeros
+ * is one the firmware never wrote); an address of 0 is a table none reported */
+static
+VOID
+IwlAppendFwErrorTable(
+    _In_ PCSTR Prefix,
+    _In_ PCSTR Name,
+    _In_ ULONG Address,
+    _In_reads_(IWL_ERR_TABLE_WORDS) const ULONG *Words)
+{
+    CHAR Text[384];
+    ULONG Length = 0, w, Nonzero = 0;
+
+    IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: ");
+    IwlAppendText(Text, sizeof(Text), &Length, Prefix);
+    IwlAppendText(Text, sizeof(Text), &Length, " ");
+    IwlAppendText(Text, sizeof(Text), &Length, Name);
+    if (!Address)
+    {
+        IwlAppendText(Text, sizeof(Text), &Length, ": none reported\n");
+        DPRINT1("%s", Text);
+        return;
+    }
+    IwlAppendText(Text, sizeof(Text), &Length, " @0x");
+    IwlAppendHex(Text, sizeof(Text), &Length, Address, 8);
+    for (w = 0; w < IWL_ERR_TABLE_WORDS; w++)
+        if (Words[w])
+            Nonzero++;
+    IwlAppendText(Text, sizeof(Text), &Length, ": nonzero ");
+    IwlAppendDec(Text, sizeof(Text), &Length, Nonzero);
+    IwlAppendText(Text, sizeof(Text), &Length, " of ");
+    IwlAppendDec(Text, sizeof(Text), &Length, IWL_ERR_TABLE_WORDS);
+    if (Nonzero)
+    {
+        IwlAppendText(Text, sizeof(Text), &Length, ":");
+        for (w = 0; w < IWL_ERR_TABLE_WORDS; w++)
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, " ");
+            IwlAppendHex(Text, sizeof(Text), &Length, Words[w], 8);
+        }
+    }
+    DPRINT1("%s\n", Text);
+}
+
+/* The firmware marked dead: every later command is refused (IwlSendCommand) and the waiter of the
+ * one in flight and the notification wait are released; the mark stays until a reset reloads the
+ * firmware (IwlKickFirmware clears it).  A dead firmware gets no command, as the reference's
+ * transport sends none once STATUS_TRANS_DEAD is set (pcie/trans.c iwl_trans_pcie_send_cmd) */
+static
+VOID
+IwlMarkFirmwareDead(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    if (Adapter->FirmwareDead)
+        return;
+    Adapter->FirmwareDead = TRUE;
+    Adapter->Loading = FALSE;
+    KeSetEvent(&Adapter->CommandDone, IO_NETWORK_INCREMENT, FALSE);
+    KeSetEvent(&Adapter->NotifEvent, IO_NETWORK_INCREMENT, FALSE);
+}
+
+/* A written error table: the firmware asserted (iwlerr.h IwlFwAssertDecode).  One line names the
+ * assert as the reference's dump names it (fw/dump.c:126-131, :193-198: the UMAC's error id and
+ * its last host command, the LMAC's error id), then the firmware is marked dead (IwlMarkFirmwareDead);
+ * the reset after an assert is not this driver's yet */
+static
+VOID
+IwlFirmwareAsserted(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ const IWL_FW_ASSERT *Assert,
+    _In_ PCSTR Reason)
+{
+    CHAR Text[384];
+    ULONG Length = 0;
+
+    if (Adapter->FirmwareDead)
+        return;
+
+    IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: firmware asserted, ");
+    if (Assert->UmacValid)
+    {
+        IwlAppendText(Text, sizeof(Text), &Length, Assert->UmacName);
+        IwlAppendText(Text, sizeof(Text), &Length, " (umac id 0x");
+        IwlAppendHex(Text, sizeof(Text), &Length, Assert->UmacId, 8);
+        IwlAppendText(Text, sizeof(Text), &Length, ", valid ");
+        IwlAppendDec(Text, sizeof(Text), &Length, Assert->UmacValid);
+        if (Assert->UmacCmdHeader)
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, ", last cmd ");
+            IwlAppendHex(Text, sizeof(Text), &Length, IwlFwErrCmdGroup(Assert->UmacCmdHeader), 2);
+            IwlAppendText(Text, sizeof(Text), &Length, ":");
+            IwlAppendHex(Text, sizeof(Text), &Length, IwlFwErrCmdId(Assert->UmacCmdHeader), 2);
+            IwlAppendText(Text, sizeof(Text), &Length, " seq 0x");
+            IwlAppendHex(Text, sizeof(Text), &Length, IwlFwErrCmdSequence(Assert->UmacCmdHeader), 4);
+        }
+        IwlAppendText(Text, sizeof(Text), &Length, ")");
+    }
+    if (Assert->LmacValid)
+    {
+        IwlAppendText(Text, sizeof(Text), &Length, Assert->UmacValid ? "; lmac1 " : "");
+        IwlAppendText(Text, sizeof(Text), &Length, Assert->LmacName);
+        IwlAppendText(Text, sizeof(Text), &Length, Assert->UmacValid ? " (id 0x" : " (lmac1 id 0x");
+        IwlAppendHex(Text, sizeof(Text), &Length, Assert->LmacId, 8);
+        IwlAppendText(Text, sizeof(Text), &Length, ", valid ");
+        IwlAppendDec(Text, sizeof(Text), &Length, Assert->LmacValid);
+        IwlAppendText(Text, sizeof(Text), &Length, ")");
+    }
+    if (!Assert->UmacValid && !Assert->LmacValid)
+        IwlAppendText(Text, sizeof(Text), &Length, "an error table written");
+    IwlAppendText(Text, sizeof(Text), &Length, "; the adapter stops until reset (");
+    IwlAppendText(Text, sizeof(Text), &Length, Reason);
+    IwlAppendText(Text, sizeof(Text), &Length, ")\n");
+    DPRINT1("%s", Text);
+    IwlMarkFirmwareDead(Adapter);
+}
+
 /* At the timeout of a command (IwlSendCommand), the state right then, in the waiter's thread: the
  * two MSI-X cause registers raw (a read acknowledges nothing), CSR_INT, the cause sets the service
  * routine took since the kick (isr-seen, the load line's word), the receive status word with the
@@ -1878,17 +2039,18 @@ IwlCommandVersionMatches(
  * log's count since the kick and the used entry at the read cursor; then the UMAC and LMAC 1 error
  * tables at the addresses ALIVE reported (IwlNoteAliveErrorTables), each with its count of nonzero
  * words and, when the count is not zero, the words themselves (a table of zeros is one the firmware
- * never wrote), read as IwlLogFwErrorTables reads them */
+ * never wrote), read as IwlReadFwErrorTables reads them.  Returns TRUE when a table was written:
+ * the firmware asserted while the command was in flight, and the driver marks it dead */
 static
-VOID
+BOOLEAN
 IwlLogCommandTimeout(
     _In_ PIWL_ADAPTER Adapter)
 {
     static const PCSTR Names[2] = { "umac", "lmac1" };
-    CHAR Text[384];
-    ULONG Addresses[2], Words[IWL_ERR_TABLE_WORDS];
-    ULONG i, w, Length, Nonzero, Closed, Read, Pending, Used0 = 0;
-    IWL_BUS Bus;
+    ULONG Umac[IWL_ERR_TABLE_WORDS], Lmac1[IWL_ERR_TABLE_WORDS], Lmac2[IWL_ERR_TABLE_WORDS];
+    ULONG Addresses[2], Closed, Read, Pending, Used0 = 0;
+    IWL_FW_ASSERT Assert;
+    BOOLEAN Asserted;
 
     Closed = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
     Read = Adapter->RxRead;
@@ -1906,50 +2068,15 @@ IwlLogCommandTimeout(
 
     Addresses[0] = Adapter->ErrorTableUmac;
     Addresses[1] = Adapter->ErrorTableLmac[0];
-    IwlAdapterBus(&Bus, Adapter);
-    for (i = 0; i < RTL_NUMBER_OF(Addresses); i++)
-    {
-        Length = 0;
-        IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: cmd timeout err table ");
-        IwlAppendText(Text, sizeof(Text), &Length, Names[i]);
-        if (!Addresses[i])
-        {
-            IwlAppendText(Text, sizeof(Text), &Length, ": none reported\n");
-            DPRINT1("%s", Text);
-            continue;
-        }
-        IwlAppendText(Text, sizeof(Text), &Length, " @0x");
-        IwlAppendHex(Text, sizeof(Text), &Length, Addresses[i], 8);
-        if (!Bus.GrabNicAccess(Bus.Context))
-        {
-            IwlAppendText(Text, sizeof(Text), &Length, ": NIC access not granted\n");
-            DPRINT1("%s", Text);
-            continue;
-        }
-        Nonzero = 0;
-        for (w = 0; w < IWL_ERR_TABLE_WORDS; w++)
-        {
-            IwlWrite32(Adapter, HBUS_TARG_MEM_RADDR, Addresses[i] + 4 * w);
-            Words[w] = IwlRead32(Adapter, HBUS_TARG_MEM_RDAT);
-            if (Words[w])
-                Nonzero++;
-        }
-        Bus.ReleaseNicAccess(Bus.Context);
-        IwlAppendText(Text, sizeof(Text), &Length, ": nonzero ");
-        IwlAppendDec(Text, sizeof(Text), &Length, Nonzero);
-        IwlAppendText(Text, sizeof(Text), &Length, " of ");
-        IwlAppendDec(Text, sizeof(Text), &Length, IWL_ERR_TABLE_WORDS);
-        if (Nonzero)
-        {
-            IwlAppendText(Text, sizeof(Text), &Length, ":");
-            for (w = 0; w < IWL_ERR_TABLE_WORDS; w++)
-            {
-                IwlAppendText(Text, sizeof(Text), &Length, " ");
-                IwlAppendHex(Text, sizeof(Text), &Length, Words[w], 8);
-            }
-        }
-        DPRINT1("%s\n", Text);
-    }
+    if (!IwlReadFwErrorTables(Adapter, Umac, Lmac1, Lmac2))
+        DPRINT1("IWLBE: cmd timeout err table: NIC access not granted\n");
+    IwlAppendFwErrorTable("cmd timeout err table", Names[0], Addresses[0], Umac);
+    IwlAppendFwErrorTable("cmd timeout err table", Names[1], Addresses[1], Lmac1);
+
+    Asserted = IwlFwAssertDecode(Umac, IWL_ERR_TABLE_WORDS, Lmac1, IWL_ERR_TABLE_WORDS, &Assert) != 0;
+    if (Asserted)
+        IwlFirmwareAsserted(Adapter, &Assert, "command timeout");
+    return Asserted;
 }
 
 NTSTATUS
@@ -2039,9 +2166,9 @@ IwlSendCommand(
     }
     else if (InterlockedExchange(&Adapter->CommandWaiting, 0) != 0 || Status == STATUS_TIMEOUT)
     {
-        DPRINT1("IWLBE: command %02x:%02x timed out\n", Group, Command);
-        IwlLogCommandTimeout(Adapter);
-        Status = STATUS_IO_TIMEOUT;
+        /* the header's group and id, as the `cmd sent` line of the same command has them */
+        DPRINT1("IWLBE: command %02x:%02x timed out\n", Buffer[1], Buffer[0]);
+        Status = IwlLogCommandTimeout(Adapter) ? STATUS_DEVICE_HARDWARE_ERROR : STATUS_IO_TIMEOUT;
     }
     else
     {
@@ -2866,21 +2993,29 @@ IwlReportError(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG Causes)
 {
+    ULONG Umac[IWL_ERR_TABLE_WORDS], Lmac1[IWL_ERR_TABLE_WORDS], Lmac2[IWL_ERR_TABLE_WORDS];
+    IWL_FW_ASSERT Assert;
+
     if (Adapter->FirmwareDead)
         return;
 
-    Adapter->FirmwareDead = TRUE;
-    Adapter->Loading = FALSE;
     DPRINT1("IWLBE: firmware error, causes 0x%08lx GP_CNTRL 0x%08lx\n",
             Causes, IwlRead32(Adapter, CSR_GP_CNTRL));
     /* the receive engine's configuration as the error left it (IwlLogRfhRegs), before the tables */
     IwlLogRfhRegs(Adapter, "error");
     /* the ALIVE of this pass may be delivered and not yet read by the waiter: its addresses first */
     IwlNoteAliveErrorTables(Adapter);
+    if (!IwlReadFwErrorTables(Adapter, Umac, Lmac1, Lmac2))
+        DPRINT1("IWLBE: fw err table: NIC access not granted\n");
+    IwlAppendFwErrorTable("fw err table", "umac", Adapter->ErrorTableUmac, Umac);
+    IwlAppendFwErrorTable("fw err table", "lmac1", Adapter->ErrorTableLmac[0], Lmac1);
+    IwlAppendFwErrorTable("fw err table", "lmac2", Adapter->ErrorTableLmac[1], Lmac2);
     IwlLogFwErrorTables(Adapter);
     IwlLogBootState(Adapter, "error");
-    KeSetEvent(&Adapter->CommandDone, IO_NETWORK_INCREMENT, FALSE);
-    KeSetEvent(&Adapter->NotifEvent, IO_NETWORK_INCREMENT, FALSE);
+    if (IwlFwAssertDecode(Umac, IWL_ERR_TABLE_WORDS, Lmac1, IWL_ERR_TABLE_WORDS, &Assert))
+        IwlFirmwareAsserted(Adapter, &Assert, "error interrupt");
+    else
+        IwlMarkFirmwareDead(Adapter);
 }
 
 /* The error-table addresses of the ALIVE notification last delivered (iwlhw.h
@@ -2905,14 +3040,12 @@ IwlNoteAliveErrorTables(
             Adapter->Fw.RcmErrorTable[1]);
 }
 
-/* The firmware's error tables, raw: the UMAC and LMAC tables at the addresses ALIVE reported
- * (IWL_ERR_TABLE_WORDS words each; their layouts are the reference's fw/error-dump.h, which the
- * pinned tree carries as linux-drivers_net_wireless_intel_iwlwifi_fw_error-dump.h, so no field is
- * named here), then the TCM 1 and 2 and RCM 1 and 2 tables the image declares (iwlhw.h
- * IWL_TLV_TYPE_REGIONS, IWL_ERR_TABLE_TCM_WORDS words each, the layouts cited there), and the
- * IML/ROM dump of the reference (fw/dump.c:296-322, family 22000 and later: UMAG_SB_CPU_2_STATUS
- * the error/state, UMAG_SB_CPU_1_STATUS data1, SB_MODIFY_CFG_FLAG as WFPM_AUTH_KEY_0, each through
- * the UMAC offset).  Read as the reference reads device memory (pcie/trans.c
+/* The TCM 1 and 2 and RCM 1 and 2 tables the image declares, raw (iwlhw.h IWL_TLV_TYPE_REGIONS,
+ * IWL_ERR_TABLE_TCM_WORDS words each, the layouts cited there), and the IML/ROM dump of the
+ * reference (fw/dump.c:296-322, family 22000 and later: UMAG_SB_CPU_2_STATUS the error/state,
+ * UMAG_SB_CPU_1_STATUS data1, SB_MODIFY_CFG_FLAG as WFPM_AUTH_KEY_0, each through the UMAC
+ * offset); the UMAC and LMAC tables are read and logged by the callers (IwlReadFwErrorTables,
+ * IwlAppendFwErrorTable).  Read as the reference reads device memory (pcie/trans.c
  * iwl_trans_pcie_read_mem: HBUS_TARG_MEM_RADDR, then HBUS_TARG_MEM_RDAT) under one NIC-access
  * hold through the bus (iwlbe.bus_glue). */
 static
@@ -2920,22 +3053,16 @@ VOID
 IwlLogFwErrorTables(
     _In_ PIWL_ADAPTER Adapter)
 {
-    static const PCSTR Names[7] = { "umac", "lmac1", "lmac2", "tcm1", "tcm2", "rcm1", "rcm2" };
-    static const ULONG Words[7] = { IWL_ERR_TABLE_WORDS, IWL_ERR_TABLE_WORDS, IWL_ERR_TABLE_WORDS,
-                                    IWL_ERR_TABLE_TCM_WORDS, IWL_ERR_TABLE_TCM_WORDS,
-                                    IWL_ERR_TABLE_TCM_WORDS, IWL_ERR_TABLE_TCM_WORDS };
-    ULONG Addresses[7], i, w, Length, Value;
+    static const PCSTR Names[4] = { "tcm1", "tcm2", "rcm1", "rcm2" };
+    ULONG Addresses[4], i, w, Length, Value;
     ULONG Error = 0xA5A5A5A5, Data1 = 0xA5A5A5A5, Auth0 = 0xA5A5A5A5;
     CHAR Text[384];
     IWL_BUS Bus;
 
-    Addresses[0] = Adapter->ErrorTableUmac;
-    Addresses[1] = Adapter->ErrorTableLmac[0];
-    Addresses[2] = Adapter->ErrorTableLmac[1];
-    Addresses[3] = Adapter->Fw.TcmErrorTable[0];
-    Addresses[4] = Adapter->Fw.TcmErrorTable[1];
-    Addresses[5] = Adapter->Fw.RcmErrorTable[0];
-    Addresses[6] = Adapter->Fw.RcmErrorTable[1];
+    Addresses[0] = Adapter->Fw.TcmErrorTable[0];
+    Addresses[1] = Adapter->Fw.TcmErrorTable[1];
+    Addresses[2] = Adapter->Fw.RcmErrorTable[0];
+    Addresses[3] = Adapter->Fw.RcmErrorTable[1];;
     IwlAdapterBus(&Bus, Adapter);
     for (i = 0; i < RTL_NUMBER_OF(Addresses); i++)
     {
@@ -2953,7 +3080,7 @@ IwlLogFwErrorTables(
         IwlAppendText(Text, sizeof(Text), &Length, ":");
         if (Bus.GrabNicAccess(Bus.Context))
         {
-            for (w = 0; w < Words[i]; w++)
+            for (w = 0; w < IWL_ERR_TABLE_TCM_WORDS; w++)
             {
                 IwlWrite32(Adapter, HBUS_TARG_MEM_RADDR, Addresses[i] + 4 * w);
                 Value = IwlRead32(Adapter, HBUS_TARG_MEM_RDAT);
