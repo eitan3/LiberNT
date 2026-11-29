@@ -15,6 +15,13 @@ target_include_directories(iwlbe_ctxt PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_ctxt PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.ctxt COMMAND iwlbe_ctxt)
 
+# the interrupt-cause table's reader on a plain table (iwlict.h): a cause and its zero terminator,
+# several entries, the saved index, the wrap-around, the all-ones word, the bits against CSR_INT
+add_executable(iwlbe_ict t_ict.c)
+target_include_directories(iwlbe_ict PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_ict PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.ict COMMAND iwlbe_ict)
+
 # the held DISCONNECT_REQUEST: held, completed by the indication, by the watchdog, superseded
 add_executable(iwlbe_disc t_disc.c)
 target_include_directories(iwlbe_disc PRIVATE ${IWLBE_DIR})

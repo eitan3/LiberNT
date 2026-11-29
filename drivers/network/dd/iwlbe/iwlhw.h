@@ -52,6 +52,7 @@
 #define CSR_UCODE_DRV_GP1_CLR           0x05C
 #define CSR_UCODE_DRV_GP2               0x060
 #define CSR_MBOX_SET                    0x088
+#define CSR_DRAM_INT_TBL_REG            0x0A0
 #define CSR_HW_RF_ID                    0x09C
 #define CSR_GIO_CHICKEN_BITS            0x100
 #define CSR_CTXT_INFO_ADDR              0x118
@@ -169,6 +170,11 @@
                                          CSR_INT_BIT_SW_ERR | CSR_INT_BIT_RF_KILL | CSR_INT_BIT_SW_RX | \
                                          CSR_INT_BIT_WAKEUP | CSR_INT_BIT_RESET_DONE | CSR_INT_BIT_ALIVE | \
                                          CSR_INT_BIT_RX_PERIODIC)
+/* The interrupt-cause table's register (CSR_BASE+0x0A0, iwl-csr.h:89) and its bits (iwl-csr.h:465-467):
+ * the table's address above bit 12 with these three, as iwl_pcie_reset_ict writes it (pcie/rx.c:2226-2234) */
+#define CSR_DRAM_INT_TBL_ENABLE         IWL_BIT(31)
+#define CSR_DRAM_INT_TBL_WRITE_POINTER  IWL_BIT(28)
+#define CSR_DRAM_INT_TBL_WRAP_CHECK     IWL_BIT(27)
 /* CSR_FH_INT_STATUS receive channels (iwl-csr.h:223-224): RX_CHNL1 bit 17, RX_CHNL0 bit 16; the
  * receive mask adds the high-priority bit 30 (iwl-csr.h:222, 228-230) */
 #define CSR_FH_INT_BIT_RX_CHNL1         IWL_BIT(17)

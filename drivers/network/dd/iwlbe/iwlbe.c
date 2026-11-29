@@ -303,6 +303,7 @@ IwlReleaseAdapter(
     NdisFreeSpinLock(&Adapter->Lock);
     NdisFreeSpinLock(&Adapter->TxQueueLock);
     NdisFreeSpinLock(&Adapter->TxLock);
+    NdisFreeSpinLock(&Adapter->IctLock);
     IwlFree(Adapter);
 }
 
@@ -362,6 +363,7 @@ IwlMiniportInitializeEx(
     NdisAllocateSpinLock(&Adapter->Lock);
     NdisAllocateSpinLock(&Adapter->TxQueueLock);
     NdisAllocateSpinLock(&Adapter->TxLock);
+    NdisAllocateSpinLock(&Adapter->IctLock);
     KeInitializeMutex(&Adapter->CommandLock, 0);
     KeInitializeEvent(&Adapter->CommandDone, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Adapter->NotifEvent, SynchronizationEvent, FALSE);
