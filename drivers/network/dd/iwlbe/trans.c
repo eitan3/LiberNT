@@ -550,9 +550,11 @@ IwlAllocateRings(
         !IwlAllocDma(Adapter, &Adapter->RxStatus, 64, FALSE) ||
         !IwlAllocDma(Adapter, &Adapter->IctTable, IWL_ICT_SIZE, FALSE))
         return STATUS_INSUFFICIENT_RESOURCES;
-    /* the device takes the table's address as bits 31:12 of a 32-bit register (iwlict.h): outside
-     * that range the table is of no use and is released; CSR_INT alone carries the causes */
-    if ((IwlDmaAddress(&Adapter->IctTable) >> 32) || (IwlDmaAddress(&Adapter->IctTable) & (IWL_ICT_SIZE - 1)))
+    /* the device takes the table's address as bits 38:12 in a 32-bit register, beside the three
+     * flag bits at 27, 28 and 31 (iwlict.h; pcie/rx.c:2226-2230 shifts the address by 12 and ORs the
+     * flags): above 512 GiB the table is of no use and is released; CSR_INT alone carries the causes.
+     * The receive rings and buffers may sit anywhere the device can address (above 4 GiB included) */
+    if ((IwlDmaAddress(&Adapter->IctTable) >> 39) || (IwlDmaAddress(&Adapter->IctTable) & (IWL_ICT_SIZE - 1)))
     {
         DPRINT1("IWLBE: ict: table pa 0x%016llx unusable\n", IwlDmaAddress(&Adapter->IctTable));
         IwlFreeDma(Adapter, &Adapter->IctTable);
