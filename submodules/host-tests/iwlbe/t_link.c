@@ -71,13 +71,12 @@ static void TestJoinModify(void)
 {
     unsigned char Cmd[IWL_LINK_CMD_SIZE];
     IWL_LINK_PARAMS P;
-    unsigned long Mask = IWL_LINK_MODIFY_ACTIVE | IWL_LINK_MODIFY_RATES | IWL_LINK_MODIFY_PROTECT |
-                         IWL_LINK_MODIFY_QOS;
+    unsigned long Mask = IWL_LINK_MODIFY_ACTIVE;
 
-    /* a 2.4 GHz join before the authentication (mac.c IwlVifJoin): the link active with the rates,
-     * the protection and the QoS parameters and no beacon timing; the beacon interval and the DTIM
-     * interval are in the command as the reference fills them (mvm/link.c:153-154) for the mask
-     * alone decides what the firmware takes */
+    /* a 2.4 GHz join before the authentication (mac.c IwlVifJoin): the link made active with the active
+     * flag alone in the mask, the one mask by which the reference changes a link's state (mvm/link.c:91-116,
+     * :240-241); the rates, the protection, the QoS parameters and the beacon timing are in the command
+     * as the reference fills them (mvm/link.c:137-154) for the mask alone decides what the firmware takes */
     memset(&P, 0, sizeof(P));
     P.Action = IWL_FW_CTXT_ACTION_MODIFY;
     P.LinkId = 0;
@@ -94,7 +93,7 @@ static void TestJoinModify(void)
     assert(Le32(Cmd + IWL_LINK_ACTION) == IWL_FW_CTXT_ACTION_MODIFY);
     assert(Le32(Cmd + IWL_LINK_ID) == 0 && Le32(Cmd + IWL_LINK_MAC_ID) == 0 && Le32(Cmd + IWL_LINK_PHY_ID) == 0);
     assert(memcmp(Cmd + IWL_LINK_ADDRESS, Address, 6) == 0);
-    assert(Le32(Cmd + IWL_LINK_MODIFY_MASK) == 0x0F);
+    assert(Le32(Cmd + IWL_LINK_MODIFY_MASK) == IWL_LINK_MODIFY_ACTIVE);
     assert(Le32(Cmd + IWL_LINK_ACTIVE) == 1);
     /* listen_lmac / block_tx, modify_bandwidth, reserved1: zero (fw/api/mac-cfg.h:698-704) */
     AssertZero(Cmd, 32, IWL_LINK_CCK_RATES);
@@ -134,11 +133,12 @@ static void TestJoinModify(void)
     assert(Cmd[IWL_LINK_AC + 4] == 7 && Cmd[IWL_LINK_AC + 1 * 8 + 4] == 3);
     assert(Le32(Cmd + IWL_LINK_FLAGS) == 0);
 
-    /* 5 GHz: no CCK rates, the short slot time */
+    /* 5 GHz: the four CCK rates as on 2.4 GHz, the reference's ack rates carrying them on both bands
+     * (mvm/mac-ctxt.c:398-405), and the short slot time */
     P.Channel = 48;
     IwlLinkConfigBuild(Cmd, sizeof(Cmd), &P);
-    assert(Le32(Cmd + IWL_LINK_CCK_RATES) == 0 && Le32(Cmd + IWL_LINK_SHORT_SLOT) == 1);
-    assert(Le32(Cmd + IWL_LINK_OFDM_RATES) == 0x15 && Le32(Cmd + IWL_LINK_MODIFY_MASK) == 0x0F);
+    assert(Le32(Cmd + IWL_LINK_CCK_RATES) == 0x0F && Le32(Cmd + IWL_LINK_SHORT_SLOT) == 1);
+    assert(Le32(Cmd + IWL_LINK_OFDM_RATES) == 0x15 && Le32(Cmd + IWL_LINK_MODIFY_MASK) == IWL_LINK_MODIFY_ACTIVE);
 
     /* an unknown DTIM period is one, a zero beacon interval the default 100 (mvm/link.c:153) */
     P.DtimPeriod = 0;
@@ -151,8 +151,8 @@ static void TestJoinModify(void)
     P.DtimPeriod = 3;
     IwlLinkConfigBuild(Cmd, sizeof(Cmd), &P);
     assert(Le32(Cmd + IWL_LINK_BI) == 600 && Le32(Cmd + IWL_LINK_DTIM) == 1800);
-    printf("join: MODIFY mask 0x0f active 1, cck 0x0f ofdm 0x15, qos 0x1, ac BK BE VI VO, bi 100 dtim 200, flags 0, "
-           "the HE and multi-BSS fields zero; 5 GHz cck 0 short slot 1\n");
+    printf("join: MODIFY mask 0x01 active 1, cck 0x0f ofdm 0x15, qos 0x1, ac BK BE VI VO, bi 100 dtim 200, flags 0, "
+           "the HE and multi-BSS fields zero; 5 GHz the same cck 0x0f, short slot 1\n");
 }
 
 static void TestAfterAssociation(void)
@@ -160,21 +160,27 @@ static void TestAfterAssociation(void)
     unsigned char Cmd[IWL_LINK_CMD_SIZE];
     IWL_LINK_PARAMS P;
 
-    /* after the association (mac.c IwlVifAssociated): the beacon timing alone, set once
-     * (mvm/mac80211.c:3845 at the ASSOC state; mac-cfg.h:493-496) */
+    /* after the association (mac.c IwlVifAssociated): everything but the active flag, as the reference
+     * sends it at the ASSOC state (mvm/mac80211.c:3845-3848: the rates, the protection, the QoS parameters,
+     * the beacon timing and the BSS color disable bit, the HE parameters dropped for a link without HE,
+     * mvm/link.c:157-161, and the EHT parameters at PHY_CONTEXT_CMD version 6, :191-207); the active flag
+     * is written though the mask does not cover it (link.c:132); mac-cfg.h:493-496, the beacon timing
+     * "can be set only once after assoc" */
     memset(&P, 0, sizeof(P));
     P.Action = IWL_FW_CTXT_ACTION_MODIFY;
     P.PhyId = 0;
     P.Address = Address;
-    P.ModifyMask = IWL_LINK_MODIFY_BEACON;
+    P.ModifyMask = IWL_LINK_MODIFY_RATES | IWL_LINK_MODIFY_PROTECT | IWL_LINK_MODIFY_QOS |
+                   IWL_LINK_MODIFY_BEACON | IWL_LINK_MODIFY_BSS_COLOR_DIS;
     P.Active = 1;
     P.Channel = 7;
     P.BeaconInterval = 100;
     P.DtimPeriod = 1;
     IwlLinkConfigBuild(Cmd, sizeof(Cmd), &P);
-    assert(Le32(Cmd + IWL_LINK_MODIFY_MASK) == IWL_LINK_MODIFY_BEACON);
+    assert(Le32(Cmd + IWL_LINK_MODIFY_MASK) == 0x5e);
     assert(Le32(Cmd + IWL_LINK_ACTIVE) == 1 && Le32(Cmd + IWL_LINK_BI) == 100 && Le32(Cmd + IWL_LINK_DTIM) == 100);
     assert(Le32(Cmd + IWL_LINK_FLAGS) == 0 && Le32(Cmd + IWL_LINK_QOS_FLAGS) == 0x01);
+    assert(Le32(Cmd + IWL_LINK_CCK_RATES) == 0x0F && Le32(Cmd + IWL_LINK_OFDM_RATES) == 0x15);
 
     /* the deactivation (mac.c IwlTearDownStation): the active flag alone, off, the PHY id kept as
      * the link had it (mvm/link.c:124-127) */
@@ -183,7 +189,7 @@ static void TestAfterAssociation(void)
     IwlLinkConfigBuild(Cmd, sizeof(Cmd), &P);
     assert(Le32(Cmd + IWL_LINK_MODIFY_MASK) == IWL_LINK_MODIFY_ACTIVE);
     assert(Le32(Cmd + IWL_LINK_ACTIVE) == 0 && Le32(Cmd + IWL_LINK_PHY_ID) == 0);
-    printf("after: MODIFY mask 0x10 bi 100 dtim 100; deactivation mask 0x1 active 0\n");
+    printf("after: MODIFY mask 0x5e active 1 bi 100 dtim 100; deactivation mask 0x1 active 0\n");
 }
 
 static void TestEdges(void)

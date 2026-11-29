@@ -295,22 +295,19 @@ static void OursMac(unsigned char *Cmd, unsigned long Action, int Associated, un
     IwlMacConfigBuild(Cmd, IWL_MAC_CMD_SIZE, &P);
 }
 
-/* the join's LINK_CONFIG (mac.c IwlVifJoin): the active flag, the rates, the protection and the QoS
- * parameters in the mask; the reference's activation before the authentication carries the active flag
- * alone (mvm/link.c:91-116, :240-241: the one mask that changes the link's state) */
+/* the join's LINK_CONFIG (mac.c IwlVifJoin): the link made active with the active flag alone in the mask,
+ * the one mask by which the reference changes a link's state (mvm/link.c:91-116, :240-241); the caller
+ * that activates a station link in the MLD API is in mvm/mld.c, which is not in the reference set, so
+ * the mask is taken from link.c's own handling of the bit and the bytes from link_changed's fill */
 static void TestJoinLink(void)
 {
     REF_LINK_CONFIG Ref;
     unsigned char Ours[IWL_LINK_CMD_SIZE];
-    static const REF_DIFF Expected[] = {
-        { 24, 0x0f, 0x01 },                 /* modify_mask */
-        { 36, 0x00, 0x0f }                  /* cck_rates */
-    };
 
-    OursLink(Ours, IWL_LINK_MODIFY_ACTIVE | IWL_LINK_MODIFY_RATES | IWL_LINK_MODIFY_PROTECT | IWL_LINK_MODIFY_QOS, 48);
+    OursLink(Ours, IWL_LINK_MODIFY_ACTIVE, 48);
     RefLinkFill(&Ref, 0x01, 1);
     Compare("join LINK_CONFIG MODIFY (the activation)", Ours, (const unsigned char *)&Ref, IWL_LINK_CMD_SIZE,
-            LinkFields, sizeof(LinkFields) / sizeof(LinkFields[0]), Expected, 2);
+            LinkFields, sizeof(LinkFields) / sizeof(LinkFields[0]), None, 0);
     PrintPayload("ours, the join's LINK_CONFIG MODIFY as the next log carries it", 3, IWL_CMD_LINK_CONFIG, Ours, IWL_LINK_CMD_SIZE);
 
     /* the diff sees a byte: a copy of ours with its ofdm rates changed reports them */
@@ -321,23 +318,20 @@ static void TestJoinLink(void)
     assert(Ours[40] == 0x15);
 }
 
-/* the LINK_CONFIG after the association (mac.c IwlVifAssociated): the beacon timing alone; the reference
- * sends everything but the active flag at the ASSOC state (mvm/mac80211.c:3845-3848), the HE parameters
- * dropped for a link without HE (link.c:157-161) and the EHT parameters for a PHY context command of
- * version 6 (link.c:191-207): 0x5e, the active flag written though the mask does not cover it (link.c:132) */
+/* the LINK_CONFIG after the association (mac.c IwlVifAssociated): everything but the active flag, as the
+ * reference sends it at the ASSOC state (mvm/mac80211.c:3845-3848), the HE parameters dropped for a link
+ * without HE (link.c:157-161) and the EHT parameters for a PHY context command of version 6 (link.c:191-207):
+ * 0x5e, the active flag written though the mask does not cover it (link.c:132) */
 static void TestAfterLink(void)
 {
     REF_LINK_CONFIG Ref;
     unsigned char Ours[IWL_LINK_CMD_SIZE];
-    static const REF_DIFF Expected[] = {
-        { 24, 0x10, 0x5e },                 /* modify_mask */
-        { 36, 0x00, 0x0f }                  /* cck_rates */
-    };
 
-    OursLink(Ours, IWL_LINK_MODIFY_BEACON, 48);
+    OursLink(Ours, IWL_LINK_MODIFY_RATES | IWL_LINK_MODIFY_PROTECT | IWL_LINK_MODIFY_QOS |
+             IWL_LINK_MODIFY_BEACON | IWL_LINK_MODIFY_BSS_COLOR_DIS, 48);
     RefLinkFill(&Ref, 0x5e, 1);
     Compare("LINK_CONFIG MODIFY after the association", Ours, (const unsigned char *)&Ref, IWL_LINK_CMD_SIZE,
-            LinkFields, sizeof(LinkFields) / sizeof(LinkFields[0]), Expected, 2);
+            LinkFields, sizeof(LinkFields) / sizeof(LinkFields[0]), None, 0);
     PrintPayload("ours, the LINK_CONFIG MODIFY after the association", 3, IWL_CMD_LINK_CONFIG, Ours, IWL_LINK_CMD_SIZE);
 }
 
