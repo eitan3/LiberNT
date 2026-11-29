@@ -290,6 +290,7 @@ IwlReleaseAdapter(
     IwlDeregisterInterrupt(Adapter);
     IwlStopWorker(Adapter);
     IwlFlushTxQueue(Adapter, NDIS_STATUS_FAILURE);
+    IwlUnmapRxAlias(Adapter);
     IwlFreeRings(Adapter);
     IwlUnmapResources(Adapter);
 
@@ -397,6 +398,7 @@ IwlMiniportInitializeEx(
         Status = NDIS_STATUS_RESOURCES;
         goto Fail;
     }
+    IwlMapRxAlias(Adapter);
 
     Status = IwlRegisterInterrupt(Adapter);
     if (Status != NDIS_STATUS_SUCCESS)
