@@ -17,6 +17,42 @@ IwlReadLe32(
     return Data[0] | ((ULONG)Data[1] << 8) | ((ULONG)Data[2] << 16) | ((ULONG)Data[3] << 24);
 }
 
+/* An error-table region of the image (TLV IWL_TLV_TYPE_REGIONS of iwlhw.h): the reference's reader of
+ * the assert tables (iwl-drv.c iwl_parse_dbg_tlv_assert_tables:732-786) — the region at the TLV's
+ * data, special device memory only, the address base_addr + offset without the cache-control bits;
+ * the TCM and RCM tables are kept here, the UMAC and LMAC ones come from ALIVE */
+static
+VOID
+IwlParseErrorRegion(
+    _Inout_ PIWL_FIRMWARE Fw,
+    _In_reads_bytes_(Length) const UCHAR *Data,
+    _In_ ULONG Length)
+{
+    ULONG Address;
+
+    if (Length < IWL_REGION_SPECIAL_MEM_END || Data[IWL_REGION_TYPE] != IWL_REGION_SPECIAL_DEVICE_MEMORY)
+        return;
+    Address = (IwlReadLe32(Data + IWL_REGION_SPECIAL_BASE) + IwlReadLe32(Data + IWL_REGION_SPECIAL_OFFSET)) &
+              ~IWL_FW_ADDR_CACHE_CONTROL;
+    switch (Data[IWL_REGION_SUB_TYPE])
+    {
+        case IWL_REGION_SUB_TCM1_ERROR_TABLE:
+            Fw->TcmErrorTable[0] = Address;
+            break;
+        case IWL_REGION_SUB_TCM2_ERROR_TABLE:
+            Fw->TcmErrorTable[1] = Address;
+            break;
+        case IWL_REGION_SUB_RCM1_ERROR_TABLE:
+            Fw->RcmErrorTable[0] = Address;
+            break;
+        case IWL_REGION_SUB_RCM2_ERROR_TABLE:
+            Fw->RcmErrorTable[1] = Address;
+            break;
+        default:
+            break;
+    }
+}
+
 NTSTATUS
 IwlParseFirmware(
     _Inout_ PIWL_FIRMWARE Fw)
@@ -35,6 +71,10 @@ IwlParseFirmware(
     Fw->Pnvm = NULL;
     Fw->PcCount = 0;
     Fw->CmdVersionCount = 0;
+    Fw->TcmErrorTable[0] = 0;
+    Fw->TcmErrorTable[1] = 0;
+    Fw->RcmErrorTable[0] = 0;
+    Fw->RcmErrorTable[1] = 0;
 
     while (Fw->FileLength - Offset >= 8)
     {
@@ -113,6 +153,10 @@ IwlParseFirmware(
                     Entry->CommandVersion = Data[Offset + Index + 2];
                     Entry->NotificationVersion = Data[Offset + Index + 3];
                 }
+                break;
+
+            case IWL_TLV_TYPE_REGIONS:
+                IwlParseErrorRegion(Fw, Data + Offset, Length);
                 break;
 
             default:
