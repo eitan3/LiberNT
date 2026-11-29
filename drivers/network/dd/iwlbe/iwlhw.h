@@ -94,16 +94,17 @@
  * rings through the peripheral scratch and the context information (pcie/ctxt-info-v2.c:187-188
  * and 267-268) and writes no receive register (pcie/rx.c iwl_pcie_gen2_rx_init: "We don't configure
  * the RFH"). Of iwl-fh.h (GPL-2.0 OR BSD-3-Clause) the driver needs only the status register as
- * the AX210 family addresses it (iwl-fh.h:381-384), reached with the umac offset like every UMAC
- * peripheral; the reference polls it for the DMA-idle bit when it stops the receive DMA
- * (pcie/rx.c iwl_pcie_rx_stop). */
+ * the AX210 family addresses it (iwl-fh.h:380-384), reached with the umac offset like every UMAC
+ * peripheral: bit 31 is the receive-DMA idle bit the reference polls when it stops the receive DMA
+ * (pcie/rx.c iwl_pcie_rx_stop), bits 29 and 30 the RBD-fetch and SRAM-to-DRAM idle bits of the
+ * same definition, logged raw by the alive wait once the host has restocked. The reference reads
+ * no other receive-queue register on this family and never reads the free ring's index registers
+ * (RFH_Q_FRBDCB_WIDX/RIDX, iwl-fh.h:334-341), which it writes only in the multi-queue init of
+ * the non-gen2 families (pcie/rx.c iwl_pcie_rx_mq_hw_init:947-948, from iwl_pcie_rx_init:1177). */
 #define RFH_GEN_STATUS_AX210            0xA07824
+#define RFH_GEN_STATUS_RBD_FETCH_IDLE   IWL_BIT(29)
+#define RFH_GEN_STATUS_SRAM_DMA_IDLE    IWL_BIT(30)
 #define RFH_GEN_STATUS_RXF_DMA_IDLE     IWL_BIT(31)
-
-/* The receive queue's free-ring indices in the RFH (iwl-fh.h:334-341); the reference writes them
- * only in its own receive init, which the gen2 path leaves to the firmware */
-#define RFH_Q0_FRBDCB_WIDX               0xA08080
-#define RFH_Q0_FRBDCB_RIDX               0xA080C0
 
 
 /* Bits of the registers above: iwl-csr.h (CSR_HW_IF_CONFIG_REG_*, CSR_RESET_LINK_PWR_MGMT_DISABLED,
