@@ -305,6 +305,21 @@ IwlApmInit(
     }
 
     IwlWritePrph(Adapter, UREG_CHICK + IWL_UMAC_PRPH_OFFSET, UREG_CHICK_MSI_ENABLE);
+    /* the interrupt-mode bit read back right after the write, with the kick still ahead; the load
+     * lines (IwlWorkerThread) read it at every new cause set, telling at which one it disappears.
+     * 0xa5a5a5a5 = the NIC access was not granted */
+    {
+        IWL_BUS Bus;
+        ULONG Chick = 0xA5A5A5A5;
+
+        IwlAdapterBus(&Bus, Adapter);
+        if (Bus.GrabNicAccess(Bus.Context))
+        {
+            Chick = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
+            Bus.ReleaseNicAccess(Bus.Context);
+        }
+        DPRINT1("IWLBE: chick written: 0x%08lx\n", Chick);
+    }
     Adapter->DeviceEnabled = TRUE;
     return STATUS_SUCCESS;
 }
@@ -2537,7 +2552,8 @@ IwlWorkerThread(
              * recorded as delivered before the error path of the same pass signals the waiter */
             IwlServiceRx(Adapter);
 
-            /* While the firmware boots, one line per new interrupt cause set, bounded */
+            /* While the firmware boots, one line per new interrupt cause set, bounded, with UREG_CHICK
+             * read back (bit 24 is the interrupt mode the host wrote before the kick, iwl-prph.h:455-456) */
             if (Adapter->Loading)
                 Adapter->LoadCausesSeen |= Causes;
             if (Adapter->Loading && Causes && Causes != Adapter->LastLoadCauses)
@@ -2545,10 +2561,19 @@ IwlWorkerThread(
                 Adapter->LastLoadCauses = Causes;
                 if (InterlockedIncrement(&Adapter->LoadTraceLines) <= IWL_LOAD_TRACE_MAX)
                 {
+                    IWL_BUS Bus;
+                    ULONG Chick = 0xA5A5A5A5;
+
                     Now.QuadPart = KeQueryInterruptTime();
-                    DPRINT1("IWLBE: load: int 0x%08lx fh 0x%08lx cr_tail %lu gp1 0x%08lx %lu ms\n",
+                    IwlAdapterBus(&Bus, Adapter);
+                    if (Bus.GrabNicAccess(Bus.Context))
+                    {
+                        Chick = IwlBusReadPrph(&Bus, UREG_CHICK + IWL_UMAC_PRPH_OFFSET);
+                        Bus.ReleaseNicAccess(Bus.Context);
+                    }
+                    DPRINT1("IWLBE: load: int 0x%08lx fh 0x%08lx cr_tail %lu gp1 0x%08lx chick 0x%08lx %lu ms\n",
                             Causes, Fh, IwlLe16(Adapter->RxStatus.Va) & 0xFFF,
-                            IwlRead32(Adapter, CSR_UCODE_DRV_GP1),
+                            IwlRead32(Adapter, CSR_UCODE_DRV_GP1), Chick,
                             (ULONG)((Now.QuadPart - Adapter->KickTick.QuadPart) / 10000));
                 }
             }
