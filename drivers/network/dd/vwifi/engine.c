@@ -475,6 +475,34 @@ VWifiIndicateRoamingComplete(
                              &Params, sizeof(Params));
 }
 
+/* The connected BSS's link quality: nwifi turns ucLinkQuality into CurrentRssi
+ * (its inverse of quality = 2 * (RSSI + 100)), which is what wlan_intf_opcode_rssi
+ * and the signal bars are made of. */
+typedef struct _VWIFI_LINK_QUALITY_INDICATION
+{
+    DOT11_LINK_QUALITY_PARAMETERS Parameters;
+    DOT11_LINK_QUALITY_ENTRY Entry;
+} VWIFI_LINK_QUALITY_INDICATION;
+
+static
+VOID
+VWifiIndicateLinkQuality(
+    IN PVWIFI_ADAPTER Adapter,
+    IN PVWIFI_FAKE_BSS Bss)
+{
+    VWIFI_LINK_QUALITY_INDICATION Indication;
+
+    RtlZeroMemory(&Indication, sizeof(Indication));
+    Indication.Parameters.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    Indication.Parameters.Header.Revision = DOT11_LINK_QUALITY_PARAMETERS_REVISION_1;
+    Indication.Parameters.Header.Size = sizeof(Indication.Parameters);
+    Indication.Parameters.uLinkQualityListSize = 1;
+    Indication.Parameters.uLinkQualityListOffset = FIELD_OFFSET(VWIFI_LINK_QUALITY_INDICATION, Entry);
+    RtlCopyMemory(Indication.Entry.PeerMacAddr, Bss->Bssid, VWIFI_ADDRESS_LENGTH);
+    Indication.Entry.ucLinkQuality = (UCHAR)Bss->LinkQuality;
+    VWifiIndicateDot11Status(Adapter, NDIS_STATUS_DOT11_LINK_QUALITY, &Indication, sizeof(Indication));
+}
+
 /* A Native 802.11 miniport still reports MediaConnectState; nwifi uses it to
  * raise its own virtual-802.3 link. */
 VOID
@@ -768,6 +796,7 @@ VWifiEngineWorker(
                 NdisReleaseSpinLock(&Adapter->Lock);
 
                 VWifiIndicateLinkState(Adapter, TRUE);
+                VWifiIndicateLinkQuality(Adapter, Bss);
                 VWifiAuthStart(Adapter);
 
                 if (Bss->RoamAfterConnect)
@@ -892,6 +921,7 @@ VWifiEngineWorker(
             DPRINT1("VWIFI: associating again without a connect request\n");
             VWifiIndicateAssocStart(Adapter, Bss);
             VWifiIndicateAssocComplete(Adapter, Bss, DOT11_ASSOC_STATUS_SUCCESS);
+            VWifiIndicateLinkQuality(Adapter, Bss);
             break;
         }
 

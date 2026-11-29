@@ -287,6 +287,8 @@ typedef struct _IWL_ADAPTER
     ULONG ConnectedChannel;
     USHORT AssociationId;
     LONG ConnectedRssi;
+    ULONG LinkQuality;            /* last indicated, 0..100 from ConnectedRssi */
+    ULONGLONG LinkQualityTime;   /* interrupt time of the last indication */
     ULONG TxRateMask;
     ULONGLONG LastBeaconTime;
     KEVENT MlmeEvent;
