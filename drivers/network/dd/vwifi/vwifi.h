@@ -37,7 +37,15 @@
 #define VWIFI_BEACON_PERIOD         100
 
 /* Maximum number of simulated BSS entries. */
-#define VWIFI_MAX_BSS               6
+#define VWIFI_MAX_BSS               7
+
+/* The hidden fixture BSS ("HiddenNet"): off the air until the test asks for it through the
+ * IHV vendor command below.  A hidden AP's beacons carry an empty SSID IE and it answers only a
+ * probe request that names it, so its real name never leaves the fixture (vwifi.h of the
+ * apitests mirrors these three constants for the tests). */
+#define VWIFI_HIDDEN_SSID           "HiddenNet"
+#define VWIFI_IHV_MAGIC             0x56        /* 'V': the first byte of a vwifi vendor command */
+#define VWIFI_IHV_CMD_HIDDEN_BSS    0x01        /* in: { 'V', 0x01, 0/1 } -> out: { 'V', 0x01, state } */
 
 #define VWIFI_MAX_JOBS              8
 
@@ -72,6 +80,8 @@ typedef struct _VWIFI_FAKE_BSS
     PCSTR Passphrase;
     UCHAR Pmk[VWIFI_PMK_LENGTH];
     BOOLEAN PmkValid;
+    BOOLEAN Hidden;                 /* beacons carry an empty SSID IE; answers only its own name */
+    BOOLEAN InRange;               /* the radio can see it (the hidden BSS starts out of range) */
 } VWIFI_FAKE_BSS, *PVWIFI_FAKE_BSS;
 
 typedef enum _VWIFI_AUTH_STATE
@@ -152,6 +162,7 @@ typedef struct _VWIFI_ADAPTER
     VWIFI_DOT11_STATE Dot11;
     VWIFI_FAKE_BSS Bss[VWIFI_MAX_BSS];
     ULONG BssCount;
+    DOT11_SSID ScanSsid;            /* the SSID of the last scan request (zero length: broadcast) */
 
     /* Connection engine. */
     VWIFI_CONN_STATE ConnState;

@@ -533,10 +533,15 @@ VWifiDot11SetScanRequest(
     IN PVWIFI_ADAPTER Adapter,
     IN PNDIS_OID_REQUEST Request)
 {
+    PDOT11_SCAN_REQUEST_V2 Scan = Request->DATA.SET_INFORMATION.InformationBuffer;
     ULONG Length = Request->DATA.SET_INFORMATION.InformationBufferLength;
+    PDOT11_SSID Ssid = NULL;
+    DOT11_SSID Empty = { 0 };
 
-    /* Accept either DOT11_SCAN_REQUEST or DOT11_SCAN_REQUEST_V2; the request
-     * details are not needed for the simulation. */
+    /* Accept either DOT11_SCAN_REQUEST or DOT11_SCAN_REQUEST_V2; only the SSID
+     * list matters for the simulation.  udot11SSIDsOffset is relative to
+     * ucBuffer (the NDIS 6 documentation of DOT11_SCAN_REQUEST_V2); iwlbe also
+     * takes an offset from the start of the structure, and so does the fixture. */
     if (Length < FIELD_OFFSET(DOT11_SCAN_REQUEST_V2, ucBuffer))
     {
         Request->DATA.SET_INFORMATION.BytesNeeded =
@@ -544,9 +549,30 @@ VWifiDot11SetScanRequest(
         return NDIS_STATUS_INVALID_LENGTH;
     }
 
+    if (Scan->uNumOfdot11SSIDs >= 1)
+    {
+        if (Scan->udot11SSIDsOffset <= Length - FIELD_OFFSET(DOT11_SCAN_REQUEST_V2, ucBuffer) &&
+            Length - FIELD_OFFSET(DOT11_SCAN_REQUEST_V2, ucBuffer) - Scan->udot11SSIDsOffset >= sizeof(DOT11_SSID))
+        {
+            Ssid = (PDOT11_SSID)(Scan->ucBuffer + Scan->udot11SSIDsOffset);
+        }
+        else if (Scan->udot11SSIDsOffset >= FIELD_OFFSET(DOT11_SCAN_REQUEST_V2, ucBuffer) &&
+                 Scan->udot11SSIDsOffset <= Length &&
+                 Length - Scan->udot11SSIDsOffset >= sizeof(DOT11_SSID))
+        {
+            Ssid = (PDOT11_SSID)((PUCHAR)Scan + Scan->udot11SSIDsOffset);
+        }
+    }
+
     Request->DATA.SET_INFORMATION.BytesRead = Length;
 
     NdisAcquireSpinLock(&Adapter->Lock);
+    /* The scan's SSID: the one a hidden BSS is probed for by name (a zero
+     * length SSID is a broadcast scan). */
+    if (Ssid != NULL && Ssid->uSSIDLength <= DOT11_SSID_MAX_LENGTH)
+        Adapter->ScanSsid = *Ssid;
+    else
+        Adapter->ScanSsid = Empty;
     if (Adapter->ConnState == VWifiDisconnected)
     {
         Adapter->ConnState = VWifiScanning;
@@ -960,6 +986,44 @@ VWifiOidMethod(
             PUCHAR Data = Request->DATA.METHOD_INFORMATION.InformationBuffer;
             ULONG Length = Request->DATA.METHOD_INFORMATION.InputBufferLength;
             ULONG Index;
+
+            /* The fixture's vendor commands (WlanIhvControl -> IOCTL_NWIFI_IHV_CONTROL ->
+             * this method, the Native 802.11 OID for IHV-specific data): 'V', command, argument. */
+            if (Length >= 3 && Data[0] == VWIFI_IHV_MAGIC)
+            {
+                if (Request->DATA.METHOD_INFORMATION.OutputBufferLength < 3)
+                {
+                    Request->DATA.METHOD_INFORMATION.BytesNeeded = 3;
+                    return NDIS_STATUS_BUFFER_TOO_SHORT;
+                }
+                NdisAcquireSpinLock(&Adapter->Lock);
+                switch (Data[1])
+                {
+                    case VWIFI_IHV_CMD_HIDDEN_BSS:
+                    {
+                        ULONG i;
+
+                        for (i = 0; i < Adapter->BssCount; i++)
+                        {
+                            if (Adapter->Bss[i].Hidden)
+                                Adapter->Bss[i].InRange = (Data[2] != 0);
+                        }
+                        Data[2] = Data[2] ? 1 : 0;
+                        break;
+                    }
+
+                    default:
+                        NdisReleaseSpinLock(&Adapter->Lock);
+                        Request->DATA.METHOD_INFORMATION.BytesRead = 0;
+                        return NDIS_STATUS_NOT_SUPPORTED;
+                }
+                NdisReleaseSpinLock(&Adapter->Lock);
+                DPRINT1("VWIFI: IHV command: hidden BSS '%s' %s\n", VWIFI_HIDDEN_SSID,
+                        Data[2] ? "on the air" : "off the air");
+                Request->DATA.METHOD_INFORMATION.BytesRead = 3;
+                Request->DATA.METHOD_INFORMATION.BytesWritten = 3;
+                return NDIS_STATUS_SUCCESS;
+            }
 
             Request->DATA.METHOD_INFORMATION.BytesRead = Length;
             if (Request->DATA.METHOD_INFORMATION.OutputBufferLength < Length)
