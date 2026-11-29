@@ -85,6 +85,10 @@
 #define HBUS_TARG_PRPH_WDAT             0x44C
 #define HBUS_TARG_PRPH_RDAT             0x450
 #define HBUS_TARG_WRPTR                 0x460
+/* Device memory through the bus (iwl-csr.h:524-527, HBUS_BASE 0x400): the address, then the data
+ * register read back, as the reference's iwl_trans_pcie_read_mem does (pcie/trans.c:2488-2507) */
+#define HBUS_TARG_MEM_RADDR              0x40C
+#define HBUS_TARG_MEM_RDAT               0x41C
 
 /* The receive DMA engine is the firmware's to configure on this family: the host hands it the
  * rings through the peripheral scratch and the context information (pcie/ctxt-info-v2.c:187-188
@@ -382,6 +386,17 @@
 #define IWL_ALIVE_STATUS_OK             0xCAFE
 #define IWL_ALIVE_SIZE                  152
 #define IWL_ALIVE_SKU_ID                116
+/* The error-table addresses the firmware reports in ALIVE: iwl_lmac_debug_addrs.error_event_table_ptr
+ * (fw/api/alive.h:42) at 16 in each struct iwl_lmac_alive (alive.h:52-60, 48 bytes), so at 20 and
+ * 68 of the notification, and iwl_umac_debug_addrs.error_info_addr (alive.h:64) at 8 in struct
+ * iwl_umac_alive (alive.h:68-72), so at 108.  The reference masks FW_ADDR_CACHE_CONTROL off
+ * (fw/img.h:127, mvm/fw.c:205-214) and stores them at ALIVE.  The tables' layouts (fw/error-dump.h,
+ * read by fw/dbg.c) are not in the pinned reference: the words are logged raw. */
+#define IWL_FW_ADDR_CACHE_CONTROL       0xC0000000
+#define IWL_ALIVE_LMAC1_ERR_TABLE       20
+#define IWL_ALIVE_LMAC2_ERR_TABLE       68
+#define IWL_ALIVE_UMAC_ERR_TABLE        108
+#define IWL_ERR_TABLE_WORDS             16
 
 #define IWL_FW_CTXT_ACTION_ADD          1
 #define IWL_FW_CTXT_ACTION_MODIFY       2

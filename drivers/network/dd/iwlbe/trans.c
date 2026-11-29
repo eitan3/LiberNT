@@ -1136,6 +1136,9 @@ IwlKickFirmware(
     Adapter->LastLoadCauses = 0;
     Adapter->LoadCausesSeen = 0;
     Adapter->RxClosedSeen = IwlLe16(Adapter->RxStatus.Va) & 0xFFF;
+    Adapter->ErrorTableLmac[0] = 0;
+    Adapter->ErrorTableLmac[1] = 0;
+    Adapter->ErrorTableUmac = 0;
     InterlockedExchange(&Adapter->LoadTraceLines, 0);
     InterlockedExchange(&Adapter->RxTraceLines, 0);
     InterlockedExchange(&Adapter->RxRestockLines, 0);
@@ -1950,6 +1953,11 @@ IwlDeregisterInterrupt(
 
 static
 VOID
+IwlLogFwErrorTables(
+    _In_ PIWL_ADAPTER Adapter);
+
+static
+VOID
 IwlReportError(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG Causes)
@@ -1961,9 +1969,83 @@ IwlReportError(
     Adapter->Loading = FALSE;
     DPRINT1("IWLBE: firmware error, causes 0x%08lx GP_CNTRL 0x%08lx\n",
             Causes, IwlRead32(Adapter, CSR_GP_CNTRL));
+    /* the ALIVE of this pass may be delivered and not yet read by the waiter: its addresses first */
+    IwlNoteAliveErrorTables(Adapter);
+    IwlLogFwErrorTables(Adapter);
     IwlLogBootState(Adapter, "error");
     KeSetEvent(&Adapter->CommandDone, IO_NETWORK_INCREMENT, FALSE);
     KeSetEvent(&Adapter->NotifEvent, IO_NETWORK_INCREMENT, FALSE);
+}
+
+/* The error-table addresses of the ALIVE notification last delivered (iwlhw.h
+ * IWL_ALIVE_*_ERR_TABLE: the two LMAC blocks and the UMAC block of the notification, each address
+ * masked as the reference masks it, mvm/fw.c:205-214).  Called by the waiter once its ALIVE is
+ * in and by the error path, where the same pass may have delivered the ALIVE the waiter has not
+ * read yet. */
+VOID
+IwlNoteAliveErrorTables(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    if (!Adapter->NotifLength || Adapter->NotifGroup != IWL_GRP_LEGACY || Adapter->NotifCommand != IWL_CMD_ALIVE ||
+        !InterlockedCompareExchange(&Adapter->Wait.Delivered, 0, 0) || Adapter->NotifLength < IWL_ALIVE_UMAC_ERR_TABLE + 4)
+        return;
+    Adapter->ErrorTableLmac[0] = IwlLe32(Adapter->NotifData + IWL_ALIVE_LMAC1_ERR_TABLE) & ~IWL_FW_ADDR_CACHE_CONTROL;
+    Adapter->ErrorTableLmac[1] = IwlLe32(Adapter->NotifData + IWL_ALIVE_LMAC2_ERR_TABLE) & ~IWL_FW_ADDR_CACHE_CONTROL;
+    Adapter->ErrorTableUmac = IwlLe32(Adapter->NotifData + IWL_ALIVE_UMAC_ERR_TABLE) & ~IWL_FW_ADDR_CACHE_CONTROL;
+    DPRINT1("IWLBE: fw err tables: umac 0x%08lx lmac1 0x%08lx lmac2 0x%08lx\n",
+            Adapter->ErrorTableUmac, Adapter->ErrorTableLmac[0], Adapter->ErrorTableLmac[1]);
+}
+
+/* The firmware's error tables at the addresses it reported in ALIVE, IWL_ERR_TABLE_WORDS words
+ * each, raw: their layouts are the reference's fw/error-dump.h (iwl_umac_error_event_table*,
+ * iwl_error_event_table), which the pinned tree does not carry, so no field is named here.  Read
+ * as the reference reads device memory (pcie/trans.c iwl_trans_pcie_read_mem: HBUS_TARG_MEM_RADDR,
+ * then HBUS_TARG_MEM_RDAT) under one NIC-access hold through the bus (iwlbe.bus_glue). */
+static
+VOID
+IwlLogFwErrorTables(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    PCSTR Names[3] = { "umac", "lmac1", "lmac2" };
+    ULONG Addresses[3], i, w, Length, Value;
+    CHAR Text[256];
+    IWL_BUS Bus;
+
+    Addresses[0] = Adapter->ErrorTableUmac;
+    Addresses[1] = Adapter->ErrorTableLmac[0];
+    Addresses[2] = Adapter->ErrorTableLmac[1];
+    IwlAdapterBus(&Bus, Adapter);
+    for (i = 0; i < RTL_NUMBER_OF(Addresses); i++)
+    {
+        Length = 0;
+        IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: fw err table ");
+        IwlAppendText(Text, sizeof(Text), &Length, Names[i]);
+        if (!Addresses[i])
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, ": none reported\n");
+            DPRINT1("%s", Text);
+            continue;
+        }
+        IwlAppendText(Text, sizeof(Text), &Length, " @0x");
+        IwlAppendHex(Text, sizeof(Text), &Length, Addresses[i], 8);
+        IwlAppendText(Text, sizeof(Text), &Length, ":");
+        if (Bus.GrabNicAccess(Bus.Context))
+        {
+            for (w = 0; w < IWL_ERR_TABLE_WORDS; w++)
+            {
+                IwlWrite32(Adapter, HBUS_TARG_MEM_RADDR, Addresses[i] + 4 * w);
+                Value = IwlRead32(Adapter, HBUS_TARG_MEM_RDAT);
+                IwlAppendText(Text, sizeof(Text), &Length, " ");
+                IwlAppendHex(Text, sizeof(Text), &Length, Value, 8);
+            }
+            Bus.ReleaseNicAccess(Bus.Context);
+        }
+        else
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, " NIC access not granted");
+        }
+        DPRINT1("%s\n", Text);
+    }
 }
 
 /* The secure boot CPU status is a UMAC peripheral: the reference driver reads it through
