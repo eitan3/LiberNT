@@ -55,6 +55,14 @@
 #define IWL_ALIVE_TIMEOUT_MS            5000
 #define IWL_INIT_TIMEOUT_MS             2000
 #define IWL_LOAD_TRACE_MAX              8
+#define IWL_RX_TRACE_MAX                3
+#define IWL_RX_TRACE_FRAMES             4
+#define IWL_RX_TRACE_BYTES              16
+/* The alive wait samples the receive status word every millisecond by stalling for this long after
+ * the kick: the clock's tick is coarser (the worker's 10 ms waits land on a 15.6 ms grid on the
+ * device), so a timed wait cannot sample faster */
+#define IWL_RX_SAMPLE_MS                300
+#define IWL_RESTOCK_TRACE_MAX           2
 #define IWL_NOTIF_MAX                   256
 #define IWL_CMD_BUFFERS                 2
 #define IWL_CMD_BUFFER_SIZE             4096
@@ -182,6 +190,11 @@ typedef struct _IWL_ADAPTER
     volatile LONG LoadTraceLines;
     ULONG LastLoadCauses;
     ULONG LoadCausesSeen;
+    /* The waiter's receive samples during the alive wait (IwlLogRxSample): the closed count last
+     * seen, the lines spent; reset at the kick */
+    ULONG RxClosedSeen;
+    volatile LONG RxTraceLines;
+    volatile LONG RxRestockLines;
     /* Entries of the interrupt service routine and of its DPC, counted from the start so the
      * boot lines tell whether the device's interrupts reach the driver at all */
     volatile LONG IsrEntries;
@@ -558,6 +571,18 @@ VOID
 IwlLogBootSample(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG Seconds);
+
+/* A receive sample of the alive wait (ucode.c): lines only while the status word's closed count
+ * changes, at most IWL_RX_TRACE_MAX in all */
+VOID
+IwlLogRxSample(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Milliseconds);
+
+ULONG
+IwlMillisecondsSince(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ LARGE_INTEGER Since);
 
 /* At the end of an unsuccessful wait: the receive rings and the first receive buffer as the
  * device left them, and the interrupt capability the bus gave the function */

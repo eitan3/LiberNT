@@ -148,18 +148,12 @@ IwlReadMacAddress(
     RtlCopyMemory(Adapter->CurrentAddress, Address, IWL_ADDRESS_LENGTH);
 }
 
-static
-ULONG
-IwlMillisecondsSince(
-    _In_ LARGE_INTEGER Since)
-{
-    return (ULONG)((KeQueryInterruptTime() - Since.QuadPart) / 10000);
-}
-
-/* Where the boot stands while the firmware comes up: one control-register line at each of these
- * times after the kick, the wait in slices so the lines come whether or not ALIVE arrives, up to
- * the alive timeout; the peripheral snapshot is taken only at the end of an unsuccessful wait,
- * nothing reaches a peripheral while the firmware boots */
+/* Where the boot stands while the firmware comes up: the status word of the receive ring sampled
+ * every millisecond by stalling for the first IWL_RX_SAMPLE_MS (lines only while its closed
+ * count changes, IwlLogRxSample), then one control-register line at each of these times after
+ * the kick, the wait in slices so the lines come whether or not ALIVE arrives, up to the alive
+ * timeout; the peripheral snapshot is taken only at the end of an unsuccessful wait, nothing
+ * reaches a peripheral while the firmware boots */
 static const ULONG IwlBootSamplesMs[] = { 300, 1000, 2000, 3000, 4000 };
 
 static
@@ -176,10 +170,20 @@ IwlWaitAlive(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    /* the receive status word every millisecond: one memory read per sample, nothing else until
+     * the closed count changes; the stall is bounded by the window, the wait follows */
+    while ((Elapsed = IwlMillisecondsSince(Adapter, Adapter->KickTick)) < IWL_RX_SAMPLE_MS &&
+           !InterlockedCompareExchange(&Adapter->Wait.Delivered, 0, 0) && !Adapter->FirmwareDead)
+    {
+        IwlLogRxSample(Adapter, Elapsed);
+        KeStallExecutionProcessor(1000);
+    }
+
     Status = STATUS_IO_TIMEOUT;
     for (i = 0; i < RTL_NUMBER_OF(IwlBootSamplesMs); i++)
     {
-        Elapsed = IwlMillisecondsSince(Adapter->KickTick);
+        IwlLogRxSample(Adapter, IwlMillisecondsSince(Adapter, Adapter->KickTick));
+        Elapsed = IwlMillisecondsSince(Adapter, Adapter->KickTick);
         if (IwlBootSamplesMs[i] > Elapsed)
         {
             Status = IwlWaitNotificationEx(Adapter, IwlBootSamplesMs[i] - Elapsed, FALSE);
@@ -190,7 +194,7 @@ IwlWaitAlive(
     }
     if (Status == STATUS_IO_TIMEOUT)
     {
-        Elapsed = IwlMillisecondsSince(Adapter->KickTick);
+        Elapsed = IwlMillisecondsSince(Adapter, Adapter->KickTick);
         if (Elapsed < IWL_ALIVE_TIMEOUT_MS)
             Status = IwlWaitNotification(Adapter, IWL_ALIVE_TIMEOUT_MS - Elapsed);
     }
@@ -198,7 +202,8 @@ IwlWaitAlive(
     if (!NT_SUCCESS(Status))
     {
         Adapter->Loading = FALSE;
-        DPRINT1("IWLBE: no ALIVE from firmware (0x%08lx)\n", Status);
+        DPRINT1("IWLBE: no ALIVE from firmware (0x%08lx) isr %lu dpc %lu\n",
+                Status, (ULONG)Adapter->IsrEntries, (ULONG)Adapter->DpcEntries);
         IwlLogBootState(Adapter, "no ALIVE");
         IwlLogBootEnd(Adapter);
         return Status;
