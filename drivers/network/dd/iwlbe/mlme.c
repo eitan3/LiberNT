@@ -128,27 +128,6 @@ IwlIndicateLinkState(
 }
 
 static
-const UCHAR*
-IwlFindIe(
-    _In_reads_bytes_(Length) const UCHAR* Ies,
-    _In_ ULONG Length,
-    _In_ UCHAR Id)
-{
-    ULONG Offset = 0;
-
-    while (Offset + 2 <= Length)
-    {
-        if (Offset + 2 + Ies[Offset + 1] > Length)
-            return NULL;
-        if (Ies[Offset] == Id)
-            return Ies + Offset;
-        Offset += 2 + Ies[Offset + 1];
-    }
-
-    return NULL;
-}
-
-static
 ULONG
 IwlBssRateMask(
     _In_ PIWL_BSS Bss)
@@ -161,7 +140,7 @@ IwlBssRateMask(
 
     for (k = 0; k < RTL_NUMBER_OF(Ids); k++)
     {
-        Ie = IwlFindIe(Bss->Ies, Bss->IeLength, Ids[k]);
+        Ie = IwlBssFindIe(Bss->Ies, Bss->IeLength, Ids[k]);
         if (!Ie)
             continue;
         for (i = 0; i < Ie[1]; i++)
@@ -184,7 +163,7 @@ USHORT
 IwlRsnCapabilities(
     _In_ PIWL_BSS Bss)
 {
-    const UCHAR* Rsn = IwlFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_RSN);
+    const UCHAR* Rsn = IwlBssFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_RSN);
     ULONG Length, Offset, Count;
 
     if (!Rsn)
@@ -376,12 +355,12 @@ IwlUpdateBss(
 
     Ies = Frame + DOT11_HEADER_LENGTH + 12;
     IeLength = Length - DOT11_HEADER_LENGTH - 12;
-    Ssid = IwlFindIe(Ies, IeLength, DOT11_IE_SSID);
-    Ds = IwlFindIe(Ies, IeLength, DOT11_IE_DS_PARAMS);
+    Ssid = IwlBssFindIe(Ies, IeLength, DOT11_IE_SSID);
+    Ds = IwlBssFindIe(Ies, IeLength, DOT11_IE_DS_PARAMS);
     Channel = (Ds && Ds[1] >= 1) ? Ds[2] : Adapter->RxChannel;
     /* the TIM element of a beacon: dtim count, dtim period, bitmap control (IEEE 802.11-2020
      * 9.4.2.6); the period is the beacon intervals per DTIM, 1 when the beacon carries none */
-    Tim = IwlFindIe(Ies, IeLength, DOT11_IE_TIM);
+    Tim = IwlBssFindIe(Ies, IeLength, DOT11_IE_TIM);
     DtimPeriod = (Tim && Tim[1] >= 3 && Tim[3]) ? Tim[3] : 1;
 
     if (Ds && Ds[1] >= 1 && Channel != Adapter->RxChannel && Adapter->RxChannel <= 14)
@@ -991,7 +970,7 @@ IwlRsnHasAkm(
     _In_ PIWL_BSS Bss,
     _In_ UCHAR Akm)
 {
-    const UCHAR* Rsn = IwlFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_RSN);
+    const UCHAR* Rsn = IwlBssFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_RSN);
     ULONG Length, Offset, Count, i;
 
     if (!Rsn)
@@ -1360,7 +1339,7 @@ IwlAssociate(
             if (Adapter->MlmeStatus != IWL_STATUS_REFUSED_TEMPORARILY)
                 return Adapter->MlmeStatus == 0;
 
-            Timeout = IwlFindIe(Adapter->AssocResponseIes + 6, Adapter->AssocResponseIeLength - 6,
+            Timeout = IwlBssFindIe(Adapter->AssocResponseIes + 6, Adapter->AssocResponseIeLength - 6,
                                DOT11_IE_TIMEOUT_INTERVAL);
             Comeback = 1000;
             if (Timeout && Timeout[1] >= 5 && Timeout[2] == IWL_TIMEOUT_COMEBACK)
@@ -1611,6 +1590,7 @@ IwlDoConnect(
     NTSTATUS LinkStatus;
     ULONG Quality;
     IWL_BSS Candidate;
+    IWL_BSS_RATES Rates;
     PIWL_BSS Bss;
     ULONG Join;
 
@@ -1636,7 +1616,9 @@ IwlDoConnect(
 
     DPRINT1("IWLBE: joining %.*s on channel %lu rssi %ld\n", Bss->SsidLength, Bss->Ssid, Bss->Channel, Bss->Rssi);
 
-    LinkStatus = IwlVifJoin(Adapter, (UCHAR)Bss->Channel, Bss->Bssid, Bss->BeaconPeriod, Bss->DtimPeriod);
+    /* the link's rates, preamble mode, slot time and HT from the BSS's beacon (iwllink.h) */
+    IwlBssRates(Bss->Ies, Bss->IeLength, Bss->Capability, Bss->Channel, &Rates);
+    LinkStatus = IwlVifJoin(Adapter, (UCHAR)Bss->Channel, Bss->Bssid, Bss->BeaconPeriod, Bss->DtimPeriod, &Rates);
     if (!NT_SUCCESS(LinkStatus))
     {
         DPRINT1("IWLBE: join aborted: the link setup failed 0x%08lx\n", LinkStatus);
@@ -1684,7 +1666,7 @@ IwlDoConnect(
         NdisReleaseSpinLock(&Adapter->Lock);
         DPRINT1("IWLBE: management frame protection %s\n", Adapter->PmfActive ? "active" : "off");
 
-        IwlVifAssociated(Adapter, Adapter->AssociationId, Bss->BeaconPeriod, Bss->DtimPeriod);
+        IwlVifAssociated(Adapter, Adapter->AssociationId, Bss->BeaconPeriod, Bss->DtimPeriod, &Rates);
         IwlVifSetRates(Adapter, IwlBssRateMask(Bss));
         IwlSetRxFilter(Adapter, FALSE);
         IwlIndicateAssociationCompletion(Adapter, Bss->Bssid, DOT11_ASSOC_STATUS_SUCCESS);

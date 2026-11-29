@@ -391,6 +391,8 @@ typedef struct _IWL_ADAPTER
     ULONG PrivacyExemptionCount;
 
     IWL_LINK_STATE LinkState;
+    IWL_BSS_RATES LinkRates;      /* the joined BSS's basic rates, preamble mode, slot time and HT
+                                   * (iwllink.h IwlBssRates), the LINK_CONFIG's until the next join */
     UCHAR ConnectedBssid[IWL_ADDRESS_LENGTH];
     ULONG ConnectedChannel;
     USHORT AssociationId;
@@ -796,7 +798,8 @@ IwlVifJoin(
     _In_ UCHAR Channel,
     _In_reads_bytes_(IWL_ADDRESS_LENGTH) const UCHAR *Bssid,
     _In_ USHORT BeaconInterval,
-    _In_ UCHAR DtimPeriod);
+    _In_ UCHAR DtimPeriod,
+    _In_ const IWL_BSS_RATES *Rates);
 
 /* The link after the association: the station with its AID, the MAC context associated, the
  * beacon timing set once (mac.c) */
@@ -805,7 +808,8 @@ IwlVifAssociated(
     _In_ PIWL_ADAPTER Adapter,
     _In_ USHORT Aid,
     _In_ USHORT BeaconInterval,
-    _In_ UCHAR DtimPeriod);
+    _In_ UCHAR DtimPeriod,
+    _In_ const IWL_BSS_RATES *Rates);
 
 /* The link taken down: the station, the link inactive, the MAC context not associated (mac.c) */
 VOID
