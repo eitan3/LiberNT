@@ -873,7 +873,7 @@ IwlAppendRates(
 }
 
 static
-VOID
+BOOLEAN
 IwlScanChannels(
     _In_ PIWL_ADAPTER Adapter,
     _In_opt_ PDOT11_SSID Ssid)
@@ -881,10 +881,30 @@ IwlScanChannels(
     NTSTATUS Status;
 
     if (Adapter->Halting)
-        return;
+        return TRUE;
     Status = IwlFirmwareScan(Adapter, Ssid);
     if (!NT_SUCCESS(Status))
+    {
         DPRINT1("IWLBE: firmware scan failed 0x%lx\n", Status);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static
+VOID
+IwlIndicateScanConfirm(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ NDIS_STATUS ScanStatus)
+{
+    DOT11_STATUS_INDICATION Confirm;
+
+    /* windot11.h: the SCAN_CONFIRM indication carries DOT11_STATUS_INDICATION; nwifi reads the
+     * status from it and takes anything shorter as success. */
+    RtlZeroMemory(&Confirm, sizeof(Confirm));
+    Confirm.uStatusType = DOT11_STATUS_SCAN_CONFIRM;
+    Confirm.ndisStatus = ScanStatus;
+    IwlIndicateDot11Status(Adapter, NDIS_STATUS_DOT11_SCAN_CONFIRM, &Confirm, sizeof(Confirm));
 }
 
 static
@@ -902,15 +922,15 @@ IwlDoScan(
     Adapter->Scanning = TRUE;
     NdisReleaseSpinLock(&Adapter->Lock);
 
-    if (!Associated)
-        IwlScanChannels(Adapter, Ssid.uSSIDLength ? &Ssid : NULL);
+    if (!Associated && !IwlScanChannels(Adapter, Ssid.uSSIDLength ? &Ssid : NULL))
+        ScanStatus = NDIS_STATUS_FAILURE;
 
     NdisAcquireSpinLock(&Adapter->Lock);
     Adapter->Scanning = FALSE;
     NdisReleaseSpinLock(&Adapter->Lock);
 
-    DPRINT1("IWLBE: scan done, %lu networks\n", Adapter->BssCount);
-    IwlIndicateDot11Status(Adapter, NDIS_STATUS_DOT11_SCAN_CONFIRM, &ScanStatus, sizeof(ScanStatus));
+    DPRINT1("IWLBE: scan done, %lu networks, status 0x%08lx\n", Adapter->BssCount, ScanStatus);
+    IwlIndicateScanConfirm(Adapter, ScanStatus);
 }
 
 static
@@ -1617,10 +1637,7 @@ IwlCommandThread(
         if (!Adapter->HardwareReady)
         {
             if (Scan)
-            {
-                NDIS_STATUS ScanStatus = NDIS_STATUS_FAILURE;
-                IwlIndicateDot11Status(Adapter, NDIS_STATUS_DOT11_SCAN_CONFIRM, &ScanStatus, sizeof(ScanStatus));
-            }
+                IwlIndicateScanConfirm(Adapter, NDIS_STATUS_FAILURE);
             if (Connect)
                 IwlIndicateConnectionCompletion(Adapter, DOT11_ASSOC_STATUS_FAILURE);
             continue;

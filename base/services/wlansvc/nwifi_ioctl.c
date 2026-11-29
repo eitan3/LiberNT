@@ -444,6 +444,7 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
     ULONG interfaceIndex;
     ULONG64 upperLuid;
     DWORD dwResult;
+    BOOLEAN ScanSucceeded;
 
     EnterCriticalSection(&WlanSvcLock);
 
@@ -472,9 +473,13 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
                 {
                     if (dwResult == ERROR_SUCCESS && bssList != NULL)
                         WlanSvcApplyBssCache(iface, bssList);
-                    WlanSvcIndicateAcm(iface, wlan_notification_acm_scan_complete);
+                    /* The driver's own scan status decides: a failed scan is reported as such,
+                     * not as a completion with whatever list was cached before. */
+                    ScanSucceeded = (pNotif->StatusCode == 0 /* NDIS_STATUS_SUCCESS */);
+                    WlanSvcIndicateAcm(iface, ScanSucceeded ? wlan_notification_acm_scan_complete
+                                                            : wlan_notification_acm_scan_fail);
                     WlanSvcSeedLinkState(iface);
-                    if (!iface->Connected)
+                    if (ScanSucceeded && !iface->Connected)
                         WlanSvcTryAutoConnect(iface);
                 }
 
@@ -586,7 +591,11 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
         case NwifiNotifyRoamingEnd:
             if (iface != NULL)
             {
-                WlanSvcUpdateLinkState(iface);
+                /* A lost roam is followed by a disconnection event, which reports the link
+                 * loss; the live query here would already see the link down and that event
+                 * would then find nothing left to report. */
+                if (pNotif->StatusCode == 0)
+                    WlanSvcUpdateLinkState(iface);
                 WlanSvcIndicateMsm(iface, WLANSVC_NOTIFICATION_MSM_ROAMING_END,
                                    pNotif->StatusCode == 0 ? WLAN_REASON_CODE_SUCCESS : WLAN_REASON_CODE_UNKNOWN);
             }
