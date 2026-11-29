@@ -57,6 +57,14 @@ target_include_directories(iwlbe_cap PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_cap PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.cap COMMAND iwlbe_cap)
 
+# the MSI-X tables' pure logic (iwlmsix.h): the IVAR entry and byte of every cause the reference
+# maps, the enabled sets of each phase, the acknowledgement mask, and the translation of the two
+# cause registers into CSR_INT's layout, against the reference's numbers
+add_executable(iwlbe_msix t_msix.c)
+target_include_directories(iwlbe_msix PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_msix PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.msix COMMAND iwlbe_msix)
+
 # the driver's register callbacks are reached only through the bus: the fake bus of iwlbe.bus
 # checks the context but cannot see a direct call elsewhere in the driver
 find_package(Python3 QUIET COMPONENTS Interpreter)

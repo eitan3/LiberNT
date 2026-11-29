@@ -78,6 +78,9 @@
 #define IWL_RESTOCK_TRACE_MAX           2
 /* Interrupts whose cause came from the table alone, one line each in the service routine (IwlIsr) */
 #define IWL_ICT_TRACE_MAX               8
+/* The MSI-X vectors the first-interrupt record keeps (IwlIsr, IwlLogMsixFirst): the bus routes
+ * one message, the record has room for a few more */
+#define IWL_MSIX_VECTORS_MAX            4
 /* The alive wait writes the receive ring's pointer a second time this many milliseconds after the
  * first write went out (IwlLogRxSample), the same word */
 #define IWL_RX_WRPTR_AGAIN_MS           2
@@ -196,6 +199,20 @@ typedef struct _IWL_ADAPTER
     ULONG RegisterLength;
     BOOLEAN HasInterrupt;
     ULONG MsiMessages;
+    /* The interrupt mode the device is programmed in (IwlRegisterInterrupt): MSI-X when the bus
+     * left the function's MSI-X capability enabled and NDIS connected its message, else the
+     * single-message MSI mode; the enabled cause sets the mapping left (IwlMsixConfigure, read
+     * back from the mask registers) */
+    BOOLEAN MsixEnabled;
+    ULONG MsixFhInit;
+    ULONG MsixHwInit;
+    /* The first interrupt on each MSI-X vector (IwlIsr): taken once per vector, the cause
+     * registers as read, printed by the worker (IwlLogMsixFirst) */
+    volatile LONG MsixFirstTaken[IWL_MSIX_VECTORS_MAX];
+    ULONG MsixFirstFh[IWL_MSIX_VECTORS_MAX];
+    ULONG MsixFirstHw[IWL_MSIX_VECTORS_MAX];
+    ULONG MsixFirstInt[IWL_MSIX_VECTORS_MAX];
+    ULONG MsixFirstCauses[IWL_MSIX_VECTORS_MAX];
     ULONG HwRev;
     ULONG HwRfId;
     volatile BOOLEAN DeviceEnabled;
