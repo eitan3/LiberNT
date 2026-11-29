@@ -171,6 +171,7 @@ typedef struct _VWIFI_ADAPTER
     NDIS_HANDLE EngineWorkItem;
     volatile LONG WorkPending;      /* 0/1: a work item is queued/running     */
     VWIFI_JOB JobQueue[VWIFI_MAX_JOBS];
+    ULONGLONG JobDue[VWIFI_MAX_JOBS];   /* each queued job's due time (interrupt time) */
     ULONG JobHead;
     ULONG JobCount;
     ULONGLONG JobDueTime;
