@@ -14,6 +14,7 @@
 
 #include "iwlhw.h"
 #include "iwlfw.h"
+#include "iwldisc.h"
 
 #define IWL_TAG                         'lwIB'
 
@@ -42,6 +43,10 @@
 #define IWL_SAE_PARAMS_TIMEOUT_MS       3000
 #define IWL_SAE_ROUNDS                  8
 #define IWL_BEACON_LOSS_MS              8000
+
+/* A held DISCONNECT_REQUEST completes with a failure when no disassociation indication
+ * came within this time (the command thread ticks once a second). */
+#define IWL_DISCONNECT_WATCHDOG_MS     2000
 #define IWL_SESSION_DURATION_TU         900
 
 #define IWL_CMD_TIMEOUT_MS              2000
@@ -287,6 +292,7 @@ typedef struct _IWL_ADAPTER
     ULONG ConnectedChannel;
     USHORT AssociationId;
     LONG ConnectedRssi;
+    IWL_DISC DisconnectOid;        /* the held OID_DOT11_DISCONNECT_REQUEST */
     ULONG LinkQuality;            /* last indicated, 0..100 from ConnectedRssi */
     ULONGLONG LinkQualityTime;   /* interrupt time of the last indication */
     ULONG TxRateMask;
@@ -735,6 +741,21 @@ IwlIndicateDot11Status(
     _In_ NDIS_STATUS StatusCode,
     _In_reads_bytes_opt_(BufferSize) PVOID Buffer,
     _In_ ULONG BufferSize);
+
+/* The held OID_DOT11_DISCONNECT_REQUEST: completed after the disassociation
+ * indication (IwlDisconnectIndicated, from IwlLeave), by the command thread's
+ * watchdog when none came, or with a failure at halt. */
+VOID
+IwlDisconnectIndicated(
+    _In_ PIWL_ADAPTER Adapter);
+
+VOID
+IwlDisconnectWatchdog(
+    _In_ PIWL_ADAPTER Adapter);
+
+VOID
+IwlDisconnectCancel(
+    _In_ PIWL_ADAPTER Adapter);
 
 ULONG
 IwlBuildBssList(

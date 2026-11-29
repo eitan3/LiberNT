@@ -1502,6 +1502,65 @@ IwlIndicateDisassociation(
     IwlIndicateDot11Status(Adapter, NDIS_STATUS_DOT11_DISASSOCIATION, &Params, sizeof(Params));
 }
 
+/* The held OID_DOT11_DISCONNECT_REQUEST (iwldisc.h): nwifi blocks on the pending
+ * request and expects the DISASSOCIATION indication first, as vwifi does. */
+static
+VOID
+IwlCompleteDisconnectOid(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ PVOID Request,
+    _In_ NDIS_STATUS Status)
+{
+    if (Request != NULL && Adapter->MiniportAdapterHandle != NULL)
+        NdisMOidRequestComplete(Adapter->MiniportAdapterHandle, Request, Status);
+}
+
+VOID
+IwlDisconnectIndicated(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    PVOID Request = NULL;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    (VOID)IwlDiscIndicated(&Adapter->DisconnectOid, &Request);
+    NdisReleaseSpinLock(&Adapter->Lock);
+    if (Request != NULL)
+    {
+        DPRINT1("IWLBE: disconnect request completed after the disassociation\n");
+        IwlCompleteDisconnectOid(Adapter, Request, NDIS_STATUS_SUCCESS);
+    }
+}
+
+VOID
+IwlDisconnectWatchdog(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    PVOID Request = NULL;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    (VOID)IwlDiscTick(&Adapter->DisconnectOid, KeQueryInterruptTime(),
+                      (ULONGLONG)IWL_DISCONNECT_WATCHDOG_MS * 10000, &Request);
+    NdisReleaseSpinLock(&Adapter->Lock);
+    if (Request != NULL)
+    {
+        DPRINT1("IWLBE: disconnect request completed with a failure: no disassociation within %d ms\n",
+                IWL_DISCONNECT_WATCHDOG_MS);
+        IwlCompleteDisconnectOid(Adapter, Request, NDIS_STATUS_FAILURE);
+    }
+}
+
+VOID
+IwlDisconnectCancel(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    PVOID Request = NULL;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    (VOID)IwlDiscCancel(&Adapter->DisconnectOid, &Request);
+    NdisReleaseSpinLock(&Adapter->Lock);
+    IwlCompleteDisconnectOid(Adapter, Request, NDIS_STATUS_FAILURE);
+}
+
 static
 VOID
 IwlLeave(
@@ -1539,6 +1598,7 @@ IwlLeave(
     IwlSetRxFilter(Adapter, TRUE);
 
     IwlIndicateDisassociation(Adapter, Bssid, Reason);
+    IwlDisconnectIndicated(Adapter);
     IwlIndicateLinkState(Adapter, FALSE);
     DPRINT1("IWLBE: left %02x:%02x:%02x:%02x:%02x:%02x reason %lx\n",
             Bssid[0], Bssid[1], Bssid[2], Bssid[3], Bssid[4], Bssid[5], Reason);
@@ -1713,6 +1773,7 @@ IwlCommandThread(
             IwlDoScan(Adapter);
 
         IwlCheckLink(Adapter);
+        IwlDisconnectWatchdog(Adapter);
     }
 
     IwlLeave(Adapter, TRUE, DOT11_DISASSOC_REASON_OS);

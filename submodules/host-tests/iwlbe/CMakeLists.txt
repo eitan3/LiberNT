@@ -15,6 +15,12 @@ target_include_directories(iwlbe_ctxt PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_ctxt PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.ctxt COMMAND iwlbe_ctxt)
 
+# the held DISCONNECT_REQUEST: held, completed by the indication, by the watchdog, superseded
+add_executable(iwlbe_disc t_disc.c)
+target_include_directories(iwlbe_disc PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_disc PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.disc COMMAND iwlbe_disc)
+
 # the parser itself against the image the tree ships (the shim ntddk.h of this directory
 # stands in for the kernel header the parser includes)
 add_executable(iwlbe_fwparse t_fwparse.c)
