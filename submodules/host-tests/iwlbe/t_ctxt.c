@@ -88,10 +88,11 @@ static void TestContextInfoLayout(void)
 
     memset(Info, 0xA5, sizeof(Info));
     /* what the driver passes: the info page, the scratch, the status word, the two tails in the
-     * second half of the info page, the command ring (128 entries) and the used ring (512) */
+     * second half of the info page, the command ring (128 entries) and the used ring (8192: the
+     * reference's doubled count for this family, mcr_size = ilog2(8192) = 13) */
     IwlBootContextInfo(Info, 0x0000000200001000ULL, 0x0000000200002000ULL, 0x0000000200003000ULL,
                        0x0000000200001000ULL + 2048, 0x0000000200001000ULL + 3072,
-                       0x0000000200004000ULL, 0x0000000200005000ULL, 4, 9);
+                       0x0000000200004000ULL, 0x0000000200005000ULL, 4, 13);
     assert(Get16(Info + 0) == 0 && Get16(Info + 2) == 0 && IwlBootGetLe32(Info + 4) == 0);
     assert(Get64(Info + IWL_CI2_PRPH_INFO) == 0x0000000200001000ULL);
     assert(Get64(Info + IWL_CI2_CR_HEAD) == 0x0000000200003000ULL);
@@ -101,13 +102,13 @@ static void TestContextInfoLayout(void)
     assert(Get64(Info + IWL_CI2_MTR_BASE) == 0x0000000200004000ULL);
     assert(Get64(Info + IWL_CI2_MCR_BASE) == 0x0000000200005000ULL);
     assert(Get16(Info + IWL_CI2_MTR_SIZE) == 4);
-    assert(Get16(Info + IWL_CI2_MCR_SIZE) == 9);
+    assert(Get16(Info + IWL_CI2_MCR_SIZE) == 13);
     for (i = 72; i < 88; i++) assert(Info[i] == 0);             /* vectors and the ring header sizes */
     assert(Get64(Info + IWL_CI2_PRPH_SCRATCH) == 0x0000000200002000ULL);
     assert(IwlBootGetLe32(Info + IWL_CI2_PRPH_SCRATCH_SIZE) == 1660); /* without the FSEQ entries */
     assert(IwlBootGetLe32(Info + 100) == 0);
     for (i = IWL_CI2_SIZE; i < sizeof(Info); i++) assert(Info[i] == 0xA5);
-    printf("context: 104 bytes, mtr 4 mcr 9, scratch size 1660\n");
+    printf("context: 104 bytes, mtr 4 mcr 13, scratch size 1660\n");
 }
 
 static void TestVersionBytes(void)

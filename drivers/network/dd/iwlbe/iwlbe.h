@@ -53,7 +53,11 @@
 #define IWL_CMD_BUFFER_SIZE             4096
 #define IWL_RESP_MAX                    2048
 
-#define IWL_RX_RING_SIZE                512
+/* The receive ring as the reference sizes it for this family: iwl_trans_get_num_rbds doubles the
+ * radio configuration's count for AX210 and later (iwl-trans.h:1164-1174), IWL_NUM_RBDS_EHT is
+ * 4096 (iwl-config.h:382, cfg/rf-fm.c:22), so the queue holds 8192 descriptors (pcie/rx.c:726)
+ * and the context's mcr_size is 13. The buffers posted at a time are the driver's own count */
+#define IWL_RX_RING_SIZE                8192
 #define IWL_RX_POSTED                   504
 #define IWL_RB_PER_CHUNK                16
 #define IWL_RB_CHUNKS                   ((IWL_RX_POSTED + IWL_RB_PER_CHUNK - 1) / IWL_RB_PER_CHUNK)
