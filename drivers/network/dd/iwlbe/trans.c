@@ -1487,6 +1487,7 @@ IwlIsr(
 {
     ULONG Causes, Fh;
 
+    InterlockedIncrement(&Adapter->IsrEntries);
     *QueueDefaultInterruptDpc = FALSE;
     *TargetProcessors = 0;
     if (!Adapter->Registers || !Adapter->IntMask)
@@ -1536,6 +1537,7 @@ VOID
 IwlDpc(
     _In_ PIWL_ADAPTER Adapter)
 {
+    InterlockedIncrement(&Adapter->DpcEntries);
     KeSetEvent(&Adapter->WorkerEvent, IO_NETWORK_INCREMENT, FALSE);
 }
 
@@ -1830,10 +1832,11 @@ IwlLogBootSample(
         Sleep = IwlLe32((PUCHAR)Adapter->PrphInfo.Va + IWL_PI_SLEEP_NOTIF);
     }
     DPRINT1("IWLBE: boot %lu ms: int 0x%08lx seen 0x%08lx hw 0x%08lx gp1 0x%08lx iml %lu cr_tail %lu "
-            "stage 0x%08lx ipc 0x%08lx sleep 0x%08lx\n",
+            "stage 0x%08lx ipc 0x%08lx sleep 0x%08lx isr %lu dpc %lu\n",
             Milliseconds, IwlRead32(Adapter, CSR_INT), Adapter->LoadCausesSeen,
             IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD), IwlRead32(Adapter, CSR_UCODE_DRV_GP1),
-            IwlRead32(Adapter, CSR_IML_RESP_ADDR), IwlLe16(Adapter->RxStatus.Va) & 0xFFF, Stage, Ipc, Sleep);
+            IwlRead32(Adapter, CSR_IML_RESP_ADDR), IwlLe16(Adapter->RxStatus.Va) & 0xFFF, Stage, Ipc, Sleep,
+            (ULONG)Adapter->IsrEntries, (ULONG)Adapter->DpcEntries);
 }
 
 /* At the end of an unsuccessful wait: the program counters of the image's own table (TLV 68), each
