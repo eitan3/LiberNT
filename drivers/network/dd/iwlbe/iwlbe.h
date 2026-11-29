@@ -217,6 +217,9 @@ typedef struct _IWL_ADAPTER
     ULONG RfhSeen;
     volatile LONG RfhLines;
     volatile BOOLEAN RxRestocked;
+    /* the first restock is taken once, by the service routine or by the worker, whichever sees the
+     * ALIVE cause first (InterlockedCompareExchange) */
+    volatile LONG RxRestockTaken;
     /* The load's first write pointer (IwlRestockRx): the word written and the millisecond it went
      * out, and whether the alive wait wrote it a second time (IwlLogRxSample); reset at the kick */
     ULONG RxWrptrValue;
