@@ -94,18 +94,48 @@
 /* The receive DMA engine is the firmware's to configure on this family: the host hands it the
  * rings through the peripheral scratch and the context information (pcie/ctxt-info-v2.c:187-188
  * and 267-268) and writes no receive register (pcie/rx.c iwl_pcie_gen2_rx_init: "We don't configure
- * the RFH"). Of iwl-fh.h (GPL-2.0 OR BSD-3-Clause) the driver needs only the status register as
+ * the RFH"). Of iwl-fh.h (GPL-2.0 OR BSD-3-Clause) the alive wait reads the status register as
  * the AX210 family addresses it (iwl-fh.h:380-384), reached with the umac offset like every UMAC
  * peripheral: bit 31 is the receive-DMA idle bit the reference polls when it stops the receive DMA
  * (pcie/rx.c iwl_pcie_rx_stop), bits 29 and 30 the RBD-fetch and SRAM-to-DRAM idle bits of the
  * same definition, logged raw by the alive wait once the host has restocked. The reference reads
  * no other receive-queue register on this family and never reads the free ring's index registers
  * (RFH_Q_FRBDCB_WIDX/RIDX, iwl-fh.h:334-341), which it writes only in the multi-queue init of
- * the non-gen2 families (pcie/rx.c iwl_pcie_rx_mq_hw_init:947-948, from iwl_pcie_rx_init:1177). */
+ * the non-gen2 families (pcie/rx.c iwl_pcie_rx_mq_hw_init:947-948, from iwl_pcie_rx_init:1177);
+ * the configuration dump below (IwlLogRfhRegs) reads them for the log and writes none. */
 #define RFH_GEN_STATUS_AX210            0xA07824
 #define RFH_GEN_STATUS_RBD_FETCH_IDLE   IWL_BIT(29)
 #define RFH_GEN_STATUS_SRAM_DMA_IDLE    IWL_BIT(30)
 #define RFH_GEN_STATUS_RXF_DMA_IDLE     IWL_BIT(31)
+/* The receive engine's configuration registers, re-declared from iwl-fh.h (GPL-2.0 OR BSD-3-Clause)
+ * for the dump of the alive wait (IwlLogRfhRegs): the queue enable word and the two configuration
+ * words the host programs on the non-gen2 families at the end of iwl_pcie_rx_mq_hw_init
+ * (pcie/rx.c:961-981), the queue's three 64-bit base addresses and its index registers
+ * (iwl-fh.h:331-352), read with the umac offset like every UMAC peripheral (iwl-trans.h:1033-1036).
+ * The header names an AX210 address only for the status word and the DMA configuration word
+ * (iwl-fh.h:381, 388), and the two relocations differ (-0x1fe4 and -0x1fa0), so no other AX210
+ * address follows from them: the enable and the general configuration words are read at the
+ * header's only address, and a word the card does not answer reads 0xbad0f1f2 and is logged as
+ * is. The high dword of a 64-bit register sits at the low one's address + 4 (the LSB/MSB pairs of
+ * iwl-prph.h:323-324). The queue registers exist per queue (RFH_Q_*(q), iwl-fh.h:332-352); the
+ * driver runs queue 0 and dumps queue 1 beside it. iwl-fh.h has no used-ring read index register
+ * (the host resets FRBDCB_WIDX, FRBDCB_RIDX and URBDCB_WIDX only, pcie/rx.c:947-949), so none
+ * is read. */
+#define RFH_RXF_RXQ_ACTIVE              0xA0980C
+#define RFH_GEN_CFG                     0xA09800
+#define RFH_RXF_DMA_CFG_AX210           0xA07880
+#define RFH_Q0_FRBDCB_BA_LSB            0xA08000
+#define RFH_Q_FRBDCB_BA_LSB(q)          (RFH_Q0_FRBDCB_BA_LSB + (q) * 8)
+#define RFH_Q0_FRBDCB_WIDX              0xA08080
+#define RFH_Q_FRBDCB_WIDX(q)            (RFH_Q0_FRBDCB_WIDX + (q) * 4)
+#define RFH_Q0_FRBDCB_RIDX              0xA080C0
+#define RFH_Q_FRBDCB_RIDX(q)            (RFH_Q0_FRBDCB_RIDX + (q) * 4)
+#define RFH_Q0_URBDCB_BA_LSB            0xA08100
+#define RFH_Q_URBDCB_BA_LSB(q)          (RFH_Q0_URBDCB_BA_LSB + (q) * 8)
+#define RFH_Q0_URBDCB_WIDX              0xA08180
+#define RFH_Q_URBDCB_WIDX(q)            (RFH_Q0_URBDCB_WIDX + (q) * 4)
+#define RFH_Q0_URBD_STTS_WPTR_LSB       0xA08200
+#define RFH_Q_URBD_STTS_WPTR_LSB(q)     (RFH_Q0_URBD_STTS_WPTR_LSB + (q) * 8)
 
 
 /* Bits of the registers above: iwl-csr.h (CSR_HW_IF_CONFIG_REG_*, CSR_RESET_LINK_PWR_MGMT_DISABLED,
