@@ -74,17 +74,11 @@
 #define IWL_RESP_MAX                    2048
 
 /* The receive ring as the reference sizes it for this family: iwl_trans_get_num_rbds doubles the
- * radio configuration's count for AX210 and later (iwl-trans.h:1164-1175), IWL_NUM_RBDS_EHT is
- * 512 * 8 (iwl-config.h:382, cfg/rf-fm.c:22), so the queue holds 8192 descriptors (pcie/rx.c:726)
- * and the context's mcr_size is 13.  The buffers posted at a time are the reference's own count
- * for a multi-queue receive device: num_rx_bufs = iwl_trans_get_num_rbds = 8192 (pcie/trans.c:4293-4299),
- * _iwl_pcie_rx_init gives queue_size = num_rx_bufs - 1 = 8191 buffers to the queue with the
- * allocator's IWL_MAX_RX_HW_QUEUES * (RX_CLAIM_REQ_ALLOC - RX_POST_REQ_ALLOC) = 1 * (8 - 2) on top
- * of them (pcie/rx.c:1145-1162, pcie/internal.h:41-42, the pool RX_POOL_SIZE of iwl-fh.h:558-560),
- * every one posted at the first restock, the write pointer in multiples of 8 (pcie/rx.c:283-288):
- * 8184 */
+ * radio configuration's count for AX210 and later (iwl-trans.h:1164-1174), IWL_NUM_RBDS_EHT is
+ * 4096 (iwl-config.h:382, cfg/rf-fm.c:22), so the queue holds 8192 descriptors (pcie/rx.c:726)
+ * and the context's mcr_size is 13. The buffers posted at a time are the driver's own count */
 #define IWL_RX_RING_SIZE                8192
-#define IWL_RX_POSTED                   8191
+#define IWL_RX_POSTED                   504
 #define IWL_RB_PER_CHUNK                16
 #define IWL_RB_CHUNKS                   ((IWL_RX_POSTED + IWL_RB_PER_CHUNK - 1) / IWL_RB_PER_CHUNK)
 
