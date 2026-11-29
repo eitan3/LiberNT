@@ -7,6 +7,7 @@
 
 #include "iwlbe.h"
 #include "iwlboot.h"
+#include "iwlict.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -231,6 +232,74 @@ IwlEnableInterrupts(
     IwlWrite32(Adapter, CSR_INT_MASK, Mask);
 }
 
+/* The interrupt-cause table in DRAM, as the reference's MSI path uses it (pcie/rx.c
+ * iwl_pcie_reset_ict:2213-2240): zeroed, told to the device through CSR_DRAM_INT_TBL_REG (the
+ * address above bit 12 with ENABLE, WRAP_CHECK and WRITE_POINTER, iwlict.h IwlIctRegister), the
+ * pending causes cleared and the reader's index at 0.  Written before the firmware boots
+ * (_iwl_trans_pcie_start_hw, pcie/trans.c:1382) and at the ALIVE cause (trans-gen2.c:381), before
+ * the receive ring's pointer.  Without a table in the device's address range CSR_INT alone carries
+ * the causes, as before */
+static
+VOID
+IwlIctReset(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    ULONGLONG Pa;
+    ULONG Reg;
+
+    if (!Adapter->IctTable.Va)
+        return;
+    NdisAcquireSpinLock(&Adapter->IctLock);
+    Adapter->IctEnabled = FALSE;
+    RtlZeroMemory(Adapter->IctTable.Va, Adapter->IctTable.Length);
+    Pa = IwlDmaAddress(&Adapter->IctTable);
+    Reg = IwlIctRegister(Pa);
+    IwlWrite32(Adapter, CSR_DRAM_INT_TBL_REG, Reg);
+    IwlWrite32(Adapter, CSR_INT, 0xFFFFFFFF);
+    Adapter->IctIndex = 0;
+    Adapter->IctEnabled = TRUE;
+    NdisReleaseSpinLock(&Adapter->IctLock);
+    DPRINT1("IWLBE: ict: table pa 0x%016llx reg 0x%08lx\n", Pa, Reg);
+}
+
+/* iwl_pcie_disable_ict (pcie/rx.c:2243-2250) drops the table from use on the way down; the
+ * register is cleared as well, before the device is reset (IwlStopDevice) */
+static
+VOID
+IwlIctDisable(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    NdisAcquireSpinLock(&Adapter->IctLock);
+    Adapter->IctEnabled = FALSE;
+    NdisReleaseSpinLock(&Adapter->IctLock);
+    if (Adapter->IctTable.Va)
+        IwlWrite32(Adapter, CSR_DRAM_INT_TBL_REG, 0);
+}
+
+/* The table's causes for the service routines, which keep reading CSR_INT beside it (iwlict.h
+ * IwlIctCause): nothing while the table is not in use; the lock keeps one index between the
+ * routine and the worker, which may both be reading */
+static
+ULONG
+IwlIctRead(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    ULONG Cause = 0;
+    unsigned int Index;
+
+    if (!Adapter->IctEnabled)
+        return 0;
+    NdisAcquireSpinLock(&Adapter->IctLock);
+    if (Adapter->IctEnabled)
+    {
+        Index = Adapter->IctIndex;
+        Cause = IwlIctCause(Adapter->IctTable.Va, &Index);
+        Adapter->IctIndex = Index;
+    }
+    NdisReleaseSpinLock(&Adapter->IctLock);
+    return Cause;
+}
+
 static
 BOOLEAN
 IwlSetHwReady(
@@ -326,6 +395,8 @@ IwlApmInit(
         }
         DPRINT1("IWLBE: chick written: 0x%08lx\n", Chick);
     }
+    /* the interrupt-cause table before the firmware boots (pcie/trans.c:1382) */
+    IwlIctReset(Adapter);
     Adapter->DeviceEnabled = TRUE;
     return STATUS_SUCCESS;
 }
@@ -409,6 +480,7 @@ IwlStopDevice(
     Adapter->DeviceEnabled = FALSE;
     Adapter->Loading = FALSE;
     IwlDisableInterrupts(Adapter);
+    IwlIctDisable(Adapter);
     Adapter->IntMask = 0;
     IwlClearBits(Adapter, CSR_GP_CNTRL, CSR_GP_CNTRL_BZ_MAC_INIT);
     IwlSoftwareReset(Adapter);
@@ -456,8 +528,16 @@ IwlAllocateRings(
 
     if (!IwlAllocDma(Adapter, &Adapter->RxFreeBd, IWL_RX_RING_SIZE * IWL_RX_FREE_BD_SIZE, FALSE) ||
         !IwlAllocDma(Adapter, &Adapter->RxUsedBd, IWL_RX_RING_SIZE * IWL_RX_USED_BD_SIZE, FALSE) ||
-        !IwlAllocDma(Adapter, &Adapter->RxStatus, 64, FALSE))
+        !IwlAllocDma(Adapter, &Adapter->RxStatus, 64, FALSE) ||
+        !IwlAllocDma(Adapter, &Adapter->IctTable, IWL_ICT_SIZE, FALSE))
         return STATUS_INSUFFICIENT_RESOURCES;
+    /* the device takes the table's address as bits 31:12 of a 32-bit register (iwlict.h): outside
+     * that range the table is of no use and is released; CSR_INT alone carries the causes */
+    if ((IwlDmaAddress(&Adapter->IctTable) >> 32) || (IwlDmaAddress(&Adapter->IctTable) & (IWL_ICT_SIZE - 1)))
+    {
+        DPRINT1("IWLBE: ict: table pa 0x%016llx unusable\n", IwlDmaAddress(&Adapter->IctTable));
+        IwlFreeDma(Adapter, &Adapter->IctTable);
+    }
 
     for (Chunk = 0; Chunk < IWL_RB_CHUNKS; Chunk++)
     {
@@ -508,6 +588,7 @@ IwlFreeRings(
     IwlFreeDma(Adapter, &Adapter->RxFreeBd);
     IwlFreeDma(Adapter, &Adapter->RxUsedBd);
     IwlFreeDma(Adapter, &Adapter->RxStatus);
+    IwlFreeDma(Adapter, &Adapter->IctTable);
     for (i = 0; i < IWL_RB_CHUNKS; i++)
         IwlFreeDma(Adapter, &Adapter->RxChunks[i]);
     IwlFreeTxRing(Adapter, &Adapter->CmdQueue);
@@ -976,11 +1057,12 @@ IwlLogRxMap(
 {
     const UCHAR *Scratch = Adapter->PrphScratch.Va, *Info = Adapter->ContextInfo.Va;
 
-    DPRINT1("IWLBE: rx map: free 0x%016llx(%c) used 0x%016llx(%c) stts 0x%016llx(%c) rb0 0x%016llx+%lu(%c) "
+    DPRINT1("IWLBE: rx map: free 0x%016llx(%c) used 0x%016llx(%c) stts 0x%016llx(%c) ict 0x%016llx(%c) rb0 0x%016llx+%lu(%c) "
             "rbs %lu ring %lu cb %lu\n",
             IwlDmaAddress(&Adapter->RxFreeBd), IwlCacheTypeOf(Adapter->RxFreeBd.Va),
             IwlDmaAddress(&Adapter->RxUsedBd), IwlCacheTypeOf(Adapter->RxUsedBd.Va),
             IwlDmaAddress(&Adapter->RxStatus), IwlCacheTypeOf(Adapter->RxStatus.Va),
+            IwlDmaAddress(&Adapter->IctTable), Adapter->IctTable.Va ? IwlCacheTypeOf(Adapter->IctTable.Va) : '-',
             Adapter->RbPa[0], IWL_RB_SIZE, Adapter->RbVa[0] ? IwlCacheTypeOf(Adapter->RbVa[0]) : '-', IWL_RX_POSTED,
             IWL_RX_RING_SIZE, IwlLog2(IWL_RX_RING_SIZE));
     DPRINT1("IWLBE: rx cfg: control 0x%08lx ext 0x%08lx rbd 0x%016llx rbd-rsvd 0x%08lx ci-ver %u/%u "
@@ -1410,6 +1492,7 @@ IwlKickFirmware(
     InterlockedExchange(&Adapter->RxAliasLines, 0);
     InterlockedExchange(&Adapter->RfhLines, 0);
     InterlockedExchange(&Adapter->RxFrameLines, 0);
+    InterlockedExchange(&Adapter->IctTraceLines, 0);
     Adapter->RfhSeen = 0xA5A5A5A5;
     Adapter->RxRestocked = FALSE;
     Adapter->RxRestockMs = 0;
@@ -1998,7 +2081,7 @@ IwlIsr(
     _Out_ PBOOLEAN QueueDefaultInterruptDpc,
     _Out_ PULONG TargetProcessors)
 {
-    ULONG Causes, Fh;
+    ULONG Causes, Raw, Ict, Fh;
 
     InterlockedIncrement(&Adapter->IsrEntries);
     *QueueDefaultInterruptDpc = FALSE;
@@ -2006,8 +2089,15 @@ IwlIsr(
     if (!Adapter->Registers || !Adapter->IntMask)
         return FALSE;
 
-    Causes = IwlRead32(Adapter, CSR_INT);
-    if (Causes == 0 || Causes == 0xFFFFFFFF)
+    Raw = IwlRead32(Adapter, CSR_INT);
+    Causes = (Raw == 0xFFFFFFFF) ? 0 : Raw;
+    /* the causes of the table beside CSR_INT's (iwlict.h): one line when the table alone carried
+     * the interrupt, bounded */
+    Ict = IwlIctRead(Adapter);
+    if (Ict && !Causes && InterlockedIncrement(&Adapter->IctTraceLines) <= IWL_ICT_TRACE_MAX)
+        DPRINT1("IWLBE: ict cause 0x%08lx (CSR_INT 0x%08lx)\n", Ict, Raw);
+    Causes |= Ict;
+    if (!Causes)
         return FALSE;
 
     Fh = IwlRead32(Adapter, CSR_FH_INT_STATUS);
@@ -2557,6 +2647,8 @@ IwlWorkerThread(
         Causes = (ULONG)InterlockedExchange(&Adapter->PendingCauses, 0);
         if (Adapter->Registers && Adapter->DeviceEnabled)
         {
+            /* the table's causes beside CSR_INT's (iwlict.h) */
+            Causes |= IwlIctRead(Adapter);
             Polled = IwlRead32(Adapter, CSR_INT);
             Fh = 0;
             if (Polled && Polled != 0xFFFFFFFF)
@@ -2604,6 +2696,8 @@ IwlWorkerThread(
             if (Causes & CSR_INT_BIT_ALIVE)
             {
                 IwlRearmChickAtAlive(Adapter);
+                /* the table again at the ALIVE cause, before the pointer (trans-gen2.c:381) */
+                IwlIctReset(Adapter);
                 IwlRestockRx(Adapter);
             }
             if (Causes & CSR_INT_BIT_RF_KILL)
