@@ -11,6 +11,13 @@
 #define NDEBUG
 #include <debug.h>
 
+/* iwldisc.h's status values are the NDIS ones oid.c completes the request with. */
+C_ASSERT(IWL_DISC_SUCCESS == (ULONG)NDIS_STATUS_SUCCESS);
+C_ASSERT(IWL_DISC_PENDING == (ULONG)NDIS_STATUS_PENDING);
+C_ASSERT(IWL_DISC_FAILURE == (ULONG)NDIS_STATUS_FAILURE);
+C_ASSERT(IWL_DISC_INVALID_STATE == (ULONG)NDIS_STATUS_INVALID_STATE);
+
+
 NDIS_OID IwlSupportedOids[] =
 {
     OID_GEN_SUPPORTED_LIST,
@@ -188,6 +195,7 @@ IwlDot11Query(
             Mode.uCurrentOpMode = Adapter->OperationMode;
             return IwlQueryBuffer(Request, &Mode, sizeof(Mode));
         }
+
 
         case OID_DOT11_CURRENT_PHY_TYPE:
             return IwlQueryUlong(Request, (ULONG)Adapter->CurrentPhyType);
@@ -592,6 +600,47 @@ IwlSetScanRequest(
 
 static
 NDIS_STATUS
+IwlSetDisconnectRequest(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ PNDIS_OID_REQUEST Request)
+{
+    PVOID Superseded = NULL;
+    unsigned int Result;
+
+    /* Held while associated and completed after the disassociation indication (the
+     * command thread leaves the BSS); not associated, nwifi expects INVALID_STATE. */
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Result = IwlDiscStart(&Adapter->DisconnectOid, Request,
+                          Adapter->LinkState == IwlLinkAssociated,
+                          KeQueryInterruptTime(), &Superseded);
+    NdisReleaseSpinLock(&Adapter->Lock);
+
+    if (Superseded != NULL)
+        NdisMOidRequestComplete(Adapter->MiniportAdapterHandle, Superseded, NDIS_STATUS_FAILURE);
+
+    if (Result != IWL_DISC_PENDING)
+    {
+        DPRINT1("IWLBE: disconnect request while not associated -> INVALID_STATE\n");
+        return (NDIS_STATUS)Result;
+    }
+
+    if (Request->RequestType == NdisRequestMethod)
+    {
+        Request->DATA.METHOD_INFORMATION.BytesWritten = 0;
+        Request->DATA.METHOD_INFORMATION.BytesRead = Request->DATA.METHOD_INFORMATION.InputBufferLength;
+    }
+    else
+    {
+        Request->DATA.SET_INFORMATION.BytesRead = Request->DATA.SET_INFORMATION.InformationBufferLength;
+    }
+
+    DPRINT1("IWLBE: disconnect request -> PENDING, leaving the BSS\n");
+    IwlQueueCommand(Adapter, IwlCommandDisconnect);
+    return NDIS_STATUS_PENDING;
+}
+
+static
+NDIS_STATUS
 IwlDot11Set(
     _In_ PIWL_ADAPTER Adapter,
     _In_ PNDIS_OID_REQUEST Request)
@@ -755,7 +804,7 @@ IwlDot11Set(
             break;
 
         case OID_DOT11_DISCONNECT_REQUEST:
-            IwlQueueCommand(Adapter, IwlCommandDisconnect);
+            Status = IwlSetDisconnectRequest(Adapter, Request);
             break;
 
         case OID_DOT11_RESET_REQUEST:
@@ -882,10 +931,8 @@ IwlOidMethod(
             return NDIS_STATUS_SUCCESS;
 
         case OID_DOT11_DISCONNECT_REQUEST:
-        case OID_DOT11_RESET_REQUEST:
-            Request->DATA.METHOD_INFORMATION.BytesWritten = 0;
-            IwlQueueCommand(Adapter, IwlCommandDisconnect);
-            return NDIS_STATUS_SUCCESS;
+            return IwlSetDisconnectRequest(Adapter, Request);
+
 
         default:
             return NDIS_STATUS_NOT_SUPPORTED;

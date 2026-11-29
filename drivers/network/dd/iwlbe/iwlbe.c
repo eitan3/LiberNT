@@ -281,6 +281,8 @@ IwlReleaseAdapter(
         Adapter->CommandThread = NULL;
     }
 
+    IwlDisconnectCancel(Adapter);
+
     Adapter->Halting = TRUE;
     Adapter->DataPathRunning = FALSE;
     Adapter->HardwareReady = FALSE;
