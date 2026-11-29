@@ -571,6 +571,30 @@ static void TestSessionProtect(void)
     IwlSessionProtectBuild(Cmd, sizeof(Cmd), 0, 900);
     assert(memcmp(Cmd, Expected, 16) == 0 && memcmp(Cmd + 16, Zero, 8) == 0);
     PrintPayload("ours, the SESSION_PROTECTION_CMD of the join", 3, IWL_CMD_SESSION_PROTECTION, Cmd, 16);
+
+    /* the end (mac.c IwlEndSession): mvm/time-event.c:740-761 iwl_mvm_cancel_session_protection sends
+     * id_and_color the link, FW_CTXT_ACTION_REMOVE 3 (fw/api/context.h:40-45), conf_id
+     * SESSION_PROTECT_CONF_ASSOC 0, and the designated initializer leaves duration_tu, repetition_count
+     * and interval zero: the whole struct iwl_session_prot_cmd of 24 bytes (fw/api/time-event.h:483-492);
+     * the two words differ from the join's command and nothing else does */
+    {
+        unsigned char End[IWL_SESSION_CMD_SIZE];
+        static const unsigned char ExpectedEnd[IWL_SESSION_CMD_SIZE] = { 0, 0, 0, 0, 3, 0, 0, 0 };
+        unsigned long i;
+
+        C_ASSERT(IWL_SESSION_CMD_SIZE == 24);
+        memset(End, 0xA5, sizeof(End));
+        IwlSessionProtectEnd(End, sizeof(End), 0);
+        assert(memcmp(End, ExpectedEnd, 8) == 0 && memcmp(End + 8, Zero, 8) == 0 && memcmp(End + 16, Zero, 8) == 0);
+        assert(End[4] != Cmd[4] && End[4] == IWL_FW_CTXT_ACTION_REMOVE && Le32(Cmd + 4) == IWL_FW_CTXT_ACTION_ADD);
+        /* a short buffer stays zero over its length and nothing else is written */
+        memset(End, 0xA5, sizeof(End));
+        IwlSessionProtectEnd(End, IWL_SESSION_CMD_SIZE - 1, 0);
+        for (i = 0; i < IWL_SESSION_CMD_SIZE - 1; i++)
+            assert(End[i] == 0);
+        assert(End[IWL_SESSION_CMD_SIZE - 1] == 0xA5);
+        PrintPayload("ours, the SESSION_PROTECTION_CMD that ends it", 3, IWL_CMD_SESSION_PROTECTION, ExpectedEnd, 16);
+    }
 }
 
 int main(void)

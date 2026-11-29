@@ -34,9 +34,23 @@
  *   fw/api/mac-cfg.h:32-34, 115-117   SESSION_PROTECTION_CMD 0x5 and its notification 0xFB of MAC_CONF_GROUP
  *   mvm/time-event.c:1415-1468   iwl_mvm_schedule_session_protection: id_and_color the link's fw id in the
  *                              MLD API (:722-730, "link ID == MAC ID" at :960), action ADD, conf_id
- *                              SESSION_PROTECT_CONF_ASSOC, duration_tu 900 TU (mvm/mac80211.c:2621-2622);
- *                              the struct itself is in fw/api/session-protect.h, which is not in the
- *                              reference set: the four words are the ones the code fills
+ *                              SESSION_PROTECT_CONF_ASSOC, duration_tu 900 TU (mvm/mac80211.c:2621-2622)
+ *   mvm/time-event.c:740-761     iwl_mvm_cancel_session_protection ends it: id_and_color the link, action
+ *                              FW_CTXT_ACTION_REMOVE, conf_id SESSION_PROTECT_CONF_ASSOC, the other words
+ *                              zero as the designated initializer leaves them; reached from
+ *                              iwl_mvm_stop_session_protection (:913-942) through
+ *                              __iwl_mvm_remove_time_event (:798-836: with the SESSION_PROT_CMD
+ *                              capability and a conf_id below SESSION_PROTECT_CONF_MAX_ID, "Session
+ *                              protection is still ongoing. Cancel it"); the reference stops it when a
+ *                              beacon of the associated AP arrives (mvm/mac80211.c:2673-2679), when the
+ *                              station leaves the association (:4053, :4061), when a link is deactivated
+ *                              (mvm/link.c:112-118) and when an authentication or an association fails
+ *                              (mvm/mac80211.c:4155-4167), not when it succeeds
+ *   fw/api/time-event.h:483-492 struct iwl_session_prot_cmd: id_and_color, action, conf_id, duration_tu,
+ *                              repetition_count, interval, 24 bytes; :484-486 "The firmware supports only one
+ *                              concurrent session protection per vif. Adding a new session protection will
+ *                              remove any currently running session" (fw/api/session-protect.h is not in
+ *                              the reference set)
  *   fw/api/phy-ctxt.h:152-175    struct iwl_phy_context_cmd, the layout of _VER_6 the image declares, 32
  *                              bytes at IWL_PHY_*: id_and_color, action, the channel info (:65-71: the
  *                              channel as a word, band, width, ctrl_pos, reserved), lmac_id, the sbb union
@@ -150,4 +164,27 @@ IwlSessionProtectBuild(
     IwlLinkPutLe32(Cmd + 4, IWL_FW_CTXT_ACTION_ADD);
     IwlLinkPutLe32(Cmd + 8, IWL_SESSION_CONF_ASSOC);
     IwlLinkPutLe32(Cmd + 12, DurationTu);
+}
+
+/* End the link's session protection as the reference's iwl_mvm_cancel_session_protection sends it
+ * (mvm/time-event.c:740-761): the link's fw id as id_and_color, the REMOVE action and the association
+ * protection as conf_id, the duration, the repetition count and the interval zero.  The rest of the
+ * caller's buffer stays zero.  Size is the caller's buffer and must hold the six words. */
+static inline
+void
+IwlSessionProtectEnd(
+    unsigned char *Cmd,
+    unsigned long Size,
+    unsigned long LinkId)
+{
+    unsigned long i;
+
+    for (i = 0; i < Size; i++)
+        Cmd[i] = 0;
+    if (Size < IWL_SESSION_CMD_SIZE)
+        return;
+
+    IwlLinkPutLe32(Cmd + 0, LinkId);
+    IwlLinkPutLe32(Cmd + 4, IWL_FW_CTXT_ACTION_REMOVE);
+    IwlLinkPutLe32(Cmd + 8, IWL_SESSION_CONF_ASSOC);
 }
