@@ -401,6 +401,38 @@
 #define IWL_ALIVE_LMAC2_ERR_TABLE       68
 #define IWL_ALIVE_UMAC_ERR_TABLE        108
 #define IWL_ERR_TABLE_WORDS             16
+/* The firmware file's own record of its error tables: TLV IWL_UCODE_TLV_TYPE_REGIONS (DEBUG_BASE + 3,
+ * fw/file.h:37,120) carries one struct iwl_fw_ini_region_tlv per TLV (fw/api/dbg-tlv.h:180-196)
+ * after the file TLV's 8-byte header: the ini header's version and domain (dbg-tlv.h:39-43), id 8,
+ * type 12, sub_type 13, name 16 (IWL_FW_INI_MAX_NAME 32, dbg-tlv.h:11,187), and for a special device
+ * memory region (type IWL_FW_INI_REGION_SPECIAL_DEVICE_MEMORY 17, dbg-tlv.h:402-420) the struct
+ * iwl_fw_ini_region_special_device_memory at 48 (dbg-tlv.h:121-127: type, version, base_addr 52,
+ * size 56, offset 60).  The reference reads the address as base_addr + offset without the
+ * cache-control bits and keeps the UMAC, LMAC 1 and 2, TCM 1 and 2, RCM 1 and 2 tables by sub_type
+ * (iwl-drv.c iwl_parse_dbg_tlv_assert_tables:732-786; the sub_types of dbg-tlv.h:430-436).  The
+ * shipped image declares all seven; the ALIVE notification carries the UMAC and LMAC addresses
+ * only (IWL_ALIVE_*_ERR_TABLE above), and the two agree */
+#define IWL_TLV_TYPE_REGIONS            0x1000008
+#define IWL_REGION_TYPE                 12
+#define IWL_REGION_SUB_TYPE             13
+#define IWL_REGION_SPECIAL_MEM          48
+#define IWL_REGION_SPECIAL_BASE         52
+#define IWL_REGION_SPECIAL_OFFSET       60
+#define IWL_REGION_SPECIAL_MEM_END      64
+#define IWL_REGION_SPECIAL_DEVICE_MEMORY 17
+#define IWL_REGION_SUB_UMAC_ERROR_TABLE  5
+#define IWL_REGION_SUB_LMAC1_ERROR_TABLE 7
+#define IWL_REGION_SUB_LMAC2_ERROR_TABLE 10
+#define IWL_REGION_SUB_TCM1_ERROR_TABLE  14
+#define IWL_REGION_SUB_TCM2_ERROR_TABLE  16
+#define IWL_REGION_SUB_RCM1_ERROR_TABLE  18
+#define IWL_REGION_SUB_RCM2_ERROR_TABLE  20
+/* The TCM and RCM error tables as the reference reads them, raw (fw/dump.c:208-220 struct
+ * iwl_tcm_error_event_table, :253-271 struct iwl_rcm_error_event_table, both 23 words: valid,
+ * error_id, blink2, ilink1, ilink2, data1-3, logpc, frame_pointer, stack_pointer, msgid, isr, then
+ * TCM hw_status[5] sw_status[1] reserved[4], RCM frame_hw_status mbx_lmac_to_rcm_req
+ * mbx_rcm_to_lmac_req mh_ctl mh_addr1_lo mh_info mh_err reserved[3]); the image's size 0x5c */
+#define IWL_ERR_TABLE_TCM_WORDS         23
 
 #define IWL_FW_CTXT_ACTION_ADD          1
 #define IWL_FW_CTXT_ACTION_MODIFY       2
