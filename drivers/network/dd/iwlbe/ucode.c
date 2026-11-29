@@ -211,9 +211,13 @@ IwlWaitAlive(
         return STATUS_DEVICE_HARDWARE_ERROR;
     }
 
-    Adapter->SkuId[0] = IwlLe32(Adapter->NotifData + IWL_ALIVE_SKU_ID);
-    Adapter->SkuId[1] = IwlLe32(Adapter->NotifData + IWL_ALIVE_SKU_ID + 4);
-    Adapter->SkuId[2] = IwlLe32(Adapter->NotifData + IWL_ALIVE_SKU_ID + 8);
+    /* the SKU id is in the notification from version 6 on (mvm/fw.c iwl_alive_fn) */
+    if (IwlFirmwareNotifVer(&Adapter->Fw, IWL_GRP_LEGACY, IWL_CMD_ALIVE) >= 6)
+    {
+        Adapter->SkuId[0] = IwlLe32(Adapter->NotifData + IWL_ALIVE_SKU_ID);
+        Adapter->SkuId[1] = IwlLe32(Adapter->NotifData + IWL_ALIVE_SKU_ID + 4);
+        Adapter->SkuId[2] = IwlLe32(Adapter->NotifData + IWL_ALIVE_SKU_ID + 8);
+    }
     IwlFirmwareAlive(Adapter);
     DPRINT1("IWLBE: firmware alive, sku %08lx %08lx %08lx\n", Adapter->SkuId[0], Adapter->SkuId[1], Adapter->SkuId[2]);
     return STATUS_SUCCESS;
@@ -294,20 +298,21 @@ VOID
 IwlUpdateChannels(
     _In_ PIWL_ADAPTER Adapter,
     _In_reads_bytes_(Length) const UCHAR *Response,
-    _In_ ULONG Length)
+    _In_ ULONG Length,
+    _In_ ULONG Header)
 {
     ULONG Count, i, Flags, Channel;
 
     Adapter->Channels2GCount = 0;
     Adapter->Channels5GCount = 0;
 
-    if (Length >= IWL_MCC_RESP_HEADER)
+    if (Length >= Header)
     {
-        Count = IwlLe32(Response + IWL_MCC_RESP_N_CHANNELS);
-        Count = min(Count, (Length - IWL_MCC_RESP_HEADER) / 4);
+        Count = IwlLe32(Response + Header - 4);
+        Count = min(Count, (Length - Header) / 4);
         for (i = 0; i < Count; i++)
         {
-            Flags = IwlLe32(Response + IWL_MCC_RESP_HEADER + 4 * i);
+            Flags = IwlLe32(Response + Header + 4 * i);
             if (!(Flags & IWL_NVM_CHANNEL_VALID))
                 continue;
             if (i < 14)
@@ -348,7 +353,7 @@ IwlConfigureFirmware(
 {
     UCHAR Buffer[IWL_SCAN_CONFIG_SIZE], Mcc[IWL_MCC_CMD_SIZE];
     PUCHAR Response;
-    ULONG Returned = 0;
+    ULONG Returned = 0, Header;
     NTSTATUS Status;
 
     IwlPutLe32(Buffer, Adapter->ValidTxChains);
@@ -386,6 +391,7 @@ IwlConfigureFirmware(
 
     RtlZeroMemory(Mcc, sizeof(Mcc));
     IwlPutLe16(Mcc, IWL_MCC_WORLD);
+    Header = IwlMccRespHeader(&Adapter->Fw);
     Status = IwlSendCommand(Adapter, IWL_GRP_LEGACY, IWL_CMD_MCC_UPDATE, Mcc, sizeof(Mcc),
                             Response, IWL_RESP_MAX, &Returned);
     if (!NT_SUCCESS(Status))
@@ -393,9 +399,54 @@ IwlConfigureFirmware(
         DPRINT1("IWLBE: regulatory update failed 0x%08lx, using default channels\n", Status);
         Returned = 0;
     }
-    IwlUpdateChannels(Adapter, Response, Returned);
+    IwlUpdateChannels(Adapter, Response, Returned, Header);
     IwlFree(Response);
     return Adapter->FirmwareDead ? STATUS_DEVICE_HARDWARE_ERROR : STATUS_SUCCESS;
+}
+
+/* The notification versions the driver parses with, against the versions the image declares: one
+ * line per difference (TX_CMD is sent from the transmit queues, not IwlSendCommand, so its command
+ * version is checked here too). Groups as the image declares them: its legacy notifications under
+ * IWL_GRP_LEGACY, the MCC and TX responses under IWL_GRP_LONG. */
+static const struct
+{
+    UCHAR Group;
+    UCHAR Command;
+    UCHAR Notification;
+    UCHAR Version;
+    PCSTR Name;
+} IwlNotificationVersions[] =
+{
+    { IWL_GRP_LEGACY, IWL_CMD_TX, FALSE, 12, "TX_CMD" },
+    { IWL_GRP_LEGACY, IWL_CMD_TX, TRUE, 9, "TX_CMD response" },
+    { IWL_GRP_LEGACY, IWL_CMD_ALIVE, TRUE, 8, "UCODE_ALIVE_NTFY" },
+    { IWL_GRP_LEGACY, IWL_CMD_SCAN_COMPLETE_UMAC, TRUE, 1, "SCAN_COMPLETE_UMAC" },
+    { IWL_GRP_LEGACY, IWL_CMD_SCAN_ITERATION_COMPLETE, TRUE, 3, "SCAN_ITERATION_COMPLETE_UMAC" },
+    { IWL_GRP_LEGACY, IWL_CMD_RX_MPDU, TRUE, 10, "REPLY_RX_MPDU_CMD" },
+    { IWL_GRP_LONG, IWL_CMD_MCC_UPDATE, TRUE, 10, "MCC_UPDATE response" },
+    { IWL_GRP_MAC_CONF, IWL_CMD_MISSED_BEACONS, TRUE, 5, "MISSED_BEACONS_NOTIF" },
+    { IWL_GRP_MAC_CONF, IWL_CMD_SESSION_PROTECTION_NOTIF, TRUE, 3, "SESSION_PROTECTION_NOTIF" },
+    { IWL_GRP_REGULATORY, IWL_CMD_PNVM_INIT_COMPLETE, TRUE, 1, "PNVM_INIT_COMPLETE_NTFY" },
+};
+
+static
+VOID
+IwlLogFirmwareVersions(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    ULONG i;
+    UCHAR Declared;
+
+    for (i = 0; i < RTL_NUMBER_OF(IwlNotificationVersions); i++)
+    {
+        Declared = IwlNotificationVersions[i].Notification ?
+            IwlFirmwareNotifVer(&Adapter->Fw, IwlNotificationVersions[i].Group, IwlNotificationVersions[i].Command) :
+            IwlFirmwareCmdVer(&Adapter->Fw, IwlNotificationVersions[i].Group, IwlNotificationVersions[i].Command);
+        if (Declared != IWL_FW_CMD_VER_UNKNOWN && Declared != IwlNotificationVersions[i].Version)
+            DPRINT1("IWLBE: %s declared version %u, the driver's structure is version %u\n",
+                    IwlNotificationVersions[i].Name, Declared, IwlNotificationVersions[i].Version);
+    }
+    DPRINT1("IWLBE: %lu command versions declared by the image\n", Adapter->Fw.CmdVersionCount);
 }
 
 NTSTATUS
@@ -404,6 +455,7 @@ IwlBootFirmware(
 {
     NTSTATUS Status;
 
+    IwlLogFirmwareVersions(Adapter);
     Status = IwlWaitAlive(Adapter);
     if (NT_SUCCESS(Status))
         Status = IwlLoadPnvm(Adapter);

@@ -231,6 +231,13 @@
 #define IWL_PC_NAME_LENGTH              32
 #define IWL_PC_ENTRY_SIZE               (IWL_PC_NAME_LENGTH + 4)
 #define IWL_PC_MAX                      16
+/* The image's command-version table (TLV IWL_TLV_CMD_VERSIONS of fw/file.h): entries of four bytes
+ * (IWL_FW_CMD_VERSION_ENTRY_SIZE, sizeof struct iwl_fw_cmd_version there: cmd, group, cmd_ver,
+ * notif_ver); 99 is IWL_FW_CMD_VER_UNKNOWN, "not declared" (fw/file.h:1033). The shipped image
+ * carries 244 entries; the legacy commands are declared under group 1 (IWL_GRP_LONG). */
+#define IWL_FW_CMD_VER_UNKNOWN           99
+#define IWL_FW_CMD_VERSION_ENTRY_SIZE    4
+#define IWL_FW_CMD_VERSION_MAX           512
 
 /* The boot structures as byte offsets, verified against the reference layouts:
  *  - the peripheral scratch (IWL_PS_*): struct iwl_prph_scratch_ctrl_cfg and iwl_prph_scratch of
@@ -381,10 +388,18 @@
 #define IWL_BT_COEX_NW                  1
 #define IWL_BT_COEX_MODULES             (IWL_BIT(0) | IWL_BIT(4))
 
-/* MCC_UPDATE */
+/* MCC_UPDATE: the request is struct iwl_mcc_update_cmd of fw/api/nvm-reg.h, 28 bytes (the reference
+ * sends it whole whatever the declared command version: mvm/nvm.c iwl_mvm_update_mcc); the response
+ * header is by notification version (LAR_UPDATE_MCC_CMD_RESP_S_VER_3 at :351, _VER_4 at :379,
+ * _VER_8 at :409; the image declares 10): n_channels is the last word of the header and the
+ * channel list follows it */
 #define IWL_MCC_CMD_SIZE                28
-#define IWL_MCC_RESP_HEADER             24
-#define IWL_MCC_RESP_N_CHANNELS         20
+#define IWL_MCC_RESP_HEADER_V3          16
+#define IWL_MCC_RESP_HEADER_V4          20
+#define IWL_MCC_RESP_HEADER_V8          24
+/* IWL_UCODE_TLV_CAPA_MCC_UPDATE_11AX_SUPPORT of fw/file.h:527, capability number 89 of the
+ * ENABLED_CAPABILITIES TLV (word 89 / 32, bit 89 % 32), which selects the 20-byte header */
+#define IWL_FW_CAPA_MCC_11AX            89
 #define IWL_NVM_CHANNEL_VALID           IWL_BIT(0)
 #define IWL_NVM_CHANNEL_ACTIVE          IWL_BIT(3)
 #define IWL_NVM_CHANNEL_RADAR           IWL_BIT(4)

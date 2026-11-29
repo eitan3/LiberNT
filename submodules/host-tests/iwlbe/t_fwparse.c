@@ -353,6 +353,155 @@ static void TestPcTableRules(void)
     printf("pc table rules: a partial entry dropped, a short table empty, the cap held\n");
 }
 
+/* the command-version table the image carries (TLV 48): 244 entries, the versions of every
+ * command and notification the driver uses, as the reference's decode of the same file lists them */
+static void TestCmdVersionsOfTheImage(void)
+{
+    IWL_FIRMWARE Fw;
+    ULONG i;
+
+    memset(&Fw, 0, sizeof(Fw));
+    Fw.File = Image;
+    Fw.FileLength = ImageLength;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS);
+    assert(Fw.CmdVersionCount == 244);
+
+    /* commands: a legacy command is looked up under the group the image declares it (1) */
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_TX_ANT_CONFIGURATION) == 1);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LONG, IWL_CMD_TX_ANT_CONFIGURATION) == 1);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_BT_CONFIG) == 6);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_POWER_TABLE) == 7);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_MCC_UPDATE) == 1);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_PHY_CONFIGURATION) == 3);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_PHY_CONTEXT) == 6);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LONG, IWL_CMD_SCAN_CFG) == 5);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LONG, IWL_CMD_SCAN_REQ_UMAC) == 18);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_SYSTEM, IWL_CMD_SOC_CONFIGURATION) == 2);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_MAC_CONF, IWL_CMD_SESSION_PROTECTION) == 2);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_MAC_CONF, IWL_CMD_MAC_CONFIG) == 4);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_MAC_CONF, IWL_CMD_LINK_CONFIG) == 9);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_MAC_CONF, IWL_CMD_STA_CONFIG) == 3);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_DATA_PATH, IWL_CMD_SCD_QUEUE_CONFIG) == 3);
+    /* not declared: the init commands, the station removal, the legacy TX command's command
+     * version under group 0, the alive notification's command version */
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_SYSTEM, IWL_CMD_INIT_EXTENDED_CFG) == IWL_FW_CMD_VER_UNKNOWN);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_INIT_COMPLETE) == IWL_FW_CMD_VER_UNKNOWN);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_MAC_CONF, IWL_CMD_STA_REMOVE) == IWL_FW_CMD_VER_UNKNOWN);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_ALIVE) == IWL_FW_CMD_VER_UNKNOWN);
+
+    /* notifications: the group as the image declares them */
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_ALIVE) == 8);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_SCAN_COMPLETE_UMAC) == 1);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_SCAN_ITERATION_COMPLETE) == 3);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_RX_MPDU) == 10);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_TX) == 9);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LONG, IWL_CMD_TX) == 9);      /* declared under both groups */
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LONG, IWL_CMD_TX) == 12);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LONG, IWL_CMD_MCC_UPDATE) == 10);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_MAC_CONF, IWL_CMD_MISSED_BEACONS) == 5);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_MAC_CONF, IWL_CMD_SESSION_PROTECTION_NOTIF) == 3);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_DATA_PATH, IWL_CMD_SCD_QUEUE_CONFIG) == 2);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_REGULATORY, IWL_CMD_PNVM_INIT_COMPLETE) == 1);
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_MCC_UPDATE) == IWL_FW_CMD_VER_UNKNOWN);
+    /* the MCC response header the driver parses with: the image declares notification version 10 */
+    assert(IwlMccRespHeader(&Fw) == IWL_MCC_RESP_HEADER_V8);
+    /* the alive notification's version is the one the SKU id offset is written for */
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LEGACY, IWL_CMD_ALIVE) >= 6);
+    for (i = 0; i < Fw.CmdVersionCount; i++)
+        assert(Fw.CmdVersions[i].Group <= 0x14 && Fw.CmdVersions[i].CommandVersion <= 99 && Fw.CmdVersions[i].NotificationVersion <= 99);
+    printf("cmd versions: 244 entries; ALIVE ntf 8, PHY_CFG 3, SCAN_REQ 18, LINK 9, MCC ntf 10, TX 12/9\n");
+}
+
+/* the table's rules on images built here: whole entries only, the fields in the file's order,
+ * the table capped, a 99 declared version is "not declared" */
+static void TestCmdVersionRules(void)
+{
+    IWL_FIRMWARE Fw;
+    unsigned char Small[IWL_UCODE_TLV_START + 8 + 8 + 8 + 8 + IWL_FW_CMD_VERSION_ENTRY_SIZE * (IWL_FW_CMD_VERSION_MAX + 1) + 8 + 4 + 8 + 4];
+    ULONG Offset, i;
+
+    memset(&Fw, 0, sizeof(Fw));
+    memset(Small, 0, sizeof(Small));
+    PutLe32(Small + 4, IWL_UCODE_MAGIC);
+    Offset = IWL_UCODE_TLV_START;
+    /* two whole entries and a two-byte tail: the tail is not a declaration */
+    PutLe32(Small + Offset, IWL_TLV_CMD_VERSIONS);
+    PutLe32(Small + Offset + 4, 2 * IWL_FW_CMD_VERSION_ENTRY_SIZE + 2);
+    Small[Offset + 8] = 0x1c; Small[Offset + 9] = 0x01; Small[Offset + 10] = 12; Small[Offset + 11] = 9;
+    Small[Offset + 12] = 0x01; Small[Offset + 13] = 0x02; Small[Offset + 14] = 99; Small[Offset + 15] = 0;
+    Small[Offset + 16] = 0x77; Small[Offset + 17] = 0xFF;
+    Offset += 8 + 2 * IWL_FW_CMD_VERSION_ENTRY_SIZE + 4;          /* the 2 tail bytes pad to 4 */
+    PutLe32(Small + Offset, IWL_TLV_ENABLED_CAPABILITIES);      /* no 11ax capability (89: word 2, bit 25) */
+    PutLe32(Small + Offset + 4, 8);
+    PutLe32(Small + Offset + 8, 2);
+    PutLe32(Small + Offset + 12, 0);
+    Offset += 16;
+    PutLe32(Small + Offset, IWL_TLV_IML);
+    PutLe32(Small + Offset + 4, 2);
+    Small[Offset + 8] = 0x06; Small[Offset + 9] = 0x50;
+    Offset += 8 + 4;
+    PutLe32(Small + Offset, IWL_TLV_SEC_RT);
+    PutLe32(Small + Offset + 4, 4);
+    Offset += 8 + 4;
+    Fw.File = Small; Fw.FileLength = Offset;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS);
+    assert(Fw.CmdVersionCount == 2);
+    assert(Fw.CmdVersions[0].Command == 0x1c && Fw.CmdVersions[0].Group == 1 && Fw.CmdVersions[0].CommandVersion == 12 && Fw.CmdVersions[0].NotificationVersion == 9);
+    assert(Fw.CmdVersions[1].Command == 1 && Fw.CmdVersions[1].Group == 2 && Fw.CmdVersions[1].CommandVersion == 99 && Fw.CmdVersions[1].NotificationVersion == 0);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_LEGACY, 0x1c) == 12);          /* the legacy group looks under 1 */
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LEGACY, 0x1c) == IWL_FW_CMD_VER_UNKNOWN); /* notifications: the exact group */
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_LONG, 0x1c) == 9);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_SYSTEM, 0x01) == IWL_FW_CMD_VER_UNKNOWN);  /* a 99 is not declared */
+    assert(IwlFirmwareNotifVer(&Fw, IWL_GRP_SYSTEM, 0x01) == 0);        /* a 0 notification version is a version */
+    /* the MCC response header without a declared version and without the 11ax capability: v3 */
+    assert(IwlMccRespHeader(&Fw) == IWL_MCC_RESP_HEADER_V3);
+    /* with the 11ax capability (word 2, bit 25): v4; the capability TLV follows the padded table */
+    PutLe32(Small + IWL_UCODE_TLV_START + 20 + 12, 1UL << (IWL_FW_CAPA_MCC_11AX % 32));
+    PutLe32(Small + IWL_UCODE_TLV_START + 20 + 8, IWL_FW_CAPA_MCC_11AX / 32);
+    memset(&Fw, 0, sizeof(Fw));
+    Fw.File = Small; Fw.FileLength = Offset;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS && IwlMccRespHeader(&Fw) == IWL_MCC_RESP_HEADER_V4);
+    /* with a declared notification version 10: v8, whatever the capability says */
+    Small[IWL_UCODE_TLV_START + 12] = 0xc8; Small[IWL_UCODE_TLV_START + 13] = 0x01;
+    Small[IWL_UCODE_TLV_START + 14] = 1; Small[IWL_UCODE_TLV_START + 15] = 10;
+    memset(&Fw, 0, sizeof(Fw));
+    Fw.File = Small; Fw.FileLength = Offset;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS && IwlMccRespHeader(&Fw) == IWL_MCC_RESP_HEADER_V8);
+    Small[IWL_UCODE_TLV_START + 15] = 7;
+    memset(&Fw, 0, sizeof(Fw));
+    Fw.File = Small; Fw.FileLength = Offset;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS && IwlMccRespHeader(&Fw) == IWL_MCC_RESP_HEADER_V4);
+
+    /* the cap: one entry more than the table holds stops at the cap, the earlier ones intact */
+    memset(&Fw, 0, sizeof(Fw));
+    memset(Small, 0, sizeof(Small));
+    PutLe32(Small + 4, IWL_UCODE_MAGIC);
+    Offset = IWL_UCODE_TLV_START;
+    PutLe32(Small + Offset, IWL_TLV_CMD_VERSIONS);
+    PutLe32(Small + Offset + 4, IWL_FW_CMD_VERSION_ENTRY_SIZE * (IWL_FW_CMD_VERSION_MAX + 1));
+    for (i = 0; i <= IWL_FW_CMD_VERSION_MAX; i++)
+        Small[Offset + 8 + i * IWL_FW_CMD_VERSION_ENTRY_SIZE + 1] = (unsigned char)i;
+    Offset += 8 + IWL_FW_CMD_VERSION_ENTRY_SIZE * (IWL_FW_CMD_VERSION_MAX + 1);
+    PutLe32(Small + Offset, IWL_TLV_IML);
+    PutLe32(Small + Offset + 4, 2);
+    Small[Offset + 8] = 0x06; Small[Offset + 9] = 0x50;
+    Offset += 8 + 4;
+    PutLe32(Small + Offset, IWL_TLV_SEC_RT);
+    PutLe32(Small + Offset + 4, 4);
+    Offset += 8 + 4;
+    Fw.File = Small; Fw.FileLength = Offset;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS);
+    assert(Fw.CmdVersionCount == IWL_FW_CMD_VERSION_MAX);
+    assert(Fw.CmdVersions[0].Group == 0 && Fw.CmdVersions[IWL_FW_CMD_VERSION_MAX - 1].Group == ((IWL_FW_CMD_VERSION_MAX - 1) & 0xFF));
+    printf("cmd version rules: a partial entry dropped, the fields in file order, 99 not declared, the cap held, the MCC header by version\n");
+}
+
 int main(void)
 {
     LoadImage();
@@ -361,7 +510,9 @@ int main(void)
     TestPnvmSyntheticContainer();
     TestRulesWithSyntheticImages();
     TestPcTableRules();
-    printf("iwlbe fwparse: 5 tests passed\n");
+    TestCmdVersionsOfTheImage();
+    TestCmdVersionRules();
+    printf("iwlbe fwparse: 7 tests passed\n");
     free(Image);
     return 0;
 }
