@@ -26,6 +26,11 @@ typedef uint32_t ULONG;
 C_ASSERT(IWL_CMD_HEADER_WIDE == 8);
 C_ASSERT(IWL_TX_CMD_HEADER == 4);
 C_ASSERT(IWL_FW_CMD_VER_UNKNOWN == 99 && IWL_FW_CMD_VERSION_ENTRY_SIZE == 4);
+/* the wide header's group byte: a legacy command goes out under group 1 (iwl-trans.c:322-325,
+ * DEF_ID), every other group as it is */
+C_ASSERT(IWL_CMD_HEADER_GROUP(IWL_GRP_LEGACY) == 1 && IWL_CMD_HEADER_GROUP(IWL_GRP_LONG) == 1);
+C_ASSERT(IWL_CMD_HEADER_GROUP(IWL_GRP_SYSTEM) == 2 && IWL_CMD_HEADER_GROUP(IWL_GRP_MAC_CONF) == 3);
+C_ASSERT(IWL_CMD_HEADER_GROUP(IWL_GRP_DATA_PATH) == 5 && IWL_CMD_HEADER_GROUP(IWL_GRP_REGULATORY) == 12);
 
 /* ALIVE, UCODE_ALIVE_NTFY_API_S_VER_8 (fw/api/alive.h): struct iwl_alive_ntf is 152 bytes; the SKU
  * id the PNVM lookup needs follows the two 48-byte LMAC blocks and the 16-byte UMAC block */
