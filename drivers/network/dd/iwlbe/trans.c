@@ -584,6 +584,220 @@ IwlCopySection(
     return TRUE;
 }
 
+/* Text of the diagnostic lines, built in a fixed buffer so every item stays one line (the debug
+ * print takes 512 bytes at most, sdk/lib/rtl/debug.c) */
+static
+VOID
+IwlAppendText(
+    _Inout_updates_(Capacity) PCHAR Buffer,
+    _In_ ULONG Capacity,
+    _Inout_ PULONG Used,
+    _In_ PCSTR Text)
+{
+    while (*Text && *Used + 1 < Capacity)
+        Buffer[(*Used)++] = *Text++;
+    Buffer[*Used] = 0;
+}
+
+static
+VOID
+IwlAppendHex(
+    _Inout_updates_(Capacity) PCHAR Buffer,
+    _In_ ULONG Capacity,
+    _Inout_ PULONG Used,
+    _In_ ULONGLONG Value,
+    _In_ ULONG Digits)
+{
+    static const CHAR Hex[] = "0123456789abcdef";
+
+    if (*Used + Digits < Capacity)
+    {
+        while (Digits--)
+            Buffer[(*Used)++] = Hex[(Value >> (Digits * 4)) & 0xF];
+    }
+    Buffer[*Used] = 0;
+}
+
+static
+VOID
+IwlAppendDec(
+    _Inout_updates_(Capacity) PCHAR Buffer,
+    _In_ ULONG Capacity,
+    _Inout_ PULONG Used,
+    _In_ ULONG Value)
+{
+    CHAR Digits[10];
+    ULONG Count = 0;
+
+    do
+    {
+        Digits[Count++] = (CHAR)('0' + Value % 10);
+        Value /= 10;
+    } while (Value);
+    while (Count && *Used + 1 < Capacity)
+        Buffer[(*Used)++] = Digits[--Count];
+    Buffer[*Used] = 0;
+}
+
+static
+VOID
+IwlAppendChar(
+    _Inout_updates_(Capacity) PCHAR Buffer,
+    _In_ ULONG Capacity,
+    _Inout_ PULONG Used,
+    _In_ CHAR Char)
+{
+    if (*Used + 1 < Capacity)
+        Buffer[(*Used)++] = Char;
+    Buffer[*Used] = 0;
+}
+
+/* The cache type a shared-memory block actually received, read from its page table entry: the
+ * x64 kernel maps its page tables into every address space (PDE_BASE and PTE_BASE of
+ * sdk/include/xdk/amd64/mm.h, ntos/include/internal/amd64/mm.h MiAddressToPte); an entry's bit 0
+ * says present, bit 7 a large page, bit 4 cache-disabled and bit 3 write-through (Intel SDM Vol. 3,
+ * figure 4-11 and 4-14). 'n' cache-disabled, 'w' write-through, 'c' cacheable, '?' not readable. */
+#ifdef _M_AMD64
+static
+CHAR
+IwlCacheTypeOf(
+    _In_ const VOID *Va)
+{
+    volatile ULONGLONG *Entry;
+    ULONGLONG Value;
+
+    Entry = (volatile ULONGLONG *)(0xFFFFF6FB40000000ULL + (((ULONG_PTR)Va >> 21) << 3));
+    if (!MmIsAddressValid((PVOID)Entry))
+        return '?';
+    Value = *Entry;
+    if (!(Value & 0x1))
+        return '?';
+    if (!(Value & 0x80))
+    {
+        Entry = (volatile ULONGLONG *)(0xFFFFF68000000000ULL + (((ULONG_PTR)Va >> 12) << 3));
+        if (!MmIsAddressValid((PVOID)Entry))
+            return '?';
+        Value = *Entry;
+        if (!(Value & 0x1))
+            return '?';
+    }
+    if (Value & 0x10)
+        return 'n';
+    if (Value & 0x08)
+        return 'w';
+    return 'c';
+}
+#else
+#define IwlCacheTypeOf(Va) '?'
+#endif
+
+static
+ULONGLONG
+IwlMemLe64(
+    _In_reads_bytes_(8) const UCHAR *Data)
+{
+    return (ULONGLONG)IwlLe32(Data) | ((ULONGLONG)IwlLe32(Data + 4) << 32);
+}
+
+/* The firmware's view of the host memory: the addresses handed to the boot ROM, every image
+ * block with its size, whether any crosses a 4 GB boundary (pcie/ctxt-info.c refuses such
+ * blocks for the images) and the cache type each block received */
+static
+VOID
+IwlLogFwMap(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Lmac,
+    _In_ ULONG Umac,
+    _In_ ULONG Paging)
+{
+    ULONGLONG Pa, Low;
+    ULONG i, First, Cross = 0, Align = 0, Total = 0, Used;
+    CHAR Flags[RTL_NUMBER_OF(Adapter->FwDram) + 1], Text[512];
+
+    DPRINT1("IWLBE: fw map: ctxt 0x%016llx(%c) scratch 0x%016llx(%c) info 0x%016llx(%c) iml 0x%016llx+%lu(%c) "
+            "lmac0 0x%016llx(%c) umac0 0x%016llx(%c) paging0 0x%016llx(%c)\n",
+            IwlDmaAddress(&Adapter->ContextInfo), IwlCacheTypeOf(Adapter->ContextInfo.Va),
+            IwlDmaAddress(&Adapter->PrphScratch), IwlCacheTypeOf(Adapter->PrphScratch.Va),
+            IwlDmaAddress(&Adapter->PrphInfo), IwlCacheTypeOf(Adapter->PrphInfo.Va),
+            IwlDmaAddress(&Adapter->ImlDma), Adapter->Fw.ImlLength, IwlCacheTypeOf(Adapter->ImlDma.Va),
+            Lmac ? IwlDmaAddress(&Adapter->FwDram[0]) : 0, Lmac ? IwlCacheTypeOf(Adapter->FwDram[0].Va) : '?',
+            Umac ? IwlDmaAddress(&Adapter->FwDram[Lmac]) : 0, Umac ? IwlCacheTypeOf(Adapter->FwDram[Lmac].Va) : '?',
+            Paging ? IwlDmaAddress(&Adapter->FwDram[Lmac + Umac]) : 0,
+            Paging ? IwlCacheTypeOf(Adapter->FwDram[Lmac + Umac].Va) : '?');
+
+    for (i = 0; i < Adapter->FwDramCount; i++)
+    {
+        Pa = IwlDmaAddress(&Adapter->FwDram[i]);
+        if (((Pa ^ (Pa + Adapter->FwDram[i].Length)) >> 32) != 0)
+            Cross++;
+        Low = Pa & ~(Pa - 1);
+        if (!Align || Low < Align)
+            Align = (ULONG)Low;
+        Flags[i] = IwlCacheTypeOf(Adapter->FwDram[i].Va);
+        Total += Adapter->FwDram[i].Length;
+    }
+    Flags[i] = 0;
+    DPRINT1("IWLBE: fw sec: %lu blocks %lu bytes, 4gb-cross %lu, base-align 0x%lx, cache %s\n",
+            Adapter->FwDramCount, Total, Cross, Align, Flags);
+
+    for (First = 0; First < Adapter->FwDramCount; First += 16)
+    {
+        Used = 0;
+        IwlAppendText(Text, sizeof(Text), &Used, "IWLBE: fw sec ");
+        IwlAppendDec(Text, sizeof(Text), &Used, First);
+        IwlAppendText(Text, sizeof(Text), &Used, "-");
+        IwlAppendDec(Text, sizeof(Text), &Used, min(First + 15, Adapter->FwDramCount - 1));
+        IwlAppendText(Text, sizeof(Text), &Used, ":");
+        for (i = First; i < Adapter->FwDramCount && i < First + 16; i++)
+        {
+            IwlAppendText(Text, sizeof(Text), &Used, " ");
+            IwlAppendHex(Text, sizeof(Text), &Used, IwlDmaAddress(&Adapter->FwDram[i]), 16);
+            IwlAppendText(Text, sizeof(Text), &Used, "+");
+            IwlAppendDec(Text, sizeof(Text), &Used, Adapter->FwDram[i].Length);
+        }
+        DPRINT1("%s\n", Text);
+    }
+}
+
+/* The receive rings as the host built them and the values the firmware configures its receive
+ * engine from: the peripheral scratch's control block and the context information */
+static
+VOID
+IwlLogRxMap(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    const UCHAR *Scratch = Adapter->PrphScratch.Va, *Info = Adapter->ContextInfo.Va;
+
+    DPRINT1("IWLBE: rx map: free 0x%016llx(%c) used 0x%016llx(%c) stts 0x%016llx(%c) rb0 0x%016llx+%lu(%c) rbs %lu\n",
+            IwlDmaAddress(&Adapter->RxFreeBd), IwlCacheTypeOf(Adapter->RxFreeBd.Va),
+            IwlDmaAddress(&Adapter->RxUsedBd), IwlCacheTypeOf(Adapter->RxUsedBd.Va),
+            IwlDmaAddress(&Adapter->RxStatus), IwlCacheTypeOf(Adapter->RxStatus.Va),
+            Adapter->RbPa[0], IWL_RB_SIZE, Adapter->RbVa[0] ? IwlCacheTypeOf(Adapter->RbVa[0]) : '?', IWL_RX_POSTED);
+    DPRINT1("IWLBE: rx cfg: control 0x%08lx ext 0x%08lx rbd 0x%016llx rbd-rsvd 0x%08lx ci-ver %u/%u "
+            "cr_head 0x%016llx tr_tail 0x%016llx cr_tail 0x%016llx mtr 0x%016llx+%u mcr 0x%016llx+%u\n",
+            IwlLe32(Scratch + IWL_PS_CONTROL), IwlLe32(Scratch + IWL_PS_CONTROL + 4),
+            IwlMemLe64(Scratch + IWL_PS_RBD), IwlLe32(Scratch + IWL_PS_RBD + 8),
+            IwlLe16(Info + IWL_CI2_VERSION), IwlLe16(Info + IWL_CI2_VERSION + 2),
+            IwlMemLe64(Info + IWL_CI2_CR_HEAD), IwlMemLe64(Info + IWL_CI2_TR_TAIL),
+            IwlMemLe64(Info + IWL_CI2_CR_TAIL), IwlMemLe64(Info + IWL_CI2_MTR_BASE), IwlLe16(Info + IWL_CI2_MTR_SIZE),
+            IwlMemLe64(Info + IWL_CI2_MCR_BASE), IwlLe16(Info + IWL_CI2_MCR_SIZE));
+}
+
+/* Before the kick: the peripheral path through a written register read back (UREG_CHICK carries
+ * the interrupt mode bit, iwl-prph.h:455-457) and the receive engine's status in the AX210
+ * address space the reference polls (iwl-fh.h:381-384, bit 31 = receive DMA idle) */
+static
+VOID
+IwlLogPrphEcho(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    DPRINT1("IWLBE: prph echo: chick 0x%08lx rfh 0x%08lx ltr 0x%08lx hwcauses 0x%08lx gp 0x%08lx\n",
+            IwlReadPrph(Adapter, UREG_CHICK + IWL_UMAC_PRPH_OFFSET),
+            IwlReadPrph(Adapter, RFH_GEN_STATUS_AX210 + IWL_UMAC_PRPH_OFFSET),
+            IwlRead32(Adapter, CSR_LTR_LAST_MSG), IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD),
+            IwlRead32(Adapter, CSR_GP_CNTRL));
+}
+
 static
 ULONG
 IwlCountSections(
@@ -652,6 +866,7 @@ IwlBuildContextInfo(
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlCopyMemory(Adapter->ImlDma.Va, Fw->Iml, Fw->ImlLength);
 
+    IwlLogFwMap(Adapter, Lmac, Umac, Paging);
     DPRINT1("IWLBE: firmware image lmac %lu umac %lu paging %lu sections\n", Lmac, Umac, Paging);
     return STATUS_SUCCESS;
 }
@@ -820,6 +1035,8 @@ IwlKickFirmware(
     Status = IwlBuildContextInfo(Adapter);
     if (!NT_SUCCESS(Status))
         return Status;
+    IwlLogRxMap(Adapter);
+    IwlLogPrphEcho(Adapter);
 
     KeMemoryBarrier();
     Adapter->FirmwareAlive = FALSE;
@@ -835,6 +1052,7 @@ IwlKickFirmware(
     IwlWrite32(Adapter, CSR_FUNC_SCRATCH, CSR_FUNC_SCRATCH_INIT);
 
     Adapter->LastLoadCauses = 0;
+    Adapter->LoadCausesSeen = 0;
     InterlockedExchange(&Adapter->LoadTraceLines, 0);
     Adapter->KickTick.QuadPart = KeQueryInterruptTime();
     Adapter->Loading = TRUE;
@@ -903,12 +1121,22 @@ IwlWaitNotification(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG TimeoutMs)
 {
+    return IwlWaitNotificationEx(Adapter, TimeoutMs, TRUE);
+}
+
+NTSTATUS
+IwlWaitNotificationEx(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs,
+    _In_ BOOLEAN Disarm)
+{
     LARGE_INTEGER Timeout;
     NTSTATUS Status;
 
     Timeout.QuadPart = -(LONGLONG)TimeoutMs * 10000;
     Status = KeWaitForSingleObject(&Adapter->NotifEvent, Executive, KernelMode, FALSE, &Timeout);
-    InterlockedExchange(&Adapter->NotifArmed, 0);
+    if (Disarm)
+        InterlockedExchange(&Adapter->NotifArmed, 0);
     if (Status == STATUS_TIMEOUT)
         return STATUS_IO_TIMEOUT;
     return Adapter->FirmwareDead ? STATUS_DEVICE_HARDWARE_ERROR : STATUS_SUCCESS;
@@ -1558,6 +1786,103 @@ IwlLogBootState(
             IwlReadPrph(Adapter, UREG_UCODE_LOAD_STATUS + IWL_UMAC_PRPH_OFFSET));
 }
 
+/* One line of the control registers and the peripheral-information page while the firmware boots:
+ * nothing but control-register reads and the page in memory, no peripheral access */
+VOID
+IwlLogBootSample(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Milliseconds)
+{
+    ULONG Stage = 0, Ipc = 0, Sleep = 0;
+
+    if (Adapter->PrphInfo.Va)
+    {
+        Stage = IwlLe32((PUCHAR)Adapter->PrphInfo.Va + IWL_PI_BOOT_STAGE);
+        Ipc = IwlLe32((PUCHAR)Adapter->PrphInfo.Va + IWL_PI_IPC_STATUS);
+        Sleep = IwlLe32((PUCHAR)Adapter->PrphInfo.Va + IWL_PI_SLEEP_NOTIF);
+    }
+    DPRINT1("IWLBE: boot %lu ms: int 0x%08lx seen 0x%08lx hw 0x%08lx gp1 0x%08lx iml %lu cr_tail %lu "
+            "stage 0x%08lx ipc 0x%08lx sleep 0x%08lx\n",
+            Milliseconds, IwlRead32(Adapter, CSR_INT), Adapter->LoadCausesSeen,
+            IwlRead32(Adapter, CSR_MSIX_HW_INT_CAUSES_AD), IwlRead32(Adapter, CSR_UCODE_DRV_GP1),
+            IwlRead32(Adapter, CSR_IML_RESP_ADDR), IwlLe16(Adapter->RxStatus.Va) & 0xFFF, Stage, Ipc, Sleep);
+}
+
+/* At the end of an unsuccessful wait: the program counters of the image's own table (TLV 68), each
+ * read at its absolute address; the receive rings and the first receive buffer as the device left
+ * them; and the interrupt capability the bus gave the function (the capability list of the
+ * configuration space, PCI Local Bus Specification 3.0 section 6.7) */
+VOID
+IwlLogBootEnd(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    UCHAR Pointer = 0, Entry[2], MsiCap = 0, MsixCap = 0, Depth = 0;
+    USHORT MsiControl = 0, MsixControl = 0;
+    const UCHAR *Used = Adapter->RxUsedBd.Va, *Name;
+    CHAR Text[512];
+    ULONG i, j, Length;
+
+    Length = 0;
+    IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: boot end pc:");
+    for (i = 0; i < Adapter->Fw.PcCount; i++)
+    {
+        IwlAppendChar(Text, sizeof(Text), &Length, ' ');
+        for (Name = Adapter->Fw.Pc[i].Name, j = 0; j < 15 && Name[j] >= ' '; j++)
+            IwlAppendChar(Text, sizeof(Text), &Length, (CHAR)Name[j]);
+        IwlAppendText(Text, sizeof(Text), &Length, "=0x");
+        IwlAppendHex(Text, sizeof(Text), &Length, IwlReadPrph(Adapter, Adapter->Fw.Pc[i].Address), 8);
+    }
+    DPRINT1("%s\n", Text);
+
+    Length = 0;
+    IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: boot end rx: stts 0x");
+    IwlAppendHex(Text, sizeof(Text), &Length, IwlLe16(Adapter->RxStatus.Va), 4);
+    IwlAppendText(Text, sizeof(Text), &Length, " used");
+    for (i = 0; i < 4; i++)
+    {
+        IwlAppendText(Text, sizeof(Text), &Length, " ");
+        IwlAppendHex(Text, sizeof(Text), &Length, IwlLe32(Used + 4 * i), 8);
+    }
+    if (Adapter->RbVa[0])
+    {
+        IwlAppendText(Text, sizeof(Text), &Length, " rb0");
+        for (i = 0; i < 16; i++)
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, " ");
+            IwlAppendHex(Text, sizeof(Text), &Length, Adapter->RbVa[0][i], 2);
+        }
+    }
+    DPRINT1("%s\n", Text);
+
+    if (NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG,
+                        FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr), &Pointer, 1) == 1)
+    {
+        while (Pointer && Pointer != 0xFF && Depth++ < 48 &&
+               NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG, Pointer, Entry, 2) == 2)
+        {
+            if (Entry[0] == PCI_CAPABILITY_ID_MSI)
+            {
+                MsiCap = Pointer;
+                if (NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG, Pointer + 2,
+                                    &MsiControl, 2) != 2)
+                    MsiCap = 0;
+            }
+            else if (Entry[0] == PCI_CAPABILITY_ID_MSIX)
+            {
+                MsixCap = Pointer;
+                if (NdisMGetBusData(Adapter->MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG, Pointer + 2,
+                                    &MsixControl, 2) != 2)
+                    MsixCap = 0;
+            }
+            Pointer = Entry[1];
+        }
+    }
+    DPRINT1("IWLBE: pci int: msi cap 0x%02x ctl 0x%04x msix cap 0x%02x ctl 0x%04x (msi ena %u, msix ena %u, mask %u)\n",
+            MsiCap, MsiControl, MsixCap, MsixControl,
+            (MsiControl & PCI_MSI_FLAGS_ENABLE) != 0, (MsixControl & PCI_MSIX_FLAGS_ENABLE) != 0,
+            (MsixControl & PCI_MSIX_FLAGS_MASKALL) != 0);
+}
+
 static
 VOID
 NTAPI
@@ -1593,6 +1918,8 @@ IwlWorkerThread(
             }
 
             /* While the firmware boots, one line per new interrupt cause set, bounded */
+            if (Adapter->Loading)
+                Adapter->LoadCausesSeen |= Causes;
             if (Adapter->Loading && Causes && Causes != Adapter->LastLoadCauses)
             {
                 Adapter->LastLoadCauses = Causes;
