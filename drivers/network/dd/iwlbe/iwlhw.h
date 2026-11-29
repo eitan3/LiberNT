@@ -286,6 +286,14 @@
 #define IWL_CI2_SIZE                    104
 #define IWL_PNVM_DESC_SIZE              (8 * IWL_PNVM_MAX_CHUNKS)
 
+/* The command header (fw/api/cmdhdr.h): the wide one of 8 bytes every command goes out with, cmd 0,
+ * group 1, sequence 2, length 4, reserved 6, version 7. A legacy command (group 0) goes out with
+ * group 1 in the header: the reference's transport rewrites a group-0 command id to DEF_ID before
+ * building the header on a wide-header device (iwl-trans.c:322-325; IWL_ALWAYS_LONG_GROUP 1),
+ * and the image declares the legacy commands under group 1 (TLV 48). The transmit command's
+ * short header keeps group 0 (mvm/tx.c:567 sets only the id). */
+#define IWL_CMD_HEADER_GROUP(g)         ((g) == IWL_GRP_LEGACY ? IWL_GRP_LONG : (g))
+
 /* Transmit frame descriptors */
 #define IWL_TFD_SIZE                    256
 #define IWL_TFD_MAX_TBS                 25
