@@ -28,6 +28,7 @@ add_executable(mmdevapi_apitest
     capturestream.c
     deviceenum.c
     devicetopology.c
+    endpointvolume.c
     exclusivestream.c
     renderendpoint.c
     renderstream.c
@@ -36,6 +37,7 @@ add_executable(mmdevapi_apitest
     sessioncrossproc.c
     sessionpublic.c
     sessionregistry.c
+    sharedtiming.c
     testlist.c
     wdmaudbroker.c
     ${SESSION_SOURCE})

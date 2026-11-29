@@ -39,6 +39,7 @@ list(APPEND SOURCE
     CallbackMayRunLong.c
     CheckElevationEnabled.c
     Arm64ThreadContext.c
+    Arm64ThreadIdRegister.c
     ConsoleCommandHistory.c
     ConsoleCP.c
     ConsoleFontInfo.c
@@ -100,6 +101,7 @@ list(APPEND SOURCE
     GetPackageFamilyName.c
     GetProcessorSystemCycleTime.c
     AppModelInternal.c
+    AppPolicy.c
     GetSystemWow64Directory.c
     GetTempFileName.c
     GetTempPath2.c
@@ -194,6 +196,7 @@ list(APPEND SOURCE
     SetThreadIdealProcessor.c
     SetThreadStackGuarantee.c
     SetUnhandledExceptionFilter.c
+    StackProbeExports.c
     SetWaitableTimerEx.c
     WaitableTimerHighResolution.c
     WaitableTimerApcReset.c

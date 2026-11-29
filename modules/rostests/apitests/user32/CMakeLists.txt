@@ -125,6 +125,8 @@ list(APPEND SOURCE
     OwnerDestroy.c
     OwnerDrawButtonCues.c
     PersianLayout.c
+    ArabicText.c
+    WindowMirroring.c
     PhysicalPoint.c
     PhysicalToLogicalPoint.c
     LogicalToPhysicalPoint.c

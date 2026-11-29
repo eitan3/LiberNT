@@ -127,6 +127,8 @@ extern void func_OwnedZOrder(void);
 extern void func_OwnerDestroy(void);
 extern void func_OwnerDrawButtonCues(void);
 extern void func_PersianLayout(void);
+extern void func_ArabicText(void);
+extern void func_WindowMirroring(void);
 extern void func_PhysicalPoint(void);
 extern void func_PhysicalToLogicalPoint(void);
 extern void func_LogicalToPhysicalPoint(void);
@@ -312,6 +314,8 @@ const struct test winetest_testlist[] =
     { "OwnerDestroy", func_OwnerDestroy },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
     { "PersianLayout", func_PersianLayout },
+    { "ArabicText", func_ArabicText },
+    { "WindowMirroring", func_WindowMirroring },
     { "PhysicalPoint", func_PhysicalPoint },
     { "PhysicalToLogicalPoint", func_PhysicalToLogicalPoint },
     { "LogicalToPhysicalPoint", func_LogicalToPhysicalPoint },

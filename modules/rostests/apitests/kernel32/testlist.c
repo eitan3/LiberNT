@@ -37,6 +37,7 @@ extern void func_DirectoryEntryUpdates(void);
 extern void func_Mailslot(void);
 extern void func_WriteProcessMemoryAccess(void);
 extern void func_Arm64ThreadContext(void);
+extern void func_Arm64ThreadIdRegister(void);
 extern void func_ConsoleAlias(void);
 extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCommandHistory(void);
@@ -96,6 +97,7 @@ extern void func_GetOsSafeBootMode(void);
 extern void func_GetPackageFamilyName(void);
 extern void func_GetProcessorSystemCycleTime(void);
 extern void func_AppModelInternal(void);
+extern void func_AppPolicy(void);
 extern void func_GetSystemWow64Directory(void);
 extern void func_GetTempFileName(void);
 extern void func_GetTempPath2(void);
@@ -188,6 +190,7 @@ extern void func_SecureMemoryCache(void);
 extern void func_SetThreadIdealProcessor(void);
 extern void func_SetThreadStackGuarantee(void);
 extern void func_SetUnhandledExceptionFilter(void);
+extern void func_StackProbeExports(void);
 extern void func_SetWaitableTimerEx(void);
 extern void func_WaitableTimerHighResolution(void);
 extern void func_WaitableTimerApcReset(void);
@@ -284,6 +287,7 @@ const struct test winetest_testlist[] =
     { "Mailslot", func_Mailslot },
     { "DirectoryEntryUpdates", func_DirectoryEntryUpdates },
     { "Arm64ThreadContext",          func_Arm64ThreadContext },
+    { "Arm64ThreadIdRegister",       func_Arm64ThreadIdRegister },
     { "ConsoleAlias", func_ConsoleAlias },
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
     { "ConsoleCharInput",            func_ConsoleCharInput },
@@ -345,6 +349,7 @@ const struct test winetest_testlist[] =
     { "GetPackageFamilyName",        func_GetPackageFamilyName },
     { "GetProcessorSystemCycleTime", func_GetProcessorSystemCycleTime },
     { "AppModelInternal",            func_AppModelInternal },
+    { "AppPolicy",                   func_AppPolicy },
     { "GetSystemWow64Directory",     func_GetSystemWow64Directory },
     { "GetTempFileName",             func_GetTempFileName },
     { "GetTempPath2",                func_GetTempPath2 },
@@ -434,6 +439,7 @@ const struct test winetest_testlist[] =
     { "SetThreadIdealProcessor",     func_SetThreadIdealProcessor },
     { "SetThreadStackGuarantee",     func_SetThreadStackGuarantee },
     { "SetUnhandledExceptionFilter", func_SetUnhandledExceptionFilter },
+    { "StackProbeExports",           func_StackProbeExports },
     { "SetWaitableTimerEx",          func_SetWaitableTimerEx },
     { "WaitableTimerHighResolution", func_WaitableTimerHighResolution },
     { "WaitableTimerApcReset",       func_WaitableTimerApcReset },
