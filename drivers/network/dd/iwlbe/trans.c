@@ -463,6 +463,11 @@ IwlAllocateRings(
 
     C_ASSERT(IWL_PS_SIZE <= PAGE_SIZE);
     C_ASSERT(IWL_CI2_SIZE <= PAGE_SIZE);
+    /* the receive ring as the reference allocates it for this family: 8192 descriptors, 16 bytes
+     * the free one and 4 the used (pcie/rx.c:726-744 with iwl_trans_get_num_rbds), fewer buffers
+     * posted than the ring holds */
+    C_ASSERT(IWL_RX_RING_SIZE == 8192 && IWL_RX_POSTED < IWL_RX_RING_SIZE);
+    C_ASSERT(IWL_RX_RING_SIZE * IWL_RX_FREE_BD_SIZE == 131072 && IWL_RX_RING_SIZE * IWL_RX_USED_BD_SIZE == 32768);
     return STATUS_SUCCESS;
 }
 
@@ -840,11 +845,13 @@ IwlLogRxMap(
 {
     const UCHAR *Scratch = Adapter->PrphScratch.Va, *Info = Adapter->ContextInfo.Va;
 
-    DPRINT1("IWLBE: rx map: free 0x%016llx(%c) used 0x%016llx(%c) stts 0x%016llx(%c) rb0 0x%016llx+%lu(%c) rbs %lu\n",
+    DPRINT1("IWLBE: rx map: free 0x%016llx(%c) used 0x%016llx(%c) stts 0x%016llx(%c) rb0 0x%016llx+%lu(%c) "
+            "rbs %lu ring %lu cb %lu\n",
             IwlDmaAddress(&Adapter->RxFreeBd), IwlCacheTypeOf(Adapter->RxFreeBd.Va),
             IwlDmaAddress(&Adapter->RxUsedBd), IwlCacheTypeOf(Adapter->RxUsedBd.Va),
             IwlDmaAddress(&Adapter->RxStatus), IwlCacheTypeOf(Adapter->RxStatus.Va),
-            Adapter->RbPa[0], IWL_RB_SIZE, Adapter->RbVa[0] ? IwlCacheTypeOf(Adapter->RbVa[0]) : '?', IWL_RX_POSTED);
+            Adapter->RbPa[0], IWL_RB_SIZE, Adapter->RbVa[0] ? IwlCacheTypeOf(Adapter->RbVa[0]) : '?', IWL_RX_POSTED,
+            IWL_RX_RING_SIZE, IwlLog2(IWL_RX_RING_SIZE));
     DPRINT1("IWLBE: rx cfg: control 0x%08lx ext 0x%08lx rbd 0x%016llx rbd-rsvd 0x%08lx ci-ver %u/%u "
             "cr_head 0x%016llx tr_tail 0x%016llx cr_tail 0x%016llx mtr 0x%016llx+%u mcr 0x%016llx+%u\n",
             IwlLe32(Scratch + IWL_PS_CONTROL), IwlLe32(Scratch + IWL_PS_CONTROL + 4),
@@ -1439,6 +1446,8 @@ IwlServiceRx(
     ULONG Closed, Vid, Posted = 0;
     BOOLEAN Fragment;
 
+    /* the closed counter as the reference reads it: the status word's low 12 bits, then the ring's
+     * mask (pcie/rx.c iwl_pcie_rx_handle, 1520-1528) */
     Closed = (IwlLe16(Adapter->RxStatus.Va) & 0xFFF) & (IWL_RX_RING_SIZE - 1);
     KeMemoryBarrier();
 
