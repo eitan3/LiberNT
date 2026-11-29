@@ -148,27 +148,37 @@ IwlReadMacAddress(
     RtlCopyMemory(Adapter->CurrentAddress, Address, IWL_ADDRESS_LENGTH);
 }
 
-/* Where the boot stands while the firmware comes up: the status word of the receive ring sampled
- * every millisecond by stalling for the first IWL_RX_SAMPLE_MS (lines only while its closed
- * count changes, IwlLogRxSample), then one control-register line at each of these times after
- * the kick, the wait in slices so the lines come whether or not ALIVE arrives, up to the alive
- * timeout; the peripheral snapshot is taken only at the end of an unsuccessful wait, nothing
- * reaches a peripheral while the firmware boots */
-static const ULONG IwlBootSamplesMs[] = { 300, 1000, 2000, 3000, 4000 };
-
 static
 NTSTATUS
 IwlWaitAlive(
     _In_ PIWL_ADAPTER Adapter)
 {
     NTSTATUS Status;
-    USHORT AliveStatus;
-    ULONG i, Elapsed;
 
     IwlArmNotification(Adapter, IWL_GRP_LEGACY, IWL_CMD_ALIVE);
     Status = IwlKickFirmware(Adapter);
     if (!NT_SUCCESS(Status))
         return Status;
+
+    return IwlWaitAliveKicked(Adapter);
+}
+
+/* Where the boot stands while the firmware comes up: the sample times of IwlWaitAliveKicked after the kick */
+static const ULONG IwlBootSamplesMs[] = { 300, 1000, 2000, 3000, 4000 };
+
+/* The ALIVE wait after the kick (IwlWaitAlive, or the restart of mlme.c IwlRestartFirmware): the
+ * status word of the receive ring sampled every millisecond by stalling for the first
+ * IWL_RX_SAMPLE_MS (lines only while its closed count changes, IwlLogRxSample), then one
+ * control-register line at each of these times after the kick, the wait in slices so the lines come
+ * whether or not ALIVE arrives, up to the alive timeout; the peripheral snapshot is taken only at the
+ * end of an unsuccessful wait, nothing reaches a peripheral while the firmware boots */
+NTSTATUS
+IwlWaitAliveKicked(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+    USHORT AliveStatus;
+    ULONG i, Elapsed;
 
     /* the receive status word every millisecond: one memory read per sample, nothing else until
      * the closed count changes; the stall is bounded by the window, the wait follows */
@@ -473,7 +483,27 @@ IwlBootFirmware(
     IwlLogFirmwareVersions(Adapter);
     Status = IwlWaitAlive(Adapter);
     if (NT_SUCCESS(Status))
-        Status = IwlLoadPnvm(Adapter);
+        Status = IwlBootFirmwareKicked(Adapter);
+
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("IWLBE: firmware bring-up failed 0x%08lx\n", Status);
+        return Status;
+    }
+
+    DPRINT1("IWLBE: firmware running\n");
+    return STATUS_SUCCESS;
+}
+
+/* The boot after ALIVE (IwlBootFirmware, or the restart of mlme.c IwlRestartFirmware): the PNVM, the
+ * init sequence, the configuration commands and the interface's contexts */
+NTSTATUS
+IwlBootFirmwareKicked(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    Status = IwlLoadPnvm(Adapter);
     if (NT_SUCCESS(Status))
         Status = IwlRunInitSequence(Adapter);
     if (NT_SUCCESS(Status))

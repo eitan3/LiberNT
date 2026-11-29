@@ -21,6 +21,7 @@
 #include "iwllink.h"
 #include "iwlrxmpdu.h"
 #include "iwlsec.h"
+#include "iwlrst.h"
 
 #define IWL_TAG                         'lwIB'
 
@@ -49,6 +50,9 @@
 #define IWL_SAE_PARAMS_TIMEOUT_MS       3000
 #define IWL_SAE_ROUNDS                  8
 #define IWL_BEACON_LOSS_MS              8000
+/* the restart waits this long for the worker's pass through the device to end before it stops the
+ * device (mlme.c IwlRestartFirmware) */
+#define IWL_WORKER_HOLD_MAX_MS          200
 
 /* A held DISCONNECT_REQUEST completes with a failure when no disassociation indication
  * came within this time (the command thread ticks once a second). */
@@ -221,6 +225,13 @@ typedef struct _IWL_ADAPTER
     volatile BOOLEAN DeviceEnabled;
     volatile BOOLEAN FirmwareAlive;
     volatile BOOLEAN FirmwareDead;
+    /* the restart after an assert (iwlrst.h): the command thread restarts the firmware while
+     * RestartQueued is set (IwlMarkFirmwareDead admits it against the policy), and holds the worker
+     * off the device while Restarting, the worker counting its passes through the device */
+    BOOLEAN RestartQueued;
+    volatile BOOLEAN Restarting;
+    volatile LONG WorkerInPass;
+    IWL_RESTART_POLICY Restart;
     volatile LONG PendingCauses;
     ULONG IntMask;
     LARGE_INTEGER KickTick;
@@ -701,6 +712,20 @@ VOID
 IwlFirmwareAlive(
     _In_ PIWL_ADAPTER Adapter);
 
+/* A restart against the policy for a firmware that is dead: queued for the command thread, or the
+ * policy exhausted and the adapter stays down with one line (trans.c; IwlMarkFirmwareDead calls it
+ * at the assert, the restart that fails to boot calls it again) */
+VOID
+IwlQueueRestart(
+    _In_ PIWL_ADAPTER Adapter);
+
+/* The interrupt causes the device shows now, acknowledged (trans.c): before a restart's kick, so the
+ * dying firmware's error cause does not reach the worker's first pass after the kick and get read as
+ * the new firmware's */
+VOID
+IwlAcknowledgeCauses(
+    _In_ PIWL_ADAPTER Adapter);
+
 NTSTATUS
 IwlLoadPnvmDram(
     _In_ PIWL_ADAPTER Adapter,
@@ -773,6 +798,18 @@ IwlLoadFirmwareFile(
 
 NTSTATUS
 IwlBootFirmware(
+    _In_ PIWL_ADAPTER Adapter);
+
+/* The boot after the kick (trans.c IwlKickFirmware sent the image on its way): the ALIVE wait, then
+ * the PNVM, the init sequence, the configuration and the interface; the restart (mlme.c
+ * IwlRestartFirmware) kicks between the two, so the worker is held off the device through the kick
+ * alone */
+NTSTATUS
+IwlWaitAliveKicked(
+    _In_ PIWL_ADAPTER Adapter);
+
+NTSTATUS
+IwlBootFirmwareKicked(
     _In_ PIWL_ADAPTER Adapter);
 
 VOID

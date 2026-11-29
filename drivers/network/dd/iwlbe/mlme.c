@@ -1716,6 +1716,79 @@ IwlCheckLink(
 
 }
 
+/* The firmware restarted after an assert, on the command thread (IwlMarkFirmwareDead queued it): the
+ * link is dropped without a frame to the dead firmware and reported (a disassociation, the media
+ * state), as the reference's restart cleanup drops every interface (mvm/mac80211.c:1130-1170); the
+ * worker is held off the device, its pass in progress waited for, then the device is stopped, started
+ * and the image kicked (trans.c IwlStopDevice, IwlStartHardware, IwlKickFirmware; the reference's
+ * iwl_mvm_stop_device then iwl_mvm_up, mvm/ops.c:1529-1545, mvm/fw.c:1737-1757); from the kick on the
+ * worker serves the boot: the ALIVE wait, the PNVM, the init sequence, the configuration and the
+ * interface's contexts (ucode.c IwlWaitAliveKicked, IwlBootFirmwareKicked), and the adapter takes a
+ * scan and a join again.  A boot that fails marks the firmware dead again and the policy decides
+ * whether another restart follows (trans.c IwlQueueRestart) */
+static
+VOID
+IwlRestartFirmware(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+    ULONG Wait;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Adapter->RestartQueued = FALSE;
+    NdisReleaseSpinLock(&Adapter->Lock);
+    if (Adapter->CommandStop || Adapter->Halting)
+        return;
+
+    /* the firmware's contexts died with it: the link is forgotten without a command to the old firmware */
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Adapter->StationAdded = FALSE;
+    Adapter->LinkActive = FALSE;
+    Adapter->MacAdded = FALSE;
+    Adapter->PhyAdded = FALSE;
+    Adapter->Aid = 0;
+    Adapter->HardwareReady = FALSE;
+    NdisReleaseSpinLock(&Adapter->Lock);
+    IwlLeave(Adapter, FALSE, DOT11_ASSOC_STATUS_SYSTEM_ERROR);
+
+    /* the worker off the device: a pass in progress ends first, then the device stops, starts and
+     * takes the kick while nothing else reads a register of it */
+    Adapter->Restarting = TRUE;
+    for (Wait = 0; Wait < IWL_WORKER_HOLD_MAX_MS && InterlockedCompareExchange(&Adapter->WorkerInPass, 0, 0); Wait++)
+        IwlSleep(1);
+    DPRINT1("IWLBE: restarting the firmware (restart %lu of %lu in %lu ms)\n",
+            Adapter->Restart.Count, (ULONG)IWL_FW_RESTART_MAX, (ULONG)IWL_FW_RESTART_WINDOW_MS);
+    IwlStopDevice(Adapter);
+    Status = IwlStartHardware(Adapter);
+    if (NT_SUCCESS(Status))
+    {
+        /* the dying firmware's causes acknowledged before the kick, that the worker's first pass after
+         * it reads the new firmware alone (IwlReportError) */
+        IwlAcknowledgeCauses(Adapter);
+        IwlArmNotification(Adapter, IWL_GRP_LEGACY, IWL_CMD_ALIVE);
+        Status = IwlKickFirmware(Adapter);
+    }
+    Adapter->Restarting = FALSE;
+    KeSetEvent(&Adapter->WorkerEvent, IO_NETWORK_INCREMENT, FALSE);
+    if (NT_SUCCESS(Status))
+        Status = IwlWaitAliveKicked(Adapter);
+    if (NT_SUCCESS(Status))
+        Status = IwlBootFirmwareKicked(Adapter);
+
+    if (NT_SUCCESS(Status))
+    {
+        IwlSetRxFilter(Adapter, TRUE);
+        Adapter->HardwareReady = TRUE;
+        DPRINT1("IWLBE: firmware restarted; the adapter takes a scan and a join again\n");
+        return;
+    }
+
+    DPRINT1("IWLBE: firmware restart failed 0x%08lx\n", Status);
+    Adapter->FirmwareDead = TRUE;
+    Adapter->Loading = FALSE;
+    IwlQueueRestart(Adapter);
+}
+
 VOID
 NTAPI
 IwlCommandThread(
@@ -1723,7 +1796,7 @@ IwlCommandThread(
 {
     PIWL_ADAPTER Adapter = Context;
     LARGE_INTEGER Timeout;
-    BOOLEAN Scan, Connect, Disconnect;
+    BOOLEAN Scan, Connect, Disconnect, Restart;
 
     Timeout.QuadPart = -10000000LL;
 
@@ -1737,10 +1810,16 @@ IwlCommandThread(
         Scan = Adapter->ScanQueued;
         Connect = Adapter->ConnectQueued;
         Disconnect = Adapter->DisconnectQueued;
+        Restart = Adapter->RestartQueued;
         Adapter->ScanQueued = FALSE;
         Adapter->ConnectQueued = FALSE;
         Adapter->DisconnectQueued = FALSE;
         NdisReleaseSpinLock(&Adapter->Lock);
+
+        /* the firmware that asserted is restarted before anything else the thread owes: a scan or a
+         * join asked for meanwhile follows it against the new firmware, or fails with the adapter down */
+        if (Restart)
+            IwlRestartFirmware(Adapter);
 
         if (!Adapter->HardwareReady)
         {
