@@ -17,6 +17,14 @@ typedef struct _IWL_SECTION
     ULONG Length;
 } IWL_SECTION, *PIWL_SECTION;
 
+/* An entry of the image's program-counter table (iwlhw.h's IWL_PC_*): the register's name as the
+ * image spells it, NUL-terminated within its 32 bytes, and the peripheral address to read */
+typedef struct _IWL_PC
+{
+    const UCHAR *Name;
+    ULONG Address;
+} IWL_PC, *PIWL_PC;
+
 typedef struct _IWL_FIRMWARE
 {
     PUCHAR File;
@@ -32,6 +40,8 @@ typedef struct _IWL_FIRMWARE
     ULONG CalibEvent;
     ULONG Capabilities[4];
     ULONG Version;
+    IWL_PC Pc[IWL_PC_MAX];
+    ULONG PcCount;
 } IWL_FIRMWARE, *PIWL_FIRMWARE;
 
 NTSTATUS
