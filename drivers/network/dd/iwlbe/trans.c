@@ -862,9 +862,12 @@ IwlLogRxMap(
             IwlMemLe64(Info + IWL_CI2_MCR_BASE), IwlLe16(Info + IWL_CI2_MCR_SIZE));
 }
 
-/* Before the kick: the peripheral path through a written register read back (UREG_CHICK carries
- * the interrupt mode bit, iwl-prph.h:455-457) and the receive engine's status in the AX210
- * address space the reference polls (iwl-fh.h:381-384, bit 31 = receive DMA idle) */
+/* At the end of an unsuccessful wait (IwlLogBootEnd), never before the kick: the reference touches
+ * nothing between the kick's prerequisites and the kick (pcie/trans-gen2.c:560-597), so the
+ * peripheral path is read back only once the firmware has failed to answer. The echo is a
+ * written register (UREG_CHICK carries the interrupt mode bit, iwl-prph.h:455-457) and the
+ * receive engine's status in the AX210 address space the reference polls (iwl-fh.h:381-384,
+ * bit 31 = receive DMA idle) */
 static
 VOID
 IwlLogPrphEcho(
@@ -1000,7 +1003,6 @@ IwlKickFirmware(
     if (!NT_SUCCESS(Status))
         return Status;
     IwlLogRxMap(Adapter);
-    IwlLogPrphEcho(Adapter);
 
     KeMemoryBarrier();
     Adapter->FirmwareAlive = FALSE;
@@ -1871,6 +1873,8 @@ IwlLogBootEnd(
         Bus.ReleaseNicAccess(Bus.Context);
     }
     DPRINT1("%s\n", Text);
+
+    IwlLogPrphEcho(Adapter);
 
     Length = 0;
     IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: boot end rx: stts 0x");
