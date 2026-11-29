@@ -21,6 +21,13 @@ target_include_directories(iwlbe_disc PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_disc PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.disc COMMAND iwlbe_disc)
 
+# the armed-notification wait: a delivered notification wins over the error that follows it in the
+# same worker pass, an error alone is the error, the time alone the timeout
+add_executable(iwlbe_wait t_wait.c)
+target_include_directories(iwlbe_wait PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_wait PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.wait COMMAND iwlbe_wait)
+
 # the parser itself against the image the tree ships (the shim ntddk.h of this directory
 # stands in for the kernel header the parser includes)
 add_executable(iwlbe_fwparse t_fwparse.c)
