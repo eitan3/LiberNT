@@ -383,6 +383,7 @@ static void TestCmdVersionsOfTheImage(void)
     assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_MAC_CONF, IWL_CMD_LINK_CONFIG) == 9);
     assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_MAC_CONF, IWL_CMD_STA_CONFIG) == 3);
     assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_DATA_PATH, IWL_CMD_SCD_QUEUE_CONFIG) == 3);
+    assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_REGULATORY, IWL_CMD_NVM_ACCESS_COMPLETE) == 1);
     /* not declared: the init commands, the station removal, the legacy TX command's command
      * version under group 0, the alive notification's command version */
     assert(IwlFirmwareCmdVer(&Fw, IWL_GRP_SYSTEM, IWL_CMD_INIT_EXTENDED_CFG) == IWL_FW_CMD_VER_UNKNOWN);
