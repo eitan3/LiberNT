@@ -42,13 +42,17 @@ typedef struct _LIBER_DOCK_METRICS
 #define LIBER_LANGUAGE_WIDTH 40
 #define LIBER_TRAY_BUTTON_PAD 10
 #define LIBER_TRAY_ICON_GAP  10
+#define LIBER_DOCK_DIVIDER_WIDTH 10
+#define LIBER_DOCK_DIVIDER_INSET 12
 
 typedef struct _LIBER_DOCK_LAYOUT
 {
     RECT Dock;
     RECT Tray;
+    RECT Divider;
     int DockWidthDip;
     int CellsLeft;
+    int TrayBlock;
 } LIBER_DOCK_LAYOUT;
 
 VOID LiberDock_Metrics(UINT style, UINT placement, BOOL touched, LIBER_DOCK_METRICS *pMetrics);
@@ -76,8 +80,10 @@ double LiberDock_HopOffset(double progress);
 BOOL LiberDock_LanguageLabel(LANGID langId, LPWSTR pszLabel, UINT cchLabel);
 int LiberDock_SystemPillWidth(BOOL bBattery);
 VOID LiberDock_WorkArea(const RECT *prcMonitor, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, RECT *prcWork);
-VOID LiberDock_CellRect(const RECT *prcDock, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, int cellsLeftDip, UINT cells,
-                        UINT cell, RECT *prcCell);
+BOOL LiberDock_TrayReversed(UINT placement);
+int LiberDock_TrayBlock(const LIBER_DOCK_METRICS *pMetrics, UINT cells, int trayWidthDip);
+VOID LiberDock_CellRect(const RECT *prcDock, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, int cellsLeftDip,
+                        int trayBlockDip, UINT cells, UINT cell, RECT *prcCell);
 int LiberDock_StackOffset(const LIBER_DOCK_METRICS *pMetrics);
 #define LIBER_BLUR_BAND_LAYERS 4
 VOID LiberDock_BlurBand(const RECT *prcMonitor, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, UINT layer,
