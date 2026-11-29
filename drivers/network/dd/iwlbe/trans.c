@@ -288,6 +288,12 @@ IwlSoftwareReset(
 }
 
 static
+VOID
+IwlAdapterBus(
+    _Out_ PIWL_BUS Bus,
+    _In_ PIWL_ADAPTER Adapter);
+
+static
 NTSTATUS
 IwlApmInit(
     _In_ PIWL_ADAPTER Adapter)
