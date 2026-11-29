@@ -37,6 +37,12 @@ target_include_directories(iwlbe_cmds PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_cmds PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.cmds COMMAND iwlbe_cmds)
 
+# the ExtSTA capability's sizes, in windot11.h's order, against vwifi's answer
+add_executable(iwlbe_cap t_cap.c)
+target_include_directories(iwlbe_cap PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_cap PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.cap COMMAND iwlbe_cap)
+
 # the driver's register callbacks are reached only through the bus: the fake bus of iwlbe.bus
 # checks the context but cannot see a direct call elsewhere in the driver
 find_package(Python3 QUIET COMPONENTS Interpreter)
