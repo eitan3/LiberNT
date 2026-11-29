@@ -32,6 +32,7 @@ IwlParseFirmware(
     Fw->SectionCount = 0;
     Fw->Iml = NULL;
     Fw->Pnvm = NULL;
+    Fw->PcCount = 0;
 
     while (Fw->FileLength - Offset >= 8)
     {
@@ -83,6 +84,18 @@ IwlParseFirmware(
                     Index = IwlReadLe32(Data + Offset);
                     if (Index < RTL_NUMBER_OF(Fw->Capabilities))
                         Fw->Capabilities[Index] = IwlReadLe32(Data + Offset + 4);
+                }
+                break;
+
+            case IWL_TLV_CURRENT_PC:
+                /* whole entries only: a trailing partial entry is not a register */
+                for (Index = 0;
+                     Index + IWL_PC_ENTRY_SIZE <= Length && Fw->PcCount < IWL_PC_MAX;
+                     Index += IWL_PC_ENTRY_SIZE)
+                {
+                    Fw->Pc[Fw->PcCount].Name = Data + Offset + Index;
+                    Fw->Pc[Fw->PcCount].Address = IwlReadLe32(Data + Offset + Index + IWL_PC_NAME_LENGTH);
+                    Fw->PcCount++;
                 }
                 break;
 

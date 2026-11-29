@@ -45,10 +45,9 @@
 #define IWL_SESSION_DURATION_TU         900
 
 #define IWL_CMD_TIMEOUT_MS              2000
-#define IWL_ALIVE_TIMEOUT_MS            2000
+#define IWL_ALIVE_TIMEOUT_MS            5000
 #define IWL_INIT_TIMEOUT_MS             2000
-#define IWL_BOOT_STATE_DELAY_MS         300
-#define IWL_LOAD_TRACE_MAX              40
+#define IWL_LOAD_TRACE_MAX              8
 #define IWL_NOTIF_MAX                   256
 #define IWL_CMD_BUFFERS                 2
 #define IWL_CMD_BUFFER_SIZE             4096
@@ -171,6 +170,7 @@ typedef struct _IWL_ADAPTER
     volatile BOOLEAN Loading;
     volatile LONG LoadTraceLines;
     ULONG LastLoadCauses;
+    ULONG LoadCausesSeen;
 
     IWL_FIRMWARE Fw;
     IWL_DMA FwDram[IWL_FW_MAX_SECTIONS * 3];
@@ -533,6 +533,19 @@ IwlLogBootState(
     _In_ PIWL_ADAPTER Adapter,
     _In_ PCSTR Reason);
 
+/* One line of the control registers and the peripheral-information page while the firmware boots:
+ * no peripheral access, nothing that could disturb the boot. */
+VOID
+IwlLogBootSample(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Seconds);
+
+/* At the end of an unsuccessful wait: the receive rings and the first receive buffer as the
+ * device left them, and the interrupt capability the bus gave the function */
+VOID
+IwlLogBootEnd(
+    _In_ PIWL_ADAPTER Adapter);
+
 VOID
 IwlFirmwareAlive(
     _In_ PIWL_ADAPTER Adapter);
@@ -553,6 +566,13 @@ NTSTATUS
 IwlWaitNotification(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG TimeoutMs);
+
+/* The same wait; with Disarm false a timeout leaves the notification armed for a later slice */
+NTSTATUS
+IwlWaitNotificationEx(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs,
+    _In_ BOOLEAN Disarm);
 
 NTSTATUS
 IwlSendCommand(
