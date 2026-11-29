@@ -136,6 +136,12 @@
 #define RFH_Q_URBDCB_WIDX(q)            (RFH_Q0_URBDCB_WIDX + (q) * 4)
 #define RFH_Q0_URBD_STTS_WPTR_LSB       0xA08200
 #define RFH_Q_URBD_STTS_WPTR_LSB(q)     (RFH_Q0_URBD_STTS_WPTR_LSB + (q) * 8)
+/* The free ring's write-index trigger in CSR space, re-declared from iwl-fh.h (GPL-2.0 OR
+ * BSD-3-Clause, iwl-fh.h:337): the write path of the families before BZ writes the count there
+ * (pcie/rx.c iwl_pcie_rxq_inc_wr_ptr:200-202) where the later families write HBUS_TARG_WRPTR; the
+ * alive wait's second pointer write writes it once, the count alone, and reads it back without the
+ * NIC-access hold, to see whether the register answers on this family */
+#define RFH_Q0_FRBDCB_WIDX_TRG           0x1C80
 
 
 /* Bits of the registers above: iwl-csr.h (CSR_HW_IF_CONFIG_REG_*, CSR_RESET_LINK_PWR_MGMT_DISABLED,
