@@ -21,8 +21,14 @@
  *                              AC_BE, AC_VI, AC_VO; :284-290 struct iwl_ac_qos; :260-262
  *                              enum iwl_mac_qos_flags
  *   mvm/link.c:73-243          iwl_mvm_link_changed: the fields it fills for a MODIFY and the
- *                              mask it sends; :153-154 bi = beacon_int, dtim_interval =
+ *                              mask it sends (:231, the caller's); the active flag is written whatever
+ *                              the mask (:132), the firmware taking it for the mask's active bit alone
+ *                              (:91-116, :240-241); :153-154 bi = beacon_int, dtim_interval =
  *                              beacon_int * dtim_period; :209 flags; :222-229 send_cmd
+ *   mvm/mac-ctxt.c:325-427     iwl_mvm_ack_rates and iwl_mvm_set_fw_basic_rates: the four CCK rates on
+ *                              both bands (:398-405, the lowest ones added whatever the basic set), the
+ *                              basic OFDM rates with the mandatory 6, 12 and 24 Mbps (:378-383; the
+ *                              driver knows no basic set and sends the mandatory three alone)
  *   mvm/mac-ctxt.c:475-508     iwl_mvm_set_fw_qos_params: ac[ucode_ac] through
  *                              mac80211_ac_to_ucode_ac (mvm/utils.c:193-200: VO 3, VI 2, BE 1,
  *                              BK 0), edca_txop = txop * 32, MAC_QOS_FLG_UPDATE_EDCA with QoS;
@@ -35,7 +41,9 @@
 
 #define IWL_LINK_QOS_UPDATE_EDCA       IWL_BIT(0)   /* fw/api/mac.h:260 MAC_QOS_FLG_UPDATE_EDCA: the ac[]
                                                      * of a QoS station */
-#define IWL_LINK_CCK_RATES_24          0x0F         /* 1, 2, 5.5 and 11 Mbps */
+#define IWL_LINK_CCK_ACK_RATES         0x0F         /* 1, 2, 5.5 and 11 Mbps on both bands: the reference's
+                                                      * ack rates carry them where they are never used too
+                                                      * (mvm/mac-ctxt.c:385-405) */
 #define IWL_LINK_OFDM_RATE_MASK        0x15         /* 6, 12 and 24 Mbps */
 #define IWL_LINK_ADDRESS_LENGTH        6            /* an 802.11 address */
 #define IWL_LINK_AC_NUM                4            /* the four access categories of ac[] the
@@ -108,10 +116,11 @@ IwlLinkPutLe32(
 /*
  * Build LINK_CONFIG_CMD (IWL_LINK_CMD_SIZE bytes) as the reference's iwl_mvm_link_changed sends
  * it (mvm/link.c:73-243) for a station link without HE: the identifiers and the address for every
- * action; for a MODIFY the active flag, the legacy rates (CCK on 2.4 GHz alone, short slot on
- * 5 GHz alone), no protection, the EDCA defaults in the firmware's order with the QoS update
- * flag, the beacon interval and the DTIM interval (bi * dtim_period), flags 0 and the modify
- * mask.  The
+ * action; for a MODIFY the active flag, the legacy rates (the four CCK rates on both bands, the short
+ * slot time on 5 GHz alone), no protection, the EDCA defaults in the firmware's order with the QoS update
+ * flag, the beacon interval and the DTIM interval (bi * dtim_period), flags 0 and the modify mask, the
+ * caller's: the active flag alone at a join's activation, everything but the active flag after the
+ * association.  The
  * fields the reference leaves at zero stay zero: listen_lmac (the command's _VER_1 field, the
  * union's block_tx and modify_bandwidth from _VER_5 and _VER_6), the HE parameters and their
  * flags, ref_bssid_addr and bssid_index (a nontransmitted BSS alone), ibss_bssid_addr, the
@@ -149,7 +158,7 @@ IwlLinkConfigBuild(
 
     IwlLinkPutLe32(Cmd + IWL_LINK_MODIFY_MASK, P->ModifyMask);
     IwlLinkPutLe32(Cmd + IWL_LINK_ACTIVE, P->Active ? 1 : 0);
-    IwlLinkPutLe32(Cmd + IWL_LINK_CCK_RATES, Five ? 0 : IWL_LINK_CCK_RATES_24);
+    IwlLinkPutLe32(Cmd + IWL_LINK_CCK_RATES, IWL_LINK_CCK_ACK_RATES);
     IwlLinkPutLe32(Cmd + IWL_LINK_OFDM_RATES, IWL_LINK_OFDM_RATE_MASK);
     IwlLinkPutLe32(Cmd + IWL_LINK_SHORT_PREAMBLE, 0);
     IwlLinkPutLe32(Cmd + IWL_LINK_SHORT_SLOT, Five ? 1 : 0);
