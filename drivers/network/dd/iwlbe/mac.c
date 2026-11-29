@@ -17,22 +17,6 @@ static const UCHAR IwlProbeRates2G[] = { DOT11_IE_RATES, 8, 0x82, 0x84, 0x8b, 0x
 static const UCHAR IwlProbeRates5G[] = { DOT11_IE_RATES, 8, 0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c };
 static const UCHAR IwlTpcReport[] = { DOT11_IE_VENDOR, 7, 0x00, 0x50, 0xf2, 0x08, 0x00, 0x00, 0x00 };
 
-/* Default EDCA parameters, by firmware access category BE, BK, VI, VO */
-static const struct
-{
-    USHORT CwMin;
-    USHORT CwMax;
-    UCHAR Aifsn;
-    UCHAR Fifo;
-    USHORT TxopUs;
-} IwlDefaultEdca[4] =
-{
-    { 15, 1023, 3, 1, 0 },
-    { 15, 1023, 7, 0, 0 },
-    { 7, 15, 2, 2, 3008 },
-    { 3, 7, 2, 3, 1504 },
-};
-
 static
 UCHAR
 IwlBandOf(
@@ -57,7 +41,9 @@ IwlSendPhyContext(
     Cmd[IWL_PHY_BAND] = IwlBandOf(Channel);
     Cmd[IWL_PHY_WIDTH] = 0;
     Cmd[IWL_PHY_CTRL_POS] = 0;
-    Cmd[IWL_PHY_SECONDARY_CTRL] = IWL_PHY_CTRL_POS_ABOVE;
+    /* the rest of the command stays zero as the reference's builder leaves it (iwlhw.h PHY_CONTEXT:
+     * lmac_id, the sbb union and dsp_cfg_flags 0, secondary_ctrl_chnl_loc never set,
+     * mvm/phy-ctxt.c:137-153) */
     return IwlSendCommand(Adapter, IWL_GRP_LEGACY, IWL_CMD_PHY_CONTEXT, Cmd, sizeof(Cmd), NULL, 0, NULL);
 }
 
@@ -86,42 +72,27 @@ NTSTATUS
 IwlSendLink(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG Action,
+    _In_ ULONG PhyId,
+    _In_ ULONG ModifyMask,
     _In_ BOOLEAN Active,
-    _In_ ULONG ModifyMask)
+    _In_ USHORT BeaconInterval,
+    _In_ UCHAR DtimPeriod)
 {
     UCHAR Cmd[IWL_LINK_CMD_SIZE];
-    PUCHAR Ac;
-    ULONG i;
+    IWL_LINK_PARAMS Params;
 
-    RtlZeroMemory(Cmd, sizeof(Cmd));
-    IwlPutLe32(Cmd + IWL_LINK_ACTION, Action);
-    IwlPutLe32(Cmd + IWL_LINK_ID, IWL_LINK_FW_ID);
-    IwlPutLe32(Cmd + IWL_LINK_MAC_ID, IWL_MAC_ID);
-    IwlPutLe32(Cmd + IWL_LINK_PHY_ID, Active ? IWL_PHY_ID : IWL_FW_CTXT_INVALID);
-    RtlCopyMemory(Cmd + IWL_LINK_ADDRESS, Adapter->CurrentAddress, IWL_ADDRESS_LENGTH);
-    Cmd[IWL_LINK_SPEC_ID] = 0;
-
-    if (Action == IWL_FW_CTXT_ACTION_MODIFY)
-    {
-        IwlPutLe32(Cmd + IWL_LINK_MODIFY_MASK, ModifyMask);
-        IwlPutLe32(Cmd + IWL_LINK_ACTIVE, Active ? 1 : 0);
-        IwlPutLe32(Cmd + IWL_LINK_CCK_RATES, Adapter->CurrentChannel > 14 ? 0 : 0x0F);
-        IwlPutLe32(Cmd + IWL_LINK_OFDM_RATES, 0x15);
-        IwlPutLe32(Cmd + IWL_LINK_SHORT_SLOT, Adapter->CurrentChannel > 14 ? 1 : 0);
-        for (i = 0; i < 4; i++)
-        {
-            Ac = Cmd + IWL_LINK_AC + i * IWL_LINK_AC_SIZE;
-            IwlPutLe16(Ac + 0, IwlDefaultEdca[i].CwMin);
-            IwlPutLe16(Ac + 2, IwlDefaultEdca[i].CwMax);
-            Ac[4] = IwlDefaultEdca[i].Aifsn;
-            Ac[5] = (UCHAR)IWL_BIT(IwlDefaultEdca[i].Fifo);
-            IwlPutLe16(Ac + 6, IwlDefaultEdca[i].TxopUs);
-        }
-        IwlPutLe32(Cmd + IWL_LINK_BI, Adapter->BeaconInterval ? Adapter->BeaconInterval : 100);
-        IwlPutLe32(Cmd + IWL_LINK_DTIM, Adapter->BeaconInterval ? Adapter->BeaconInterval : 100);
-        IwlPutLe32(Cmd + IWL_LINK_FLAGS, IWL_LINK_FLAG_BSS_COLOR_DIS);
-    }
-
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Action = Action;
+    Params.LinkId = IWL_LINK_FW_ID;
+    Params.MacId = IWL_MAC_ID;
+    Params.PhyId = PhyId;
+    Params.Address = Adapter->CurrentAddress;
+    Params.ModifyMask = ModifyMask;
+    Params.Active = Active ? 1 : 0;
+    Params.Channel = Adapter->CurrentChannel;
+    Params.BeaconInterval = BeaconInterval;
+    Params.DtimPeriod = DtimPeriod;
+    IwlLinkConfigBuild(Cmd, sizeof(Cmd), &Params);
     return IwlSendCommand(Adapter, IWL_GRP_MAC_CONF, IWL_CMD_LINK_CONFIG, Cmd, sizeof(Cmd), NULL, 0, NULL);
 }
 
@@ -180,24 +151,12 @@ IwlVifInit(
         return Status;
     Adapter->MacAdded = TRUE;
 
-    Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_ADD, FALSE, 0);
+    Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_ADD, IWL_FW_CTXT_INVALID, 0, FALSE, 0, 0);
     if (!NT_SUCCESS(Status))
         return Status;
 
     DPRINT1("IWLBE: station interface ready\n");
     return STATUS_SUCCESS;
-}
-
-VOID
-IwlSetChannel(
-    _In_ PIWL_ADAPTER Adapter,
-    _In_ UCHAR Channel)
-{
-    if (!Adapter->PhyAdded || Channel == 0)
-        return;
-
-    if (NT_SUCCESS(IwlSendPhyContext(Adapter, IWL_FW_CTXT_ACTION_MODIFY, Channel)))
-        Adapter->CurrentChannel = Channel;
 }
 
 VOID
@@ -227,67 +186,99 @@ IwlTearDownStation(
 
     if (Adapter->LinkActive)
     {
-        IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, FALSE, IWL_LINK_MODIFY_ACTIVE);
+        IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID, IWL_LINK_MODIFY_ACTIVE, FALSE,
+                    Adapter->BeaconInterval, 1);
         Adapter->LinkActive = FALSE;
     }
 }
 
+/* The link taken down: the station and its queues, the link inactive (mvm/link.c:272-279
+ * iwl_mvm_disable_link deactivates before it removes; the driver keeps its link, inactive), the MAC
+ * context not associated */
+VOID
+IwlVifClearLink(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    IwlTearDownStation(Adapter);
+    if (Adapter->Aid)
+    {
+        Adapter->Aid = 0;
+        IwlSendMac(Adapter, IWL_FW_CTXT_ACTION_MODIFY);
+    }
+    RtlZeroMemory(Adapter->Bssid, IWL_ADDRESS_LENGTH);
+}
+
+/* The contexts of a join before the authentication, in the reference's order for a station: the MAC
+ * context at the BSSID change (mvm/mac80211.c:2755 iwl_mvm_mac_ctxt_changed: the same station
+ * context, not associated, beacons accepted), the PHY context on the BSS's channel at the channel
+ * context's assignment (:4898 iwl_mvm_phy_ctxt_add, :4971 iwl_mvm_phy_ctxt_changed), then the link
+ * made active with its rates, protection and QoS parameters (mvm/link.c iwl_mvm_link_changed: a
+ * change without LINK_CONTEXT_MODIFY_BEACON_TIMING, which "can be set only once after assoc",
+ * fw/api/mac-cfg.h:493-496, and without flags, a link without HE: mvm/link.c:189-209), then the
+ * station and the session protection as before */
 NTSTATUS
-IwlVifSetLink(
+IwlVifJoin(
     _In_ PIWL_ADAPTER Adapter,
-    _In_reads_bytes_opt_(IWL_ADDRESS_LENGTH) const UCHAR *Bssid,
-    _In_ BOOLEAN Associated,
-    _In_ USHORT Aid,
-    _In_ USHORT BeaconInterval)
+    _In_ UCHAR Channel,
+    _In_reads_bytes_(IWL_ADDRESS_LENGTH) const UCHAR *Bssid,
+    _In_ USHORT BeaconInterval,
+    _In_ UCHAR DtimPeriod)
 {
     NTSTATUS Status;
 
-    if (!Adapter->MacAdded)
+    if (!Adapter->MacAdded || !Adapter->PhyAdded || Adapter->FirmwareDead)
         return STATUS_DEVICE_NOT_READY;
 
-    if (!Bssid)
+    Status = IwlSendMac(Adapter, IWL_FW_CTXT_ACTION_MODIFY);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = IwlSendPhyContext(Adapter, IWL_FW_CTXT_ACTION_MODIFY, Channel);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Adapter->CurrentChannel = Channel;
+
+    IwlTearDownStation(Adapter);
+    RtlCopyMemory(Adapter->Bssid, Bssid, IWL_ADDRESS_LENGTH);
+    Adapter->Aid = 0;
+    Adapter->BeaconInterval = BeaconInterval;
+
+    Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID,
+                         IWL_LINK_MODIFY_ACTIVE | IWL_LINK_MODIFY_RATES | IWL_LINK_MODIFY_PROTECT |
+                         IWL_LINK_MODIFY_QOS, TRUE, BeaconInterval, DtimPeriod);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Adapter->LinkActive = TRUE;
+
+    Status = IwlSendStation(Adapter);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Adapter->StationAdded = TRUE;
+
+    Status = IwlAllocateTxQueue(Adapter, &Adapter->MgmtQueue, IWL_MGMT_TID);
+    if (NT_SUCCESS(Status))
+        Status = IwlAllocateTxQueue(Adapter, &Adapter->DataQueue, 0);
+    if (!NT_SUCCESS(Status))
     {
-        IwlTearDownStation(Adapter);
-        if (Adapter->Aid)
-        {
-            Adapter->Aid = 0;
-            IwlSendMac(Adapter, IWL_FW_CTXT_ACTION_MODIFY);
-        }
-        RtlZeroMemory(Adapter->Bssid, IWL_ADDRESS_LENGTH);
-        return STATUS_SUCCESS;
+        DPRINT1("IWLBE: transmit queue setup failed 0x%08lx\n", Status);
+        return Status;
     }
 
-    if (!Associated)
-    {
-        IwlTearDownStation(Adapter);
-        RtlCopyMemory(Adapter->Bssid, Bssid, IWL_ADDRESS_LENGTH);
-        Adapter->Aid = 0;
-        Adapter->BeaconInterval = BeaconInterval;
+    IwlProtectSession(Adapter);
+    return STATUS_SUCCESS;
+}
 
-        Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, TRUE,
-                             IWL_LINK_MODIFY_ACTIVE | IWL_LINK_MODIFY_RATES | IWL_LINK_MODIFY_PROTECT |
-                             IWL_LINK_MODIFY_QOS | IWL_LINK_MODIFY_BEACON);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        Adapter->LinkActive = TRUE;
-
-        Status = IwlSendStation(Adapter);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        Adapter->StationAdded = TRUE;
-
-        Status = IwlAllocateTxQueue(Adapter, &Adapter->MgmtQueue, IWL_MGMT_TID);
-        if (NT_SUCCESS(Status))
-            Status = IwlAllocateTxQueue(Adapter, &Adapter->DataQueue, 0);
-        if (!NT_SUCCESS(Status))
-        {
-            DPRINT1("IWLBE: transmit queue setup failed 0x%08lx\n", Status);
-            return Status;
-        }
-
-        IwlProtectSession(Adapter);
-        return STATUS_SUCCESS;
-    }
+/* After the association: the station with its AID, the MAC context associated (mvm/mac80211.c:3884
+ * at the authorized state) and the beacon timing of the link, set once after it (mvm/mac80211.c:3845
+ * at the ASSOC state) */
+NTSTATUS
+IwlVifAssociated(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ USHORT Aid,
+    _In_ USHORT BeaconInterval,
+    _In_ UCHAR DtimPeriod)
+{
+    NTSTATUS Status;
 
     Adapter->Aid = Aid ? Aid : 1;
     Adapter->BeaconInterval = BeaconInterval;
@@ -295,7 +286,8 @@ IwlVifSetLink(
     if (NT_SUCCESS(Status))
         Status = IwlSendMac(Adapter, IWL_FW_CTXT_ACTION_MODIFY);
     if (NT_SUCCESS(Status))
-        Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, TRUE, IWL_LINK_MODIFY_BEACON);
+        Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID, IWL_LINK_MODIFY_BEACON,
+                             TRUE, BeaconInterval, DtimPeriod);
     return Status;
 }
 

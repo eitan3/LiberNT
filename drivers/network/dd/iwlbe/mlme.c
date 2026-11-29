@@ -372,8 +372,9 @@ IwlUpdateBss(
     _In_ ULONG Length,
     _In_ LONG Rssi)
 {
-    const UCHAR *Ies, *Ssid, *Ds;
+    const UCHAR *Ies, *Ssid, *Ds, *Tim;
     ULONG IeLength, Channel, i, Slot = MAXULONG, Oldest = 0;
+    UCHAR DtimPeriod;
     ULONGLONG Now = KeQueryInterruptTime(), OldestTime = MAXULONGLONG;
     PIWL_BSS Bss;
     BOOLEAN New;
@@ -386,6 +387,10 @@ IwlUpdateBss(
     Ssid = IwlFindIe(Ies, IeLength, DOT11_IE_SSID);
     Ds = IwlFindIe(Ies, IeLength, DOT11_IE_DS_PARAMS);
     Channel = (Ds && Ds[1] >= 1) ? Ds[2] : Adapter->RxChannel;
+    /* the TIM element of a beacon: dtim count, dtim period, bitmap control (IEEE 802.11-2020
+     * 9.4.2.6); the period is the beacon intervals per DTIM, 1 when the beacon carries none */
+    Tim = IwlFindIe(Ies, IeLength, DOT11_IE_TIM);
+    DtimPeriod = (Tim && Tim[1] >= 3 && Tim[3]) ? Tim[3] : 1;
 
     if (Ds && Ds[1] >= 1 && Channel != Adapter->RxChannel && Adapter->RxChannel <= 14)
         return;
@@ -417,6 +422,7 @@ IwlUpdateBss(
         RtlCopyMemory(Bss->Ssid, Ssid + 2, Ssid[1]);
     }
     Bss->Channel = Channel;
+    Bss->DtimPeriod = DtimPeriod;
     if (New)
         Bss->Rssi = Rssi;
     RtlCopyMemory(&Bss->Timestamp, Frame + DOT11_HEADER_LENGTH, sizeof(Bss->Timestamp));
@@ -1594,7 +1600,7 @@ IwlLeave(
     NdisReleaseSpinLock(&Adapter->Lock);
 
     IwlClearKeys(Adapter);
-    IwlVifSetLink(Adapter, NULL, FALSE, 0, 0);
+    IwlVifClearLink(Adapter);
     IwlSetRxFilter(Adapter, TRUE);
 
     IwlIndicateDisassociation(Adapter, Bssid, Reason);
@@ -1610,6 +1616,7 @@ IwlDoConnect(
     _In_ PIWL_ADAPTER Adapter)
 {
     DOT11_ASSOC_STATUS Status = DOT11_ASSOC_STATUS_FAILURE;
+    NTSTATUS LinkStatus;
     ULONG Quality;
     IWL_BSS Candidate;
     PIWL_BSS Bss;
@@ -1637,8 +1644,13 @@ IwlDoConnect(
 
     DPRINT1("IWLBE: joining %.*s on channel %lu rssi %ld\n", Bss->SsidLength, Bss->Ssid, Bss->Channel, Bss->Rssi);
 
-    IwlSetChannel(Adapter, (UCHAR)Bss->Channel);
-    IwlVifSetLink(Adapter, Bss->Bssid, FALSE, 0, Bss->BeaconPeriod);
+    LinkStatus = IwlVifJoin(Adapter, (UCHAR)Bss->Channel, Bss->Bssid, Bss->BeaconPeriod, Bss->DtimPeriod);
+    if (!NT_SUCCESS(LinkStatus))
+    {
+        DPRINT1("IWLBE: join aborted: the link setup failed 0x%08lx\n", LinkStatus);
+        IwlIndicateConnectionCompletion(Adapter, DOT11_ASSOC_STATUS_FAILURE);
+        return;
+    }
 
     NdisAcquireSpinLock(&Adapter->Lock);
     RtlCopyMemory(Adapter->ConnectedBssid, Bss->Bssid, IWL_ADDRESS_LENGTH);
@@ -1680,7 +1692,7 @@ IwlDoConnect(
         NdisReleaseSpinLock(&Adapter->Lock);
         DPRINT1("IWLBE: management frame protection %s\n", Adapter->PmfActive ? "active" : "off");
 
-        IwlVifSetLink(Adapter, Bss->Bssid, TRUE, Adapter->AssociationId, Bss->BeaconPeriod);
+        IwlVifAssociated(Adapter, Adapter->AssociationId, Bss->BeaconPeriod, Bss->DtimPeriod);
         IwlVifSetRates(Adapter, IwlBssRateMask(Bss));
         IwlSetRxFilter(Adapter, FALSE);
         IwlIndicateAssociationCompletion(Adapter, Bss->Bssid, DOT11_ASSOC_STATUS_SUCCESS);
@@ -1701,7 +1713,7 @@ IwlDoConnect(
     Adapter->LinkState = IwlLinkIdle;
     NdisReleaseSpinLock(&Adapter->Lock);
     IwlReleaseHeldReceives(Adapter, FALSE);
-    IwlVifSetLink(Adapter, NULL, FALSE, 0, 0);
+    IwlVifClearLink(Adapter);
     IwlIndicateAssociationCompletion(Adapter, Bss->Bssid, DOT11_ASSOC_STATUS_FAILURE);
     IwlIndicateConnectionCompletion(Adapter, DOT11_ASSOC_STATUS_FAILURE);
 }
