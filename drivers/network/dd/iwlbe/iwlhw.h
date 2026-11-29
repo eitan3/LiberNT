@@ -167,6 +167,19 @@
 #define UREG_CHICK_MSI_ENABLE           IWL_BIT(24)
 #define UREG_DOORBELL_TO_ISR6           0xA05C04
 #define UREG_DOORBELL_TO_ISR6_PNVM      IWL_BIT(20)
+/* The power-down notifications the reference prints after the alive wait for AX210 and later
+ * (mvm/fw.c:331-342): WFPM_ARC1_PD_NOTIFICATION (printed as WFPM_UMAC_PD_NOTIFICATION),
+ * WFPM_LMAC2_PD_NOTIFICATION and SB_MODIFY_CFG_FLAG (printed as WFPM_AUTH_KEY_0) through
+ * iwl_trans_read_umac_prph, CNVI_SCU_SEQ_DATA_DW9 through iwl_trans_read_prph with no offset;
+ * WFPM_LMAC1_PD_NOTIFICATION is read the same UMAC way on the error path (mvm/fw.c:265-266,
+ * 277). Addresses: iwl-prph.h:411 (ARC1), 541 (LMAC2), 410 (LMAC1), 399 (SB_MODIFY_CFG_FLAG),
+ * 382 (CNVI_SCU_SEQ_DATA_DW9). Of their bits the tree defines only WFPM_LMAC2_PD_RE_READ
+ * (bit 31) and SB_CFG_RESIDES_IN_ROM (0x80); the values are printed raw. */
+#define WFPM_ARC1_PD_NOTIFICATION       0xA03044
+#define WFPM_LMAC2_PD_NOTIFICATION      0xA033CC
+#define WFPM_LMAC1_PD_NOTIFICATION      0xA0338C
+#define SB_MODIFY_CFG_FLAG              0xA03088
+#define CNVI_SCU_SEQ_DATA_DW9           0xA27488
 /* The prph info mirrors (the page whose address the context information carries) are struct
  * iwl_prph_info of fw/api/ctxt-info-v2.h (GPL-2.0 OR BSD-3-Clause): the boot stage, the IPC
  * status and the sleep notification, written by the firmware. UREG_UCODE_LOAD_STATUS of
