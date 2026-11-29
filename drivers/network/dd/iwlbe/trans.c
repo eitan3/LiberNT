@@ -1379,6 +1379,11 @@ IwlKickFirmware(
     if (!NT_SUCCESS(Status))
         return Status;
     IwlLogRxMap(Adapter);
+    /* the masks beside the reference's (iwlhw.h, CSR_INI_SET_MASK): the load mask goes out below,
+     * the runtime one at IwlFirmwareAlive; the reference's load-time re-arm after FH_TX is FH_TX
+     * alone (pcie/internal.h:1016-1017) */
+    DPRINT1("IWLBE: masks: load 0x%08lx ini 0x%08lx fh-tx 0x%08lx runtime 0x%08lx\n",
+            CSR_INT_LOAD_MASK, CSR_INI_SET_MASK, CSR_INT_BIT_FH_TX, CSR_INT_RUNTIME_MASK);
 
     KeMemoryBarrier();
     Adapter->FirmwareAlive = FALSE;

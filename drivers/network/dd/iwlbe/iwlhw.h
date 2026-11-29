@@ -156,6 +156,19 @@
                                          CSR_INT_BIT_WAKEUP | CSR_INT_BIT_RESET_DONE | CSR_INT_BIT_ALIVE | \
                                          CSR_INT_BIT_RX_PERIODIC | CSR_INT_BIT_CT_KILL)
 #define CSR_INT_LOAD_MASK               (CSR_INT_BIT_ALIVE | CSR_INT_BIT_FH_RX)
+/* The reference's masks in MSI mode, re-declared from iwl-csr.h:209-218 and pcie/internal.h
+ * (definitions only): CSR_INI_SET_MASK is what _iwl_enable_interrupts writes to CSR_INT_MASK
+ * (pcie/internal.h:969-971), after iwl_pcie_reset_ict at the hardware start (pcie/rx.c:2238, from
+ * _iwl_trans_pcie_start_hw, pcie/trans.c:1382) and at the gen2 alive (trans-gen2.c:381-401).
+ * During the load the handler's tail re-arms the load mask (pcie/rx.c:2147-2157): FH_TX alone
+ * (iwl_enable_fw_load_int, pcie/internal.h:1016-1017) after an FH_TX cause, ALIVE | FH_RX
+ * (iwl_enable_fw_load_int_ctx_info, pcie/internal.h:1045-1047, the same bits as
+ * CSR_INT_LOAD_MASK) after an ALIVE or FH_RX cause.  CSR_INT_RUNTIME_MASK is CSR_INI_SET_MASK
+ * and CT_KILL, which the reference leaves masked and still services (pcie/rx.c:2036-2040) */
+#define CSR_INI_SET_MASK                (CSR_INT_BIT_FH_RX | CSR_INT_BIT_HW_ERR | CSR_INT_BIT_FH_TX | \
+                                         CSR_INT_BIT_SW_ERR | CSR_INT_BIT_RF_KILL | CSR_INT_BIT_SW_RX | \
+                                         CSR_INT_BIT_WAKEUP | CSR_INT_BIT_RESET_DONE | CSR_INT_BIT_ALIVE | \
+                                         CSR_INT_BIT_RX_PERIODIC)
 /* CSR_FH_INT_STATUS receive channels (iwl-csr.h:223-224): RX_CHNL1 bit 17, RX_CHNL0 bit 16; the
  * receive mask adds the high-priority bit 30 (iwl-csr.h:222, 228-230) */
 #define CSR_FH_INT_BIT_RX_CHNL1         IWL_BIT(17)
