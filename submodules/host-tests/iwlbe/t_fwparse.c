@@ -110,6 +110,21 @@ static void TestInTreeImage(void)
     assert(Fw.Iml[0] == 0x06 && Fw.Iml[4] == 0x50 && Fw.Iml[1] == 0 && Fw.Iml[5] == 0);
     assert(Fw.Pnvm[0] == 0x40 && Fw.Pnvm[4] == 0x0c && Fw.Pnvm[8] == 0x20 && Fw.Pnvm[9] == 0x11); /* a SKU TLV of 12 bytes, 0x00051120 */
     printf("image: version 109, 69 sections (29/19/19), IML 13944, PNVM 295636, phy 0x00330018\n");
+
+    /* the program-counter table the image carries (TLV 68): seven registers, their addresses
+     * absolute, the UMAC and LMAC ones with the family's umac offset already added */
+    assert(Fw.PcCount == 7);
+    assert(strcmp((const char *)Fw.Pc[0].Name, "UMAC CURRENT PC") == 0 && Fw.Pc[0].Address == 0x00d05c18);
+    assert(strcmp((const char *)Fw.Pc[1].Name, "LMAC1 CURRENT PC") == 0 && Fw.Pc[1].Address == 0x00d05c20);
+    assert(strcmp((const char *)Fw.Pc[2].Name, "LMAC2 CURRENT PC") == 0 && Fw.Pc[2].Address == 0x00d05c24);
+    assert(strcmp((const char *)Fw.Pc[3].Name, "UMAC CURRENT PC 1") == 0 && Fw.Pc[3].Address == 0x00d05c1c);
+    assert(strcmp((const char *)Fw.Pc[4].Name, "TCM1 CURRENT PC") == 0 && Fw.Pc[4].Address == 0x00a0444c);
+    assert(strcmp((const char *)Fw.Pc[5].Name, "RCM1 CURRENT PC") == 0 && Fw.Pc[5].Address == 0x00a0bd7c);
+    assert(strcmp((const char *)Fw.Pc[6].Name, "RCM2 CURRENT PC") == 0 && Fw.Pc[6].Address == 0x00b0bd7c);
+    for (i = 0; i < Fw.PcCount; i++)
+        assert(Fw.Pc[i].Name >= Image + IWL_UCODE_TLV_START &&
+               Fw.Pc[i].Name + IWL_PC_ENTRY_SIZE <= Image + ImageLength && (Fw.Pc[i].Address & 0xFF000000) == 0);
+    printf("pc table: 7 registers, UMAC 0x00d05c18, LMAC1 0x00d05c20, LMAC2 0x00d05c24, TCM/RCM at 0x00a/0x00b\n");
 }
 
 static void TestPnvmOfTheImage(void)
@@ -256,6 +271,88 @@ static void TestRulesWithSyntheticImages(void)
     printf("rules: bad magic, short file, long TLV and a missing IML refused; TLVs padded to 4\n");
 }
 
+/* the program-counter table's rules on images built here: whole entries only, the name is the
+ * image's own 32 bytes, the address follows them, and the table is capped */
+static void TestPcTableRules(void)
+{
+    IWL_FIRMWARE Fw;
+    unsigned char Small[IWL_UCODE_TLV_START + 8 + IWL_PC_ENTRY_SIZE * (IWL_PC_MAX + 1) + 8 + IWL_PC_ENTRY_SIZE - 1 + 8 + 4];
+    ULONG Offset, i;
+
+    memset(&Fw, 0, sizeof(Fw));
+    memset(Small, 0, sizeof(Small));
+    PutLe32(Small + 4, IWL_UCODE_MAGIC);
+    Offset = IWL_UCODE_TLV_START;
+
+    /* two whole entries and a 20-byte tail: the tail is not a register */
+    PutLe32(Small + Offset, IWL_TLV_CURRENT_PC);
+    PutLe32(Small + Offset + 4, 2 * IWL_PC_ENTRY_SIZE + 20);
+    memcpy(Small + Offset + 8, "FIRST REGISTER", 15);
+    PutLe32(Small + Offset + 8 + IWL_PC_NAME_LENGTH, 0x00d05c18);
+    memcpy(Small + Offset + 8 + IWL_PC_ENTRY_SIZE, "SECOND", 7);
+    PutLe32(Small + Offset + 8 + IWL_PC_ENTRY_SIZE + IWL_PC_NAME_LENGTH, 0x00a0444c);
+    Offset += 8 + 2 * IWL_PC_ENTRY_SIZE + 20;
+    PutLe32(Small + Offset, IWL_TLV_IML);                 /* the IML every image needs */
+    PutLe32(Small + Offset + 4, 2);
+    Small[Offset + 8] = 0x06; Small[Offset + 9] = 0x50;
+    Offset += 8 + 4;
+    Fw.File = Small; Fw.FileLength = Offset;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_INVALID_IMAGE_FORMAT);        /* no section yet */
+    PutLe32(Small + Offset, IWL_TLV_SEC_RT);
+    PutLe32(Small + Offset + 4, 4);
+    Offset += 8 + 4;
+    Fw.FileLength = Offset;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS);
+    assert(Fw.PcCount == 2);
+    assert(strcmp((const char *)Fw.Pc[0].Name, "FIRST REGISTER") == 0 && Fw.Pc[0].Address == 0x00d05c18);
+    assert(strcmp((const char *)Fw.Pc[1].Name, "SECOND") == 0 && Fw.Pc[1].Address == 0x00a0444c);
+
+    /* a table one byte short of a whole entry gives nothing */
+    memset(&Fw, 0, sizeof(Fw));
+    memset(Small, 0, sizeof(Small));
+    PutLe32(Small + 4, IWL_UCODE_MAGIC);
+    Offset = IWL_UCODE_TLV_START;
+    PutLe32(Small + Offset, IWL_TLV_CURRENT_PC);
+    PutLe32(Small + Offset + 4, IWL_PC_ENTRY_SIZE - 1);
+    PutLe32(Small + Offset + 8 + IWL_PC_NAME_LENGTH - 1, 0x00d05c18);  /* a plausible address, one byte off */
+    Offset += 8 + IWL_PC_ENTRY_SIZE;
+    PutLe32(Small + Offset, IWL_TLV_IML);
+    PutLe32(Small + Offset + 4, 2);
+    Small[Offset + 8] = 0x06; Small[Offset + 9] = 0x50;
+    Offset += 8 + 4;
+    PutLe32(Small + Offset, IWL_TLV_SEC_RT);
+    PutLe32(Small + Offset + 4, 4);
+    Offset += 8 + 4;
+    Fw.File = Small; Fw.FileLength = Offset;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS && Fw.PcCount == 0);
+
+    /* the cap: one entry more than the table holds stops at the cap, the earlier ones intact */
+    memset(&Fw, 0, sizeof(Fw));
+    Offset = IWL_UCODE_TLV_START;
+    PutLe32(Small + Offset, IWL_TLV_CURRENT_PC);
+    PutLe32(Small + Offset + 4, IWL_PC_ENTRY_SIZE * (IWL_PC_MAX + 1));
+    for (i = 0; i <= IWL_PC_MAX; i++)
+    {
+        PutLe32(Small + Offset + 8 + i * IWL_PC_ENTRY_SIZE + IWL_PC_NAME_LENGTH, 0x00a00000 + i);
+    }
+    Offset += 8 + IWL_PC_ENTRY_SIZE * (IWL_PC_MAX + 1);
+    PutLe32(Small + Offset, IWL_TLV_IML);
+    PutLe32(Small + Offset + 4, 2);
+    Small[Offset + 8] = 0x06; Small[Offset + 9] = 0x50;
+    Offset += 8 + 4;
+    PutLe32(Small + Offset, IWL_TLV_SEC_RT);
+    PutLe32(Small + Offset + 4, 4);
+    Offset += 8 + 4;
+    Fw.File = Small; Fw.FileLength = Offset;
+    Status = IwlParseFirmware(&Fw);
+    assert(Status == STATUS_SUCCESS);
+    assert(Fw.PcCount == IWL_PC_MAX && Fw.Pc[0].Address == 0x00a00000 && Fw.Pc[IWL_PC_MAX - 1].Address == 0x00a00000 + IWL_PC_MAX - 1);
+    printf("pc table rules: a partial entry dropped, a short table empty, the cap held\n");
+}
+
 int main(void)
 {
     LoadImage();
@@ -263,7 +360,8 @@ int main(void)
     TestPnvmOfTheImage();
     TestPnvmSyntheticContainer();
     TestRulesWithSyntheticImages();
-    printf("iwlbe fwparse: 4 tests passed\n");
+    TestPcTableRules();
+    printf("iwlbe fwparse: 5 tests passed\n");
     free(Image);
     return 0;
 }

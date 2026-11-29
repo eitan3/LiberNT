@@ -59,6 +59,18 @@
 #define CSR_IML_SIZE_ADDR               0x128
 /* The ROM's answer to the image load; re-declared from Linux iwlwifi fw/api/ctxt-info-v2.h (GPL-2.0 OR BSD-3-Clause) */
 #define CSR_IML_RESP_ADDR               0x12C
+/* The hardware interrupt causes of the MSI-X block, readable in every interrupt mode (pcie/trans-gen2.c
+ * iwl_pcie_spin_for_iml polls it; iwl-csr.h: CSR_MSIX_BASE 0x2000, CSR_MSIX_HW_INT_CAUSES_AD +0x808)
+ * and the last LTR message the link saw (CSR_LTR_LAST_MSG, iwl-csr.h:105) */
+#define CSR_MSIX_HW_INT_CAUSES_AD       0x2808
+#define CSR_LTR_LAST_MSG                0x0DC
+
+/* The PCI interrupt capabilities' message control (PCI Local Bus Specification 3.0, 6.8.1 and
+ * 6.8.2; the same bits as drivers/bus/pci/pcidef.h PCI_MSI_FLAGS_ENABLE, PCI_MSIX_FLAGS_ENABLE
+ * and PCI_MSIX_FLAGS_MASKALL): read back once to name the interrupt mode the bus really gave */
+#define PCI_MSI_FLAGS_ENABLE            0x0001
+#define PCI_MSIX_FLAGS_ENABLE           0x8000
+#define PCI_MSIX_FLAGS_MASKALL          0x4000
 #define CSR_MAC_SHADOW_REG_CTRL         0x0A8
 #define CSR_DBG_HPET_MEM                0x240
 #define CSR_DBG_LINK_PWR_MGMT           0x250
@@ -100,6 +112,11 @@
 #define RFH_GEN_CFG_RFH_DMA_SNOOP       IWL_BIT(1)
 #define RFH_GEN_CFG_RB_CHUNK_SIZE_128   (1 << 4)
 #define RFH_GEN_CFG_DEFAULT_RXQ_NUM_0   0
+/* The receive engine's status register as the AX210 family addresses it (iwl-fh.h:381-384), reached with
+ * the umac offset like every UMAC peripheral; the reference polls it for the DMA-idle bit when it stops
+ * the receive DMA (pcie/rx.c iwl_pcie_rx_stop) */
+#define RFH_GEN_STATUS_AX210            0xA07824
+#define RFH_GEN_STATUS_RXF_DMA_IDLE     IWL_BIT(31)
 
 /* Bits of the registers above: iwl-csr.h (CSR_HW_IF_CONFIG_REG_*, CSR_RESET_LINK_PWR_MGMT_DISABLED,
  * CSR_MBOX_SET_REG_OS_ALIVE, CSR_GIO_*, CSR_DBG_HPET_MEM_REG_VAL, CSR_FUNC_SCRATCH_INIT_VALUE) and
@@ -208,6 +225,7 @@
 #define IWL_TLV_PNVM_SKU                64
 #define IWL_TLV_PNVM_DATA               74
 #define IWL_TLV_MEM_DESC                7
+#define IWL_TLV_CURRENT_PC              68
 #define IWL_SEC_CPU_SEPARATOR           0xFFFFCCCC
 #define IWL_SEC_PAGING_SEPARATOR        0xAAAABBBB
 #define IWL_PNVM_SKIP_SECTION           0xDDDDEEEE
@@ -216,6 +234,12 @@
 #define IWL_FW_PHY_CFG_RX_CHAIN_POS     20
 #define IWL_FW_MAX_SECTIONS             64
 #define IWL_PNVM_MAX_CHUNKS             64
+/* The image's table of program-counter registers (TLV IWL_TLV_CURRENT_PC of fw/file.h:104): entries
+ * of a 32-byte name and a 32-bit peripheral address (struct iwl_pc_data of iwl-trans.h:615-618), the
+ * addresses absolute (the UMAC ones already carry the family's umac offset) */
+#define IWL_PC_NAME_LENGTH              32
+#define IWL_PC_ENTRY_SIZE               (IWL_PC_NAME_LENGTH + 4)
+#define IWL_PC_MAX                      16
 
 /* The boot structures as byte offsets, verified against the reference layouts:
  *  - the peripheral scratch (IWL_PS_*): struct iwl_prph_scratch_ctrl_cfg and iwl_prph_scratch of

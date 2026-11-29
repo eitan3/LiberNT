@@ -149,28 +149,59 @@ IwlReadMacAddress(
 }
 
 static
+ULONG
+IwlMillisecondsSince(
+    _In_ LARGE_INTEGER Since)
+{
+    return (ULONG)((KeQueryInterruptTime() - Since.QuadPart) / 10000);
+}
+
+/* Where the boot stands while the firmware comes up: one control-register line at each of these
+ * times after the kick (the first with the peripheral snapshot), the wait in slices so the lines
+ * come whether or not ALIVE arrives, up to the alive timeout */
+static const ULONG IwlBootSamplesMs[] = { 300, 1000, 2000, 3000, 4000 };
+
+static
 NTSTATUS
 IwlWaitAlive(
     _In_ PIWL_ADAPTER Adapter)
 {
     NTSTATUS Status;
     USHORT AliveStatus;
+    ULONG i, Elapsed;
 
     IwlArmNotification(Adapter, IWL_GRP_LEGACY, IWL_CMD_ALIVE);
     Status = IwlKickFirmware(Adapter);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    /* Where the boot stands shortly after the ROM start, whether or not ALIVE has come */
-    IwlSleep(IWL_BOOT_STATE_DELAY_MS);
-    IwlLogBootState(Adapter, "300 ms");
+    Status = STATUS_IO_TIMEOUT;
+    for (i = 0; i < RTL_NUMBER_OF(IwlBootSamplesMs); i++)
+    {
+        Elapsed = IwlMillisecondsSince(Adapter->KickTick);
+        if (IwlBootSamplesMs[i] > Elapsed)
+        {
+            Status = IwlWaitNotificationEx(Adapter, IwlBootSamplesMs[i] - Elapsed, FALSE);
+            if (Status != STATUS_IO_TIMEOUT)
+                break;
+        }
+        if (i == 0)
+            IwlLogBootState(Adapter, "300 ms");
+        IwlLogBootSample(Adapter, IwlBootSamplesMs[i]);
+    }
+    if (Status == STATUS_IO_TIMEOUT)
+    {
+        Elapsed = IwlMillisecondsSince(Adapter->KickTick);
+        if (Elapsed < IWL_ALIVE_TIMEOUT_MS)
+            Status = IwlWaitNotification(Adapter, IWL_ALIVE_TIMEOUT_MS - Elapsed);
+    }
 
-    Status = IwlWaitNotification(Adapter, IWL_ALIVE_TIMEOUT_MS);
     if (!NT_SUCCESS(Status))
     {
         Adapter->Loading = FALSE;
         DPRINT1("IWLBE: no ALIVE from firmware (0x%08lx)\n", Status);
         IwlLogBootState(Adapter, "no ALIVE");
+        IwlLogBootEnd(Adapter);
         return Status;
     }
 
