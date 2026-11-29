@@ -276,12 +276,19 @@ WlanSvcDisconnect(PWLANSVC_INTERFACE Iface)
     Iface->LinkSpeedKbps = 0;
 
     WlanSvcIndicateAcm(Iface, wlan_notification_acm_disconnected);
+
+    /* Windows scans right after a disconnect and lets auto-connect pick another
+     * network at once: the periodic thread's spacing restarts from here. */
+    Iface->LastAutoConnectTick = 0;
+    WlanSvcRequestScan();
     return dwResult;
 }
 
 /*
  * Refresh the cached connection state from nwifi's live link state.  Called
  * from the notify worker on connect/link-up events.  Lock held by caller.
+ * The connect completion itself is reported from the event's status; this
+ * query only refreshes the PHY, RSSI and BSSID of a link that is up.
  */
 VOID
 WlanSvcUpdateLinkState(PWLANSVC_INTERFACE Iface)
