@@ -340,6 +340,8 @@ typedef struct _IWL_ADAPTER
     USHORT TxSequence;
     BOOLEAN StationAdded;
     BOOLEAN LinkActive;
+    /* the join's session protection started and not ended yet (mac.c IwlProtectSession, IwlEndSession) */
+    BOOLEAN SessionProtected;
     BOOLEAN MacAdded;
     BOOLEAN PhyAdded;
     UCHAR ValidTxChains;
