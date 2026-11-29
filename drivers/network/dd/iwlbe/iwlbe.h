@@ -56,8 +56,12 @@
 #define IWL_INIT_TIMEOUT_MS             2000
 #define IWL_LOAD_TRACE_MAX              8
 #define IWL_RX_TRACE_MAX                3
-#define IWL_RX_TRACE_FRAMES             4
-#define IWL_RX_TRACE_BYTES              16
+/* The first frames a load dispatches (IwlServiceRx), each one line with its used entry and the first
+ * bytes of its buffer; and the alive wait's samples of the receive engine's status register after the
+ * restock (IwlLogRxSample), one line whenever it changes */
+#define IWL_RX_FRAME_LINES              3
+#define IWL_RX_FRAME_BYTES              32
+#define IWL_RX_RFH_LINES                6
 /* The alive wait's comparison of the normal mapping against the non-cached alias (IwlMapRxAlias):
  * one line at the first sample with a closed count and at the two after it, the first entries of
  * the used ring in each */
@@ -196,10 +200,16 @@ typedef struct _IWL_ADAPTER
     ULONG LastLoadCauses;
     ULONG LoadCausesSeen;
     /* The waiter's receive samples during the alive wait (IwlLogRxSample): the closed count last
-     * seen, the lines spent; reset at the kick */
+     * seen, the lines spent, the receive engine's status (RFH_GEN_STATUS_AX210) as last read since
+     * the restock with its lines spent, and whether the restock happened at all; reset at the kick */
     ULONG RxClosedSeen;
     volatile LONG RxTraceLines;
     volatile LONG RxRestockLines;
+    ULONG RfhSeen;
+    volatile LONG RfhLines;
+    volatile BOOLEAN RxRestocked;
+    /* The frames the worker dispatched this load (IwlServiceRx), the lines spent; reset at the kick */
+    volatile LONG RxFrameLines;
     /* The device's receive interrupt as the alive wait first saw it (IwlLogRxSample), and the
      * alias comparison lines spent; reset at the kick */
     BOOLEAN RxIntSeen;
