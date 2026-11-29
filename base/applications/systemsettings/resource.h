@@ -919,3 +919,13 @@
 #define IDS_NET_INTERNET               1055
 #define IDS_NET_COUNT                  1056
 #define IDR_OPENH264_LICENSE           2001
+#define IDS_WIFI_ADD                   880
+#define IDS_WIFI_ADD_DESC              881
+#define IDS_WIFI_ADD_TITLE             882
+#define IDS_WIFI_NAME                  883
+#define IDS_WIFI_SECURITY              884
+#define IDS_WIFI_SEC_OPEN              885
+#define IDS_WIFI_SEC_WPA2              886
+#define IDS_WIFI_SEC_WPA3              887
+#define IDS_WIFI_KEY                   888
+#define IDS_WIFI_CONNECT_AUTO          889
