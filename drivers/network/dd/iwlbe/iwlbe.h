@@ -72,6 +72,8 @@
  * device), so a timed wait cannot sample faster */
 #define IWL_RX_SAMPLE_MS                300
 #define IWL_RESTOCK_TRACE_MAX           2
+/* Interrupts whose cause came from the table alone, one line each in the service routine (IwlIsr) */
+#define IWL_ICT_TRACE_MAX               8
 /* The alive wait writes the receive ring's pointer a second time this many milliseconds after the
  * first write went out (IwlLogRxSample), the same word */
 #define IWL_RX_WRPTR_AGAIN_MS           2
@@ -230,6 +232,14 @@ typedef struct _IWL_ADAPTER
      * boot lines tell whether the device's interrupts reach the driver at all */
     volatile LONG IsrEntries;
     volatile LONG DpcEntries;
+    /* The interrupt-cause table in DRAM (iwlict.h): its block, allocated with the rings, the
+     * reader's index, whether the device is told to use it (IwlIctReset, IwlIctDisable), the lock
+     * the service routines read it under, and the lines spent on causes the table alone carried */
+    IWL_DMA IctTable;
+    ULONG IctIndex;
+    BOOLEAN IctEnabled;
+    NDIS_SPIN_LOCK IctLock;
+    volatile LONG IctTraceLines;
 
     IWL_FIRMWARE Fw;
     IWL_DMA FwDram[IWL_FW_MAX_SECTIONS * 3];
