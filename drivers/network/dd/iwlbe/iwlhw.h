@@ -654,7 +654,14 @@
 #define IWL_TX_STATUS_SUCCESS           1
 #define IWL_TX_STATUS_MASK              0xFF
 
-/* RX MPDU descriptor, 64 bytes */
+/* RX MPDU descriptor, the v3 layout (fw/api/rx.h:544-643, REPLY_RX_MPDU_CMD notification versions
+ * 3 and 5 to 10; the image declares 10): the common part of struct iwl_rx_mpdu_desc (:645-700,
+ * IWL_RX_DESC_SIZE_V1 20) then v3: mpdu_len 0, mac_flags1 2, mac_flags2 3, amsdu_info 4, phy_info 5,
+ * mac_phy_band 7 (the band in bits 6-7), raw_csum 8, status 12, reorder_data 16, filter_match 20,
+ * rss_hash 24, partial_hash 28, raw_xsum 32, mac_context 35, rate_n_flags 36, energy_a 40,
+ * energy_b 41, channel 42, ru 43, gp2_on_air_rise 44, tsf_on_air_rise 48, phy_data5 56, reserved 60:
+ * 64 bytes.  The v1 layout of version 4 (:461-541) has energy_a 32, energy_b 33, channel 34 and 44
+ * bytes; the choice by the declared version is iwlrxmpdu.h IwlRxMpduLayout */
 #define IWL_RX_MPDU_DESC_SIZE           64
 #define IWL_RX_MPDU_LEN                 0
 #define IWL_RX_MPDU_FLAGS1              2
