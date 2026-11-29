@@ -16,6 +16,7 @@ extern void func_WlanProfileKeyMaterial(void);
 extern void func_WlanProfilePosition(void);
 extern void func_WlanScanDetachRace(void);
 extern void func_WlanScanUtility(void);
+extern void func_WlanLinkQuality(void);
 
 const struct test winetest_testlist[] =
 {
@@ -33,5 +34,6 @@ const struct test winetest_testlist[] =
     { "WlanProfilePosition", func_WlanProfilePosition },
     { "WlanScanDetachRace", func_WlanScanDetachRace },
     { "WlanScanUtility", func_WlanScanUtility },
+    { "WlanLinkQuality", func_WlanLinkQuality },
     { 0, 0 }
 };
