@@ -54,6 +54,9 @@ typedef struct _IWL_FIRMWARE
     ULONG PcCount;
     IWL_CMD_VERSION CmdVersions[IWL_FW_CMD_VERSION_MAX];
     ULONG CmdVersionCount;
+    /* The TCM and RCM error tables the image declares (iwlhw.h IWL_TLV_TYPE_REGIONS); 0 = none */
+    ULONG TcmErrorTable[2];
+    ULONG RcmErrorTable[2];
 } IWL_FIRMWARE, *PIWL_FIRMWARE;
 
 /* The command version the image declares for a command (group, command), IWL_FW_CMD_VER_UNKNOWN

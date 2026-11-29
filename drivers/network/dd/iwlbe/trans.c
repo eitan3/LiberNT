@@ -2155,28 +2155,44 @@ IwlNoteAliveErrorTables(
     Adapter->ErrorTableLmac[0] = IwlLe32(Adapter->NotifData + IWL_ALIVE_LMAC1_ERR_TABLE) & ~IWL_FW_ADDR_CACHE_CONTROL;
     Adapter->ErrorTableLmac[1] = IwlLe32(Adapter->NotifData + IWL_ALIVE_LMAC2_ERR_TABLE) & ~IWL_FW_ADDR_CACHE_CONTROL;
     Adapter->ErrorTableUmac = IwlLe32(Adapter->NotifData + IWL_ALIVE_UMAC_ERR_TABLE) & ~IWL_FW_ADDR_CACHE_CONTROL;
-    DPRINT1("IWLBE: fw err tables: umac 0x%08lx lmac1 0x%08lx lmac2 0x%08lx\n",
-            Adapter->ErrorTableUmac, Adapter->ErrorTableLmac[0], Adapter->ErrorTableLmac[1]);
+    DPRINT1("IWLBE: fw err tables: umac 0x%08lx lmac1 0x%08lx lmac2 0x%08lx (alive); tcm1 0x%08lx tcm2 0x%08lx "
+            "rcm1 0x%08lx rcm2 0x%08lx (file)\n",
+            Adapter->ErrorTableUmac, Adapter->ErrorTableLmac[0], Adapter->ErrorTableLmac[1],
+            Adapter->Fw.TcmErrorTable[0], Adapter->Fw.TcmErrorTable[1], Adapter->Fw.RcmErrorTable[0],
+            Adapter->Fw.RcmErrorTable[1]);
 }
 
-/* The firmware's error tables at the addresses it reported in ALIVE, IWL_ERR_TABLE_WORDS words
- * each, raw: their layouts are the reference's fw/error-dump.h (iwl_umac_error_event_table*,
- * iwl_error_event_table), which the pinned tree does not carry, so no field is named here.  Read
- * as the reference reads device memory (pcie/trans.c iwl_trans_pcie_read_mem: HBUS_TARG_MEM_RADDR,
- * then HBUS_TARG_MEM_RDAT) under one NIC-access hold through the bus (iwlbe.bus_glue). */
+/* The firmware's error tables, raw: the UMAC and LMAC tables at the addresses ALIVE reported
+ * (IWL_ERR_TABLE_WORDS words each; their layouts are the reference's fw/error-dump.h, which the
+ * pinned tree carries as linux-drivers_net_wireless_intel_iwlwifi_fw_error-dump.h, so no field is
+ * named here), then the TCM 1 and 2 and RCM 1 and 2 tables the image declares (iwlhw.h
+ * IWL_TLV_TYPE_REGIONS, IWL_ERR_TABLE_TCM_WORDS words each, the layouts cited there), and the
+ * IML/ROM dump of the reference (fw/dump.c:296-322, family 22000 and later: UMAG_SB_CPU_2_STATUS
+ * the error/state, UMAG_SB_CPU_1_STATUS data1, SB_MODIFY_CFG_FLAG as WFPM_AUTH_KEY_0, each through
+ * the UMAC offset).  Read as the reference reads device memory (pcie/trans.c
+ * iwl_trans_pcie_read_mem: HBUS_TARG_MEM_RADDR, then HBUS_TARG_MEM_RDAT) under one NIC-access
+ * hold through the bus (iwlbe.bus_glue). */
 static
 VOID
 IwlLogFwErrorTables(
     _In_ PIWL_ADAPTER Adapter)
 {
-    PCSTR Names[3] = { "umac", "lmac1", "lmac2" };
-    ULONG Addresses[3], i, w, Length, Value;
-    CHAR Text[256];
+    static const PCSTR Names[7] = { "umac", "lmac1", "lmac2", "tcm1", "tcm2", "rcm1", "rcm2" };
+    static const ULONG Words[7] = { IWL_ERR_TABLE_WORDS, IWL_ERR_TABLE_WORDS, IWL_ERR_TABLE_WORDS,
+                                    IWL_ERR_TABLE_TCM_WORDS, IWL_ERR_TABLE_TCM_WORDS,
+                                    IWL_ERR_TABLE_TCM_WORDS, IWL_ERR_TABLE_TCM_WORDS };
+    ULONG Addresses[7], i, w, Length, Value;
+    ULONG Error = 0xA5A5A5A5, Data1 = 0xA5A5A5A5, Auth0 = 0xA5A5A5A5;
+    CHAR Text[384];
     IWL_BUS Bus;
 
     Addresses[0] = Adapter->ErrorTableUmac;
     Addresses[1] = Adapter->ErrorTableLmac[0];
     Addresses[2] = Adapter->ErrorTableLmac[1];
+    Addresses[3] = Adapter->Fw.TcmErrorTable[0];
+    Addresses[4] = Adapter->Fw.TcmErrorTable[1];
+    Addresses[5] = Adapter->Fw.RcmErrorTable[0];
+    Addresses[6] = Adapter->Fw.RcmErrorTable[1];
     IwlAdapterBus(&Bus, Adapter);
     for (i = 0; i < RTL_NUMBER_OF(Addresses); i++)
     {
@@ -2194,7 +2210,7 @@ IwlLogFwErrorTables(
         IwlAppendText(Text, sizeof(Text), &Length, ":");
         if (Bus.GrabNicAccess(Bus.Context))
         {
-            for (w = 0; w < IWL_ERR_TABLE_WORDS; w++)
+            for (w = 0; w < Words[i]; w++)
             {
                 IwlWrite32(Adapter, HBUS_TARG_MEM_RADDR, Addresses[i] + 4 * w);
                 Value = IwlRead32(Adapter, HBUS_TARG_MEM_RDAT);
@@ -2209,6 +2225,16 @@ IwlLogFwErrorTables(
         }
         DPRINT1("%s\n", Text);
     }
+
+    if (Bus.GrabNicAccess(Bus.Context))
+    {
+        Error = IwlBusReadPrph(&Bus, UMAG_SB_CPU_2_STATUS + IWL_UMAC_PRPH_OFFSET);
+        Data1 = IwlBusReadPrph(&Bus, UMAG_SB_CPU_1_STATUS + IWL_UMAC_PRPH_OFFSET);
+        Auth0 = IwlBusReadPrph(&Bus, SB_MODIFY_CFG_FLAG + IWL_UMAC_PRPH_OFFSET);
+        Bus.ReleaseNicAccess(Bus.Context);
+    }
+    DPRINT1("IWLBE: iml/rom: error/state 0x%08lx sysassert 0x%04lx data1 0x%08lx wfpm-auth-key0 0x%08lx\n",
+            Error, Error >> 16, Data1, Auth0);
 }
 
 /* The secure boot CPU status is a UMAC peripheral: the reference driver reads it through
