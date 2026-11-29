@@ -103,6 +103,13 @@ target_include_directories(iwlbe_sec PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_sec PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.sec COMMAND iwlbe_sec)
 
+# the firmware restart policy (iwlrst.h) without hardware: the restarts admitted in a window, the
+# exhaustion, the window that passes
+add_executable(iwlbe_rst t_rst.c)
+target_include_directories(iwlbe_rst PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_rst PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.restart COMMAND iwlbe_rst)
+
 # the driver's register callbacks are reached only through the bus: the fake bus of iwlbe.bus
 # checks the context but cannot see a direct call elsewhere in the driver
 find_package(Python3 QUIET COMPONENTS Interpreter)
