@@ -188,6 +188,8 @@ VOID LiberShell_FlyoutOrigin(const RECT *prcMonitor, UINT dpi, const RECT *prcAn
                              LIBER_FLYOUT_PLACE place, POINT *pptTopLeft);
 VOID LiberShell_PlaceFlyout(const RECT *prcAnchor, int widthPx, int heightPx, LIBER_FLYOUT_PLACE place,
                             POINT *pptTopLeft);
+LIBER_FLYOUT_PLACE LiberShell_TrayFlyoutPlace(UINT placement);
+LIBER_FLYOUT_PLACE LiberShell_StartFlyoutPlace(UINT placement);
 
 typedef struct _LIBER_RECENT_FILE
 {
@@ -226,7 +228,7 @@ typedef struct _LIBER_MENU_ITEM
 } LIBER_MENU_ITEM;
 
 UINT LiberMenu_Track(const LIBER_MENU_ITEM *pItems, UINT cItems, POINT anchor);
-VOID LiberMenu_Origin(const RECT *prcWork, POINT anchor, int widthPx, int heightPx, POINT *pptTopLeft);
+VOID LiberMenu_Origin(const RECT *prcWork, POINT anchor, int widthPx, int heightPx, BOOL rtl, POINT *pptTopLeft);
 BOOL LiberMenu_DismissesOn(UINT msg, POINT pt, const RECT *prcMenu);
 BOOL LiberMenu_DismissedOutside(POINT *ppt);
 

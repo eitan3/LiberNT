@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 
+#include "experience.h"
 #include "libershell.h"
 
 using namespace LiberUI;
@@ -172,7 +173,8 @@ UINT CLiberMenu::Track(const LIBER_MENU_ITEM *items, UINT count, POINT anchor)
     MONITORINFO mi = { sizeof(mi) };
     GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &mi);
     POINT pt;
-    LiberMenu_Origin(&mi.rcWork, anchor, ScaleToDpi(LIBER_MENU_MIN_WIDTH, dpi), ScaleToDpi(size.cy, dpi), &pt);
+    LiberMenu_Origin(&mi.rcWork, anchor, ScaleToDpi(LIBER_MENU_MIN_WIDTH, dpi), ScaleToDpi(size.cy, dpi),
+                     (LiberExperience_Placement() & LIBER_PLACEMENT_RTL) != 0, &pt);
     m_Surface.SetPosition(pt.x, pt.y, LIBER_MENU_MIN_WIDTH, size.cy);
     LiberShell_SampleBackdrop(&m_Surface, &m_Tokens, FALSE);
     m_Surface.Render(AnimationClock::Now());

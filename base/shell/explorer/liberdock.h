@@ -25,7 +25,7 @@
 typedef struct _LIBER_DOCK_METRICS
 {
     UINT Style;
-    BOOL Left;
+    UINT Placement;
     BOOL Touched;
     int Height;
     int Cell;
@@ -51,7 +51,7 @@ typedef struct _LIBER_DOCK_LAYOUT
     int CellsLeft;
 } LIBER_DOCK_LAYOUT;
 
-VOID LiberDock_Metrics(UINT style, BOOL left, BOOL touched, LIBER_DOCK_METRICS *pMetrics);
+VOID LiberDock_Metrics(UINT style, UINT placement, BOOL touched, LIBER_DOCK_METRICS *pMetrics);
 
 BOOL LiberDock_IsTaskWindow(HWND hwnd);
 VOID LiberDock_Layout(const RECT *prcMonitor, UINT dpi, UINT cells, int trayWidthDip, const LIBER_DOCK_METRICS *pMetrics,
@@ -59,7 +59,7 @@ VOID LiberDock_Layout(const RECT *prcMonitor, UINT dpi, UINT cells, int trayWidt
 BOOL LiberDock_SameApp(LPCWSTR pszTarget, LPCWSTR pszImage);
 UINT LiberDock_MergeOrder(LPCWSTR const *pFirst, UINT cFirst, LPCWSTR const *pThen, UINT cThen, LPCWSTR *pOut, UINT cMax);
 VOID LiberDock_SortByOrder(LPCWSTR const *pKeys, UINT cKeys, LPCWSTR const *pOrder, UINT cOrder, UINT *pPermutation);
-UINT LiberDock_DropSlot(const RECT *pCells, UINT cCells, LONG x);
+UINT LiberDock_DropSlot(const RECT *pCells, UINT cCells, LONG x, BOOL rtl);
 VOID LiberDock_AppName(LPCWSTR pszPath, LPWSTR pszName, UINT cchName);
 #define LIBER_PREVIEW_THUMB_W 200
 #define LIBER_PREVIEW_THUMB_H 120
@@ -76,8 +76,9 @@ double LiberDock_HopOffset(double progress);
 BOOL LiberDock_LanguageLabel(LANGID langId, LPWSTR pszLabel, UINT cchLabel);
 int LiberDock_SystemPillWidth(BOOL bBattery);
 VOID LiberDock_WorkArea(const RECT *prcMonitor, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, RECT *prcWork);
-VOID LiberDock_CellRect(const RECT *prcDock, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, int cellsLeftDip, UINT cell,
-                        RECT *prcCell);
+VOID LiberDock_CellRect(const RECT *prcDock, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, int cellsLeftDip, UINT cells,
+                        UINT cell, RECT *prcCell);
+int LiberDock_StackOffset(const LIBER_DOCK_METRICS *pMetrics);
 #define LIBER_BLUR_BAND_LAYERS 4
 VOID LiberDock_BlurBand(const RECT *prcMonitor, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, UINT layer,
                         RECT *prcBand);

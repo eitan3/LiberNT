@@ -710,7 +710,7 @@ BOOL CLiberStart::Open(const RECT *prcAnchor)
     UINT dpi = m_Surface.Dpi();
     POINT pt;
     LiberShell_PlaceFlyout(prcAnchor, ScaleToDpi(LIBER_START_WIDTH, dpi), ScaleToDpi(size.cy, dpi),
-                           LiberExperience_TaskbarLeft() ? LIBER_FLYOUT_ANCHOR_LEFT : LIBER_FLYOUT_MONITOR_CENTER, &pt);
+                           LiberShell_StartFlyoutPlace(LiberExperience_Placement()), &pt);
 
     m_Surface.SetPosition(pt.x, pt.y, LIBER_START_WIDTH, size.cy);
     LiberShell_SampleBackdrop(&m_Surface, &m_Tokens, FALSE);

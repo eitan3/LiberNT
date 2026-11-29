@@ -12,6 +12,10 @@
 #define LIBER_EXPERIENCE_CLASSIC 0
 #define LIBER_EXPERIENCE_LIBER   1
 #define LIBER_ACCENT_FOLLOW      0xFFFFFFFF
+#define LIBER_PLACEMENT_CORNER     0x0001
+#define LIBER_PLACEMENT_RTL        0x0002
+#define LIBER_PLACEMENT_TRAY_START 0x0004
+#define LIBER_PLACEMENT_ALL        0x0007
 
 DWORD LiberExperience_Get(VOID);
 BOOL LiberExperience_IsLiber(VOID);
@@ -20,7 +24,7 @@ DWORD LiberExperience_SurfaceTint(VOID);
 BOOL LiberExperience_WidgetsEnabled(VOID);
 DWORD LiberExperience_Accent(VOID);
 DWORD LiberExperience_TaskbarStyle(VOID);
-BOOL LiberExperience_TaskbarLeft(VOID);
+UINT LiberExperience_Placement(VOID);
 VOID LiberExperience_SetDimShade(COLORREF shade);
 VOID LiberExperience_SetGlassTint(double hue, double tint);
 BOOL LiberExperience_UiFont(LPWSTR pszFamily, DWORD cchFamily);

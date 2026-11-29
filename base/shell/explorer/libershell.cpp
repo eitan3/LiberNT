@@ -514,6 +514,22 @@ VOID LiberShell_PlaceFlyout(const RECT *prcAnchor, int widthPx, int heightPx, LI
     LiberShell_FlyoutOrigin(&mi.rcMonitor, (UINT)ScreenDpi(), prcAnchor, widthPx, heightPx, place, pptTopLeft);
 }
 
+LIBER_FLYOUT_PLACE LiberShell_TrayFlyoutPlace(UINT placement)
+{
+    BOOL rtl = (placement & LIBER_PLACEMENT_RTL) != 0, trayStart = (placement & LIBER_PLACEMENT_TRAY_START) != 0;
+
+    ATLASSERT((placement & ~LIBER_PLACEMENT_ALL) == 0);
+    return trayStart == rtl ? LIBER_FLYOUT_RIGHT : LIBER_FLYOUT_ANCHOR_LEFT;
+}
+
+LIBER_FLYOUT_PLACE LiberShell_StartFlyoutPlace(UINT placement)
+{
+    ATLASSERT((placement & ~LIBER_PLACEMENT_ALL) == 0);
+    if (!(placement & LIBER_PLACEMENT_CORNER))
+        return LIBER_FLYOUT_MONITOR_CENTER;
+    return (placement & LIBER_PLACEMENT_RTL) ? LIBER_FLYOUT_RIGHT : LIBER_FLYOUT_ANCHOR_LEFT;
+}
+
 static ULONGLONG DayNumber(const SYSTEMTIME *pTime)
 {
     SYSTEMTIME day = *pTime;
@@ -678,12 +694,15 @@ VOID LiberCalendar_MonthGrid(UINT year, UINT month, UINT firstDayOfWeek, LIBER_C
     }
 }
 
-VOID LiberMenu_Origin(const RECT *prcWork, POINT anchor, int widthPx, int heightPx, POINT *pptTopLeft)
+VOID LiberMenu_Origin(const RECT *prcWork, POINT anchor, int widthPx, int heightPx, BOOL rtl, POINT *pptTopLeft)
 {
-    pptTopLeft->x = anchor.x;
+    ATLASSERT(prcWork && pptTopLeft);
+    pptTopLeft->x = rtl ? anchor.x - widthPx : anchor.x;
     pptTopLeft->y = anchor.y - heightPx;
+    if (rtl && pptTopLeft->x < prcWork->left)
+        pptTopLeft->x = anchor.x;
     if (pptTopLeft->x + widthPx > prcWork->right)
-        pptTopLeft->x = anchor.x - widthPx;
+        pptTopLeft->x = rtl ? prcWork->right - widthPx : anchor.x - widthPx;
     if (pptTopLeft->x < prcWork->left)
         pptTopLeft->x = prcWork->left;
     if (pptTopLeft->y < prcWork->top)

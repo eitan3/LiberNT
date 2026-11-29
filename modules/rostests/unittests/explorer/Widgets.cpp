@@ -96,7 +96,7 @@ static void TestLayout()
     RECT work = { 0, 0, 1600, 824 };
     RECT rc[LIBER_WIDGET_COUNT];
 
-    LiberWidget_Layout(&work, 96, rc);
+    LiberWidget_Layout(&work, 96, FALSE, rc);
     ok(rc[LIBER_WIDGET_WEATHER].left == 1416 && rc[LIBER_WIDGET_WEATHER].top == 20 &&
        rc[LIBER_WIDGET_WEATHER].right == 1580 && rc[LIBER_WIDGET_WEATHER].bottom == 184,
        "weather matches the spec demo at (%ld,%ld,%ld,%ld)\n", rc[LIBER_WIDGET_WEATHER].left,
@@ -106,9 +106,22 @@ static void TestLayout()
     ok(rc[LIBER_WIDGET_SYSTEM].left == 1240 && rc[LIBER_WIDGET_SYSTEM].top == 196 && rc[LIBER_WIDGET_SYSTEM].right == 1580 &&
        rc[LIBER_WIDGET_SYSTEM].bottom == 308, "system monitor is the 340 x 112 wide card below\n");
 
-    LiberWidget_Layout(&work, 192, rc);
+    LiberWidget_Layout(&work, 192, FALSE, rc);
     ok(rc[LIBER_WIDGET_WEATHER].right == 1600 - 40 && rc[LIBER_WIDGET_WEATHER].bottom - rc[LIBER_WIDGET_WEATHER].top == 328 &&
        rc[LIBER_WIDGET_SYSTEM].bottom - rc[LIBER_WIDGET_SYSTEM].top == 224, "scaled at 192 DPI\n");
+
+    RECT ltr[LIBER_WIDGET_COUNT], offset = { 100, 0, 1700, 824 };
+    LiberWidget_Layout(&offset, 96, FALSE, ltr);
+    LiberWidget_Layout(&offset, 96, TRUE, rc);
+    for (UINT i = 0; i < LIBER_WIDGET_COUNT; i++)
+    {
+        ok(rc[i].left == 1800 - ltr[i].right && rc[i].right == 1800 - ltr[i].left && rc[i].top == ltr[i].top &&
+           rc[i].bottom == ltr[i].bottom,
+           "right to left mirrors widget %u to (%ld,%ld,%ld,%ld)\n", i, rc[i].left, rc[i].top, rc[i].right, rc[i].bottom);
+    }
+    ok(rc[LIBER_WIDGET_WEATHER].left == 120 && rc[LIBER_WIDGET_DATE].left == rc[LIBER_WIDGET_WEATHER].right + 12 &&
+       rc[LIBER_WIDGET_SYSTEM].left == 120,
+       "right to left puts the column in the top left corner, weather outermost\n");
 }
 
 START_TEST(Widgets)

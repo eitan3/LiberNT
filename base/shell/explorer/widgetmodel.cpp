@@ -64,7 +64,7 @@ UINT LiberWidget_MockSlot(const SYSTEMTIME *pst)
     return (UINT)(pst->wHour / 6) % 4;
 }
 
-VOID LiberWidget_Layout(const RECT *prcWork, UINT dpi, RECT prcWidgets[LIBER_WIDGET_COUNT])
+VOID LiberWidget_Layout(const RECT *prcWork, UINT dpi, BOOL rtl, RECT prcWidgets[LIBER_WIDGET_COUNT])
 {
     int tile = MulDiv(LIBER_WIDGET_TILE, (int)dpi, 96);
     int gap = MulDiv(LIBER_WIDGET_GAP, (int)dpi, 96);
@@ -76,6 +76,12 @@ VOID LiberWidget_Layout(const RECT *prcWork, UINT dpi, RECT prcWidgets[LIBER_WID
     SetRect(&prcWidgets[LIBER_WIDGET_DATE], right - 2 * tile - gap, top, right - tile - gap, top + tile);
     SetRect(&prcWidgets[LIBER_WIDGET_WEATHER], right - tile, top, right, top + tile);
     SetRect(&prcWidgets[LIBER_WIDGET_SYSTEM], right - 2 * tile - gap, top + tile + gap, right, top + tile + gap + wide);
+    for (UINT i = 0; rtl && i < LIBER_WIDGET_COUNT; i++)
+    {
+        LONG left = prcWork->left + prcWork->right - prcWidgets[i].right;
+        prcWidgets[i].right = prcWork->left + prcWork->right - prcWidgets[i].left;
+        prcWidgets[i].left = left;
+    }
 }
 
 CDateProvider::CDateProvider()

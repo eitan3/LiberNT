@@ -186,7 +186,7 @@ void CLiberWidgets::Place()
 
     if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0))
         SetRect(&work, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-    LiberWidget_Layout(&work, m_Surfaces[0].Dpi(), rcs);
+    LiberWidget_Layout(&work, m_Surfaces[0].Dpi(), (LiberExperience_Placement() & LIBER_PLACEMENT_RTL) != 0, rcs);
     for (UINT i = 0; i < LIBER_WIDGET_COUNT; i++)
     {
         UINT dpi = m_Surfaces[i].Dpi();

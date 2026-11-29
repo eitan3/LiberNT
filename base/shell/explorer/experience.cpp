@@ -67,9 +67,17 @@ DWORD LiberExperience_TaskbarStyle(VOID)
     return style <= 2 ? style : 0;
 }
 
-BOOL LiberExperience_TaskbarLeft(VOID)
+UINT LiberExperience_Placement(VOID)
 {
-    return ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"TaskbarAlignment", 0) == 1;
+    UINT placement = 0;
+
+    if (ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"TaskbarAlignment", 0) == 1)
+        placement |= LIBER_PLACEMENT_CORNER;
+    if (ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"Direction", 0) == 1)
+        placement |= LIBER_PLACEMENT_RTL;
+    if (ReadDword(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, L"TrayPosition", 0) == 1)
+        placement |= LIBER_PLACEMENT_TRAY_START;
+    return placement;
 }
 
 DWORD LiberExperience_Accent(VOID)

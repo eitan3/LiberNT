@@ -125,7 +125,7 @@ protected:
         BOOL capsule = m_Metrics->Style == LIBER_TASKBAR_STYLE_CAPSULE;
         if (capsule && m_Windows >= 2 && (m_Active || HasState(StateHover)))
         {
-            RectF behind = { rc.X + LIBER_DOCK_STACK_OFFSET, rc.Y, rc.Width, rc.Height };
+            RectF behind = { rc.X + (float)LiberDock_StackOffset(m_Metrics), rc.Y, rc.Width, rc.Height };
             context.Painter.FillEllipse(behind, tokens.Color(m_Active ? LIBER_COLOR_FILL_PLATE_HOVER
                                                                       : LIBER_COLOR_FILL_SUBTLE_HOVER));
         }
@@ -231,6 +231,8 @@ protected:
         PaintContent(context, rc);
     }
 
+    UINT Placement() const;
+
     static void ShadowedIcon(PaintContext &context, LPCWSTR name, const RectF &rc)
     {
         RectF shadow = { rc.X, rc.Y + 1.0f, rc.Width, rc.Height };
@@ -313,18 +315,7 @@ public:
     void OnClick();
 
 protected:
-    void PaintContent(PaintContext &context, const RectF &rc)
-    {
-        static LPCWSTR const Icons[] = { L"wifi_1_20_regular", L"speaker_2_20_regular", L"battery_10_20_regular" };
-        UINT count = m_Battery ? 3 : 2;
-
-        for (UINT i = 0; i < count; i++)
-        {
-            RectF icon = { rc.X + (float)(LIBER_TRAY_BUTTON_PAD + i * (20 + LIBER_TRAY_ICON_GAP)),
-                           rc.Y + (rc.Height - 20.0f) / 2, 20.0f, 20.0f };
-            ShadowedIcon(context, Icons[i], icon);
-        }
-    }
+    void PaintContent(PaintContext &context, const RectF &rc);
 
 private:
     BOOL m_Battery;
@@ -364,8 +355,9 @@ protected:
         float pad = (float)LIBER_TRAY_BUTTON_PAD;
         RectF time = { rc.X + pad, rc.Y + 2.0f, rc.Width - 2 * pad, 16.0f };
         RectF date = { rc.X + pad, rc.Y + 18.0f, rc.Width - 2 * pad, 16.0f };
-        ShadowedText(context, m_szTime, time, TextRight | TextMiddle);
-        ShadowedText(context, m_szDate, date, TextRight | TextMiddle);
+        UINT align = (Placement() & LIBER_PLACEMENT_RTL) ? TextLeft : TextRight;
+        ShadowedText(context, m_szTime, time, align | TextMiddle);
+        ShadowedText(context, m_szDate, date, align | TextMiddle);
     }
 
 private:
@@ -378,7 +370,7 @@ class CLiberDock
 public:
     CLiberDock() : m_Tray(NULL), m_hwndSink(NULL), m_hMoveHook(NULL), m_hMinimizeHook(NULL), m_BackdropPending(FALSE), m_HoverCell(-1), m_uShellHook(0), m_Count(0), m_DockRoot(NULL), m_TrayRoot(NULL),
         m_Pill(NULL), m_Chevron(NULL), m_Language(NULL), m_TrayWidth(0), m_Clock(NULL), m_Dpi(96),
-        m_RestoreTray(TRUE)
+        m_RestoreTray(TRUE), m_TrayOrdered(FALSE), m_TrayRtl(FALSE), m_CellsRtl(FALSE)
     {
         ZeroMemory(m_Entries, sizeof(m_Entries));
         ZeroMemory(m_Order, sizeof(m_Order));
@@ -387,7 +379,7 @@ public:
         ZeroMemory(m_Cells, sizeof(m_Cells));
         ZeroMemory(&m_Layout, sizeof(m_Layout));
         m_PlateRoot = NULL;
-        LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, FALSE, FALSE, &m_Metrics);
+        LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, 0, FALSE, &m_Metrics);
     }
 
     ~CLiberDock()
@@ -425,6 +417,7 @@ private:
     void Refresh();
     void Place();
     void PlaceBands(const RECT *prcMonitor);
+    void OrderTray(BOOL rtl);
     void PlacePlate(const RECT *prcMonitor, BOOL show);
     BOOL WindowTouches(const RECT *prcMonitor);
     BOOL UpdateMetrics(const RECT *prcMonitor);
@@ -471,6 +464,11 @@ private:
 
 public:
     BOOL m_RestoreTray;
+
+private:
+    BOOL m_TrayOrdered;
+    BOOL m_TrayRtl;
+    BOOL m_CellsRtl;
 };
 
 static CLiberDock *g_pLiberDock;
@@ -538,6 +536,26 @@ BOOL CDockCell::OnAnimationFrame(ULONGLONG now)
     Invalidate();
     m_Dock->RenderDock(now);
     return running;
+}
+
+UINT CTrayButton::Placement() const
+{
+    return m_Dock->Metrics().Placement;
+}
+
+void CSystemPill::PaintContent(PaintContext &context, const RectF &rc)
+{
+    static LPCWSTR const Icons[] = { L"wifi_1_20_regular", L"speaker_2_20_regular", L"battery_10_20_regular" };
+    UINT count = m_Battery ? 3 : 2;
+    BOOL rtl = (Placement() & LIBER_PLACEMENT_RTL) != 0;
+
+    for (UINT i = 0; i < count; i++)
+    {
+        UINT slot = rtl ? count - 1 - i : i;
+        RectF icon = { rc.X + (float)(LIBER_TRAY_BUTTON_PAD + slot * (20 + LIBER_TRAY_ICON_GAP)),
+                       rc.Y + (rc.Height - 20.0f) / 2, 20.0f, 20.0f };
+        ShadowedIcon(context, Icons[i], icon);
+    }
 }
 
 void CTrayClock::OnClick()
@@ -729,7 +747,7 @@ BOOL CLiberDock::UpdateMetrics(const RECT *prcMonitor)
     LIBER_DOCK_METRICS metrics;
     UINT style = LiberExperience_TaskbarStyle();
 
-    LiberDock_Metrics(style, LiberExperience_TaskbarLeft(),
+    LiberDock_Metrics(style, LiberExperience_Placement(),
                       style != LIBER_TASKBAR_STYLE_CLASSIC && WindowTouches(prcMonitor), &metrics);
     if (!memcmp(&metrics, &m_Metrics, sizeof(metrics)))
         return FALSE;
@@ -776,6 +794,26 @@ void CLiberDock::PlacePlate(const RECT *prcMonitor, BOOL show)
     SetWindowPos(m_TraySurface.Window(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
+void CLiberDock::OrderTray(BOOL rtl)
+{
+    Widget *items[] = { m_Chevron, m_Language, m_Pill, m_Clock };
+
+    ATLASSERT(m_TrayRoot && m_Chevron && m_Pill && m_Clock);
+    for (UINT i = 0; i < _countof(items); i++)
+    {
+        if (items[i] && items[i]->Parent() == m_TrayRoot)
+            m_TrayRoot->RemoveChild(items[i]);
+    }
+    for (UINT i = 0; i < _countof(items); i++)
+    {
+        Widget *item = items[rtl ? _countof(items) - 1 - i : i];
+        if (item)
+            m_TrayRoot->AddChild(item);
+    }
+    m_TrayOrdered = TRUE;
+    m_TrayRtl = rtl;
+}
+
 void CLiberDock::Place()
 {
     HMONITOR monitor = MonitorFromPoint(POINT(), MONITOR_DEFAULTTOPRIMARY);
@@ -786,6 +824,11 @@ void CLiberDock::Place()
         SetRect(&mi.rcMonitor, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     if (UpdateMetrics(&mi.rcMonitor))
         LiberPreview_Hide();
+    BOOL rtl = (m_Metrics.Placement & LIBER_PLACEMENT_RTL) != 0;
+    if (m_CellsRtl != rtl)
+        SetTimer(m_hwndSink, LIBER_TIMER_REFRESH, LIBER_REFRESH_DELAY, NULL);
+    if (!m_TrayOrdered || m_TrayRtl != rtl)
+        OrderTray(rtl);
     LiberDock_Layout(&mi.rcMonitor, m_Dpi, cells, m_TrayWidth, &m_Metrics, &m_Layout);
     BOOL floating = m_Metrics.Style != LIBER_TASKBAR_STYLE_CLASSIC;
     BOOL island = floating && !m_Metrics.Touched;
@@ -845,7 +888,8 @@ void CLiberDock::Refresh()
     MONITORINFO mi = { sizeof(mi) };
     if (GetMonitorInfoW(monitor, &mi))
         UpdateMetrics(&mi.rcMonitor);
-    same = m_Cells[0] != NULL && m_Count == previousCount && built.Cell == m_Metrics.Cell;
+    same = m_Cells[0] != NULL && m_Count == previousCount && built.Cell == m_Metrics.Cell &&
+           m_CellsRtl == ((m_Metrics.Placement & LIBER_PLACEMENT_RTL) != 0);
     for (UINT i = 0; same && i < m_Count; i++)
         same = previous[i].hwnd == m_Entries[i].hwnd && previous[i].bPinned == m_Entries[i].bPinned &&
                !lstrcmpiW(previous[i].szTarget, m_Entries[i].szTarget) &&
@@ -896,7 +940,6 @@ void CLiberDock::Refresh()
 
     m_Cells[0] = new CDockCell(this, LIBER_CELL_START, &m_Metrics);
     m_Cells[0]->Set(NULL, FALSE, LiberStart_IsOpen(), 0, L"Start");
-    m_DockRoot->AddChild(m_Cells[0]);
     for (UINT i = 0; i < m_Count; i++)
     {
         CDockCell *cell = new CDockCell(this, (int)i, &m_Metrics);
@@ -904,8 +947,12 @@ void CLiberDock::Refresh()
                   IsForeground(m_Entries[i], foreground) && !LiberStart_IsOpen(), m_Entries[i].cWindows,
                   m_Entries[i].szTitle);
         m_Cells[i + LIBER_DOCK_FIXED_CELLS] = cell;
-        m_DockRoot->AddChild(cell);
     }
+    UINT total = m_Count + LIBER_DOCK_FIXED_CELLS;
+    BOOL rtl = (m_Metrics.Placement & LIBER_PLACEMENT_RTL) != 0;
+    for (UINT i = 0; i < total; i++)
+        m_DockRoot->AddChild(m_Cells[rtl ? total - 1 - i : i]);
+    m_CellsRtl = rtl;
 
     Place();
     m_DockSurface.Render(AnimationClock::Now());
@@ -1081,7 +1128,7 @@ void CLiberDock::DragMove(POINT pt)
             return;
         cells[i] = m_Cells[i + LIBER_DOCK_FIXED_CELLS]->Bounds();
     }
-    UINT target = LiberDock_DropSlot(cells, m_Count, pt.x);
+    UINT target = LiberDock_DropSlot(cells, m_Count, pt.x, m_CellsRtl);
     UINT from = (UINT)m_DragIndex;
     ATLASSERT(target < m_Count);
     if (target == from)
@@ -1147,6 +1194,12 @@ void CLiberDock::ShowPreview()
         return;
     }
     UINT count = AppWindows((UINT)index, windows, _countof(windows));
+    for (UINT i = 0; (m_Metrics.Placement & LIBER_PLACEMENT_RTL) && i < count / 2; i++)
+    {
+        HWND swap = windows[i];
+        windows[i] = windows[count - 1 - i];
+        windows[count - 1 - i] = swap;
+    }
     RECT anchor = ScreenRect(m_DockSurface, m_Cells[index + LIBER_DOCK_FIXED_CELLS]->Bounds());
     if (!count || !LiberPreview_Show(windows, count, m_Entries[index].hIcon, &anchor))
         LiberPreview_Hide();
@@ -1206,9 +1259,10 @@ BOOL CLiberDock::MinimizeRect(HWND hwnd, RECT *prc)
                 index = i;
         }
     }
-    if (index == m_Count)
+    if (index == m_Count || m_CellsRtl != ((m_Metrics.Placement & LIBER_PLACEMENT_RTL) != 0))
         return FALSE;
-    LiberDock_CellRect(&dock, m_Dpi, &m_Metrics, m_Layout.CellsLeft, index + LIBER_DOCK_FIXED_CELLS, prc);
+    LiberDock_CellRect(&dock, m_Dpi, &m_Metrics, m_Layout.CellsLeft, m_Count + LIBER_DOCK_FIXED_CELLS,
+                       index + LIBER_DOCK_FIXED_CELLS, prc);
     CDockCell *cell = m_Cells[index + LIBER_DOCK_FIXED_CELLS];
     RECT laidOut = cell && !IsRectEmpty(&cell->Bounds()) ? ScreenRect(m_DockSurface, cell->Bounds()) : *prc;
     ATLASSERT(EqualRect(prc, &laidOut));
@@ -1441,18 +1495,14 @@ HRESULT CLiberDock::Start(ITrayWindow *tray)
     m_Clock = new CTrayClock(this);
     m_Chevron = new CTrayChevron(this);
     m_Pill = new CSystemPill(this, battery);
-    m_TrayRoot->AddChild(m_Chevron);
     m_TrayWidth = 2 * LIBER_TRAY_PAD_X + LIBER_CHEVRON_WIDTH + LiberDock_SystemPillWidth(battery) + LIBER_CLOCK_WIDTH +
                   2 * LIBER_TRAY_GAP;
     if (GetKeyboardLayoutList(0, NULL) > 1)
     {
         m_Language = new CTrayLanguage(this);
         m_Language->Update();
-        m_TrayRoot->AddChild(m_Language);
         m_TrayWidth += LIBER_LANGUAGE_WIDTH + LIBER_TRAY_GAP;
     }
-    m_TrayRoot->AddChild(m_Pill);
-    m_TrayRoot->AddChild(m_Clock);
     m_Clock->Update();
 
     LiberShell_ApplyFont(&m_DockSurface);
@@ -1528,6 +1578,7 @@ void CLiberDock::Stop()
     m_Chevron = NULL;
     m_Language = NULL;
     m_Clock = NULL;
+    m_TrayOrdered = FALSE;
     ZeroMemory(m_Cells, sizeof(m_Cells));
     ClearEntries();
     if (g_pLiberDock == this)

@@ -32,17 +32,17 @@ static void TestStyles()
     ok(g_Capsule.Style == LIBER_TASKBAR_STYLE_CAPSULE && g_Capsule.Height == 60 && g_Capsule.Cell == 48 &&
            g_Capsule.Icon == 36 && g_Capsule.Radius == 30 && g_Capsule.Reserve == 76 && g_Capsule.Gap == 8,
        "the floating capsule dock\n");
-    LiberDock_Metrics(LIBER_TASKBAR_STYLE_ROUNDED, FALSE, FALSE, &rounded);
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_ROUNDED, 0, FALSE, &rounded);
     ok(rounded.Radius == LIBER_RADIUS_TASKBAR && rounded.Height == 60 && rounded.Reserve == 76,
        "the rounded rectangle has the 16 px taskbar radius\n");
-    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, FALSE, TRUE, &touched);
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, 0, TRUE, &touched);
     ok(touched.Touched && touched.Reserve == LIBER_TASKBAR_DOCK_TOUCHED && touched.Gap == 0,
        "a window touching the dock shrinks the reserve to 60 and drops the gap\n");
-    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CLASSIC, FALSE, TRUE, &classic);
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CLASSIC, 0, TRUE, &classic);
     ok(classic.Height == 48 && classic.Cell == 40 && classic.Icon == 26 && classic.Radius == 0 &&
            classic.Reserve == 48 && !classic.Touched,
        "the classic taskbar: 48 high, 40 cells, 26 icons, never touched\n");
-    LiberDock_Metrics(7, FALSE, FALSE, &left);
+    LiberDock_Metrics(7, 0, FALSE, &left);
     ok(left.Style == LIBER_TASKBAR_STYLE_CAPSULE, "an unknown style falls back to the capsule\n");
 
     LiberDock_WorkArea(&monitor, 96, &touched, &work);
@@ -60,20 +60,20 @@ static void TestStyles()
     ok((layout.Tray.top + layout.Tray.bottom) == (layout.Dock.top + layout.Dock.bottom),
        "the tray stays on the bar's center line\n");
 
-    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CLASSIC, TRUE, FALSE, &left);
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CLASSIC, LIBER_PLACEMENT_CORNER, FALSE, &left);
     LiberDock_Layout(&monitor, 96, 5, 112, &left, &layout);
-    ok(layout.CellsLeft == left.PadX, "left-aligned classic icons start at the padding\n");
-    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, TRUE, FALSE, &left);
+    ok(layout.CellsLeft == left.PadX, "corner classic icons start at the padding\n");
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, LIBER_PLACEMENT_CORNER, FALSE, &left);
     LiberDock_Layout(&monitor, 96, 5, 112, &left, &layout);
     ok(layout.Dock.left == LIBER_TRAY_INSET && layout.DockWidthDip == LiberDock_Width(&left, 5),
-       "a left-aligned dock starts at the inset\n");
+       "a corner dock starts at the inset\n");
     RECT cell;
-    LiberDock_CellRect(&layout.Dock, 96, &left, layout.CellsLeft, 0, &cell);
+    LiberDock_CellRect(&layout.Dock, 96, &left, layout.CellsLeft, 5, 0, &cell);
     ok(cell.left == LIBER_TRAY_INSET + LIBER_DOCK_PAD_X, "its first cell follows the padding\n");
 
-    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CLASSIC, FALSE, FALSE, &classic);
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CLASSIC, 0, FALSE, &classic);
     LiberDock_Layout(&monitor, 96, 3, 112, &classic, &layout);
-    LiberDock_CellRect(&layout.Dock, 96, &classic, layout.CellsLeft, 1, &cell);
+    LiberDock_CellRect(&layout.Dock, 96, &classic, layout.CellsLeft, 3, 1, &cell);
     ok(cell.right - cell.left == 40 && cell.top == 1032 + LIBER_CLASSIC_PAD && cell.bottom == 1080 - LIBER_CLASSIC_PAD,
        "classic cells are 40 px and centered in the bar\n");
     RECT band;
@@ -231,6 +231,256 @@ static void TestFlyoutOrigin()
     ok(pt.x == 12, "Start opens at the left of a left-aligned taskbar: %ld\n", pt.x);
 }
 
+typedef struct _PLACEMENT_CASE
+{
+    BOOL Classic;
+    UINT Placement;
+    LONG DockLeft;
+    LONG DockRight;
+    LONG TrayLeft;
+    LONG TrayRight;
+    int CellsLeft;
+    LONG StartLeft;
+    LONG LastLeft;
+} PLACEMENT_CASE;
+
+static const PLACEMENT_CASE g_Placements[] = {
+    { FALSE, 0, 828, 1092, 1672, 1908, 8, 836, 1036 },
+    { FALSE, LIBER_PLACEMENT_CORNER, 12, 276, 1672, 1908, 8, 20, 220 },
+    { FALSE, LIBER_PLACEMENT_TRAY_START, 828, 1092, 580, 816, 8, 836, 1036 },
+    { FALSE, LIBER_PLACEMENT_CORNER | LIBER_PLACEMENT_TRAY_START, 260, 524, 12, 248, 8, 268, 468 },
+    { FALSE, LIBER_PLACEMENT_RTL, 828, 1092, 12, 248, 8, 1036, 836 },
+    { FALSE, LIBER_PLACEMENT_RTL | LIBER_PLACEMENT_CORNER, 1644, 1908, 12, 248, 8, 1852, 1652 },
+    { FALSE, LIBER_PLACEMENT_RTL | LIBER_PLACEMENT_TRAY_START, 828, 1092, 1104, 1340, 8, 1036, 836 },
+    { FALSE, LIBER_PLACEMENT_ALL, 1396, 1660, 1672, 1908, 8, 1604, 1404 },
+    { TRUE, 0, 0, 1920, 1672, 1908, 856, 856, 1024 },
+    { TRUE, LIBER_PLACEMENT_CORNER, 0, 1920, 1672, 1908, 4, 4, 172 },
+    { TRUE, LIBER_PLACEMENT_TRAY_START, 0, 1920, 616, 852, 856, 856, 1024 },
+    { TRUE, LIBER_PLACEMENT_CORNER | LIBER_PLACEMENT_TRAY_START, 0, 1920, 12, 248, 252, 252, 420 },
+    { TRUE, LIBER_PLACEMENT_RTL, 0, 1920, 12, 248, 856, 1024, 856 },
+    { TRUE, LIBER_PLACEMENT_RTL | LIBER_PLACEMENT_CORNER, 0, 1920, 12, 248, 1708, 1876, 1708 },
+    { TRUE, LIBER_PLACEMENT_RTL | LIBER_PLACEMENT_TRAY_START, 0, 1920, 1068, 1304, 856, 1024, 856 },
+    { TRUE, LIBER_PLACEMENT_ALL, 0, 1920, 1672, 1908, 1460, 1628, 1460 },
+};
+
+static void CheckSpan(const RECT &rc, LONG l, LONG r, const char *what, UINT style, UINT placement)
+{
+    ok(rc.left == l && rc.right == r, "style %u placement %u: %s spans %ld-%ld, expected %ld-%ld\n", style, placement,
+       what, rc.left, rc.right, l, r);
+}
+
+static void TestPlacement()
+{
+    static const UINT Floating[] = { LIBER_TASKBAR_STYLE_CAPSULE, LIBER_TASKBAR_STYLE_ROUNDED };
+    RECT monitor = { 0, 0, 1920, 1080 }, cell;
+    LIBER_DOCK_METRICS metrics;
+    LIBER_DOCK_LAYOUT layout;
+
+    for (UINT i = 0; i < _countof(g_Placements); i++)
+    {
+        const PLACEMENT_CASE &c = g_Placements[i];
+        for (UINT s = 0; s < (c.Classic ? 1u : _countof(Floating)); s++)
+        {
+            for (UINT touched = 0; touched < 2; touched++)
+            {
+                UINT style = c.Classic ? LIBER_TASKBAR_STYLE_CLASSIC : Floating[s];
+                LiberDock_Metrics(style, c.Placement, touched, &metrics);
+                ok(metrics.Placement == c.Placement, "the placement is kept: %u\n", metrics.Placement);
+                LiberDock_Layout(&monitor, 96, 5, 236, &metrics, &layout);
+                CheckSpan(layout.Dock, c.DockLeft, c.DockRight, "the dock", style, c.Placement);
+                CheckSpan(layout.Tray, c.TrayLeft, c.TrayRight, "the tray", style, c.Placement);
+                ok(layout.CellsLeft == c.CellsLeft, "style %u placement %u: cells start at %d, expected %d\n", style,
+                   c.Placement, layout.CellsLeft, c.CellsLeft);
+                ok(layout.Tray.top + layout.Tray.bottom == layout.Dock.top + layout.Dock.bottom,
+                   "style %u placement %u: the tray stays on the dock's center line\n", style, c.Placement);
+                LiberDock_CellRect(&layout.Dock, 96, &metrics, layout.CellsLeft, 5, 0, &cell);
+                CheckSpan(cell, c.StartLeft, c.StartLeft + metrics.Cell, "Start", style, c.Placement);
+                LiberDock_CellRect(&layout.Dock, 96, &metrics, layout.CellsLeft, 5, 4, &cell);
+                CheckSpan(cell, c.LastLeft, c.LastLeft + metrics.Cell, "the last app", style, c.Placement);
+            }
+        }
+    }
+
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, LIBER_PLACEMENT_TRAY_START, FALSE, &metrics);
+    LiberDock_Layout(&monitor, 96, 30, 236, &metrics, &layout);
+    CheckSpan(layout.Tray, 12, 248, "a tray pushed by a wide centered dock", 0, metrics.Placement);
+    CheckSpan(layout.Dock, 260, 1774, "a wide centered dock after its tray", 0, metrics.Placement);
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, LIBER_PLACEMENT_TRAY_START | LIBER_PLACEMENT_RTL, FALSE, &metrics);
+    LiberDock_Layout(&monitor, 96, 30, 236, &metrics, &layout);
+    CheckSpan(layout.Tray, 1672, 1908, "a right-to-left tray pushed by a wide dock", 0, metrics.Placement);
+    CheckSpan(layout.Dock, 146, 1660, "a wide right-to-left dock before its tray", 0, metrics.Placement);
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CLASSIC, LIBER_PLACEMENT_TRAY_START, FALSE, &metrics);
+    LiberDock_Layout(&monitor, 96, 35, 236, &metrics, &layout);
+    CheckSpan(layout.Tray, 12, 248, "a classic tray pushed by many icons", 2, metrics.Placement);
+    ok(layout.CellsLeft == 252, "the classic icons follow the pushed tray: %d\n", layout.CellsLeft);
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CLASSIC, LIBER_PLACEMENT_TRAY_START | LIBER_PLACEMENT_RTL, FALSE, &metrics);
+    LiberDock_Layout(&monitor, 96, 35, 236, &metrics, &layout);
+    CheckSpan(layout.Tray, 1672, 1908, "a right-to-left classic tray pushed by many icons", 2, metrics.Placement);
+    ok(layout.CellsLeft == 200, "the right-to-left classic icons end before the pushed tray: %d\n", layout.CellsLeft);
+
+    RECT second = { 1920, 0, 3840, 1080 };
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, LIBER_PLACEMENT_ALL, FALSE, &metrics);
+    LiberDock_Layout(&second, 144, 5, 236, &metrics, &layout);
+    CheckSpan(layout.Dock, 3054, 3450, "a right-to-left corner dock at 144 DPI", 0, metrics.Placement);
+    CheckSpan(layout.Tray, 3468, 3822, "its tray next to Start at 144 DPI", 0, metrics.Placement);
+    LiberDock_CellRect(&layout.Dock, 144, &metrics, layout.CellsLeft, 5, 0, &cell);
+    CheckSpan(cell, 3366, 3438, "its Start cell at 144 DPI", 0, metrics.Placement);
+
+    ok(LiberDock_StackOffset(&g_Capsule) == LIBER_DOCK_STACK_OFFSET, "a stack peeks out to the right\n");
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, LIBER_PLACEMENT_RTL, FALSE, &metrics);
+    ok(LiberDock_StackOffset(&metrics) == -LIBER_DOCK_STACK_OFFSET, "right to left, a stack peeks out to the left\n");
+}
+
+static BOOL Mirrored(const RECT &rtl, const RECT &ltr, const RECT &monitor)
+{
+    return rtl.left == monitor.left + monitor.right - ltr.right && rtl.right == monitor.left + monitor.right - ltr.left &&
+           rtl.top == ltr.top && rtl.bottom == ltr.bottom;
+}
+
+static void TestPlacementMirror()
+{
+    static const UINT Cells[] = { 1, 5, 12 };
+    RECT monitor = { 0, 0, 1920, 1080 };
+    UINT failures = 0, checks = 0;
+
+    for (UINT style = LIBER_TASKBAR_STYLE_CAPSULE; style <= LIBER_TASKBAR_STYLE_CLASSIC; style++)
+    {
+        for (UINT placement = 0; placement <= LIBER_PLACEMENT_ALL; placement++)
+        {
+            if (placement & LIBER_PLACEMENT_RTL)
+                continue;
+            for (UINT touched = 0; touched < 2; touched++)
+            {
+                for (UINT n = 0; n < _countof(Cells); n++)
+                {
+                    LIBER_DOCK_METRICS ltrMetrics, rtlMetrics;
+                    LIBER_DOCK_LAYOUT ltr, rtl;
+                    UINT cells = Cells[n];
+                    LiberDock_Metrics(style, placement, touched, &ltrMetrics);
+                    LiberDock_Metrics(style, placement | LIBER_PLACEMENT_RTL, touched, &rtlMetrics);
+                    LiberDock_Layout(&monitor, 96, cells, 236, &ltrMetrics, &ltr);
+                    LiberDock_Layout(&monitor, 96, cells, 236, &rtlMetrics, &rtl);
+                    checks++;
+                    if (!Mirrored(rtl.Dock, ltr.Dock, monitor) || !Mirrored(rtl.Tray, ltr.Tray, monitor) ||
+                        rtl.DockWidthDip != ltr.DockWidthDip)
+                    {
+                        failures++;
+                        continue;
+                    }
+                    for (UINT side = 0; side < 2; side++)
+                    {
+                        const LIBER_DOCK_METRICS &m = side ? rtlMetrics : ltrMetrics;
+                        const LIBER_DOCK_LAYOUT &l = side ? rtl : ltr;
+                        RECT start, cell, first, last;
+                        LiberDock_CellRect(&l.Dock, 96, &m, l.CellsLeft, cells, 0, &start);
+                        LiberDock_CellRect(&l.Dock, 96, &m, l.CellsLeft, cells, 0, &first);
+                        LiberDock_CellRect(&l.Dock, 96, &m, l.CellsLeft, cells, cells - 1, &last);
+                        for (UINT i = 1; i < cells; i++)
+                        {
+                            LiberDock_CellRect(&l.Dock, 96, &m, l.CellsLeft, cells, i, &cell);
+                            if (side ? cell.right > start.left : cell.left < start.right)
+                                failures++;
+                            first.left = min(first.left, cell.left);
+                            first.right = max(first.right, cell.right);
+                        }
+                        RECT group = { min(start.left, last.left), 0, max(start.right, last.right), 0 };
+                        if (group.left != first.left || group.right != first.right)
+                            failures++;
+                        if (l.Tray.left < monitor.left + LIBER_TRAY_INSET || l.Tray.right > monitor.right - LIBER_TRAY_INSET)
+                            failures++;
+                        if (l.Tray.right > group.left && l.Tray.left < group.right)
+                            failures++;
+                        if (placement & LIBER_PLACEMENT_TRAY_START)
+                        {
+                            LONG gap = side ? l.Tray.left - start.right : start.left - l.Tray.right;
+                            if (gap < 0 || gap > LIBER_TRAY_INSET + LIBER_DOCK_PAD_X)
+                                failures++;
+                        }
+                        else if (side ? l.Tray.left != monitor.left + LIBER_TRAY_INSET
+                                      : l.Tray.right != monitor.right - LIBER_TRAY_INSET)
+                        {
+                            failures++;
+                        }
+                    }
+                    for (UINT i = 0; i < cells; i++)
+                    {
+                        RECT a, b;
+                        LiberDock_CellRect(&ltr.Dock, 96, &ltrMetrics, ltr.CellsLeft, cells, i, &a);
+                        LiberDock_CellRect(&rtl.Dock, 96, &rtlMetrics, rtl.CellsLeft, cells, i, &b);
+                        if (!Mirrored(b, a, monitor))
+                            failures++;
+                    }
+                }
+            }
+        }
+    }
+    ok(checks == 3 * 4 * 2 * _countof(Cells), "every style, position, tray position and touch state ran: %u\n", checks);
+    ok(failures == 0,
+       "right to left mirrors the dock, tray and every cell, Start leads in the reading direction and the tray sits "
+       "at the far corner or next to Start without overlapping the icons: %u failures\n", failures);
+}
+
+static void TestPlacementFlyouts()
+{
+    static const struct
+    {
+        UINT Placement;
+        LIBER_FLYOUT_PLACE Tray;
+        LIBER_FLYOUT_PLACE Start;
+    } Places[] = {
+        { 0, LIBER_FLYOUT_RIGHT, LIBER_FLYOUT_MONITOR_CENTER },
+        { LIBER_PLACEMENT_CORNER, LIBER_FLYOUT_RIGHT, LIBER_FLYOUT_ANCHOR_LEFT },
+        { LIBER_PLACEMENT_RTL, LIBER_FLYOUT_ANCHOR_LEFT, LIBER_FLYOUT_MONITOR_CENTER },
+        { LIBER_PLACEMENT_RTL | LIBER_PLACEMENT_CORNER, LIBER_FLYOUT_ANCHOR_LEFT, LIBER_FLYOUT_RIGHT },
+        { LIBER_PLACEMENT_TRAY_START, LIBER_FLYOUT_ANCHOR_LEFT, LIBER_FLYOUT_MONITOR_CENTER },
+        { LIBER_PLACEMENT_TRAY_START | LIBER_PLACEMENT_CORNER, LIBER_FLYOUT_ANCHOR_LEFT, LIBER_FLYOUT_ANCHOR_LEFT },
+        { LIBER_PLACEMENT_TRAY_START | LIBER_PLACEMENT_RTL, LIBER_FLYOUT_RIGHT, LIBER_FLYOUT_MONITOR_CENTER },
+        { LIBER_PLACEMENT_ALL, LIBER_FLYOUT_RIGHT, LIBER_FLYOUT_RIGHT },
+    };
+    RECT monitor = { 0, 0, 1920, 1080 };
+
+    for (UINT i = 0; i < _countof(Places); i++)
+    {
+        ok(LiberShell_TrayFlyoutPlace(Places[i].Placement) == Places[i].Tray, "placement %u: tray flyouts open %d\n",
+           Places[i].Placement, LiberShell_TrayFlyoutPlace(Places[i].Placement));
+        ok(LiberShell_StartFlyoutPlace(Places[i].Placement) == Places[i].Start, "placement %u: Start opens %d\n",
+           Places[i].Placement, LiberShell_StartFlyoutPlace(Places[i].Placement));
+        for (UINT style = LIBER_TASKBAR_STYLE_CAPSULE; style <= LIBER_TASKBAR_STYLE_CLASSIC; style++)
+        {
+            LIBER_DOCK_METRICS metrics;
+            LIBER_DOCK_LAYOUT layout;
+            RECT start;
+            POINT pt;
+            BOOL rtl = (Places[i].Placement & LIBER_PLACEMENT_RTL) != 0;
+
+            LiberDock_Metrics(style, Places[i].Placement, FALSE, &metrics);
+            LiberDock_Layout(&monitor, 96, 5, 236, &metrics, &layout);
+            LiberShell_FlyoutOrigin(&monitor, 96, &layout.Tray, 384, 474, LiberShell_TrayFlyoutPlace(metrics.Placement),
+                                    &pt);
+            BOOL right = layout.Tray.left + layout.Tray.right > monitor.left + monitor.right;
+            ok(right ? pt.x + 384 == layout.Tray.right : pt.x == layout.Tray.left,
+               "style %u placement %u: the control center grows inward from the tray's outer edge: %ld\n", style,
+               metrics.Placement, pt.x);
+            LiberDock_CellRect(&layout.Dock, 96, &metrics, layout.CellsLeft, 5, 0, &start);
+            LiberShell_FlyoutOrigin(&monitor, 96, &start, 660, 700, LiberShell_StartFlyoutPlace(metrics.Placement), &pt);
+            LONG expected = !(metrics.Placement & LIBER_PLACEMENT_CORNER) ? (1920 - 660) / 2
+                          : rtl ? min(1920L - LIBER_FLYOUT_INSET, start.right) - 660
+                                : max((LONG)LIBER_FLYOUT_INSET, start.left);
+            ok(pt.x == expected, "style %u placement %u: Start opens at %ld, expected %ld\n", style, metrics.Placement,
+               pt.x, expected);
+        }
+    }
+
+    RECT tray = { 580, 1018, 816, 1066 };
+    POINT pt;
+    LiberShell_FlyoutOrigin(&monitor, 96, &tray, 384, 474, LiberShell_TrayFlyoutPlace(LIBER_PLACEMENT_TRAY_START), &pt);
+    ok(pt.x == 580, "a tray left of a centered dock opens its flyouts to the right: %ld\n", pt.x);
+    RECT start = { 1852, 1018, 1900, 1066 };
+    LiberShell_FlyoutOrigin(&monitor, 96, &start, 660, 700,
+                            LiberShell_StartFlyoutPlace(LIBER_PLACEMENT_CORNER | LIBER_PLACEMENT_RTL), &pt);
+    ok(pt.x == 1900 - 660, "a right-to-left corner Start opens from its right edge: %ld\n", pt.x);
+}
+
 static void TestCalendarGrid()
 {
     LIBER_CALENDAR_DAY days[LIBER_CALENDAR_CELLS];
@@ -292,17 +542,29 @@ static void TestMenuOrigin()
     RECT work = { 0, 0, 1600, 824 };
     POINT pt, anchor = { 800, 600 };
 
-    LiberMenu_Origin(&work, anchor, 200, 100, &pt);
+    LiberMenu_Origin(&work, anchor, 200, 100, FALSE, &pt);
     ok(pt.x == 800 && pt.y == 500, "a menu opens above and right of the pointer: %ld,%ld\n", pt.x, pt.y);
+    LiberMenu_Origin(&work, anchor, 200, 100, TRUE, &pt);
+    ok(pt.x == 600 && pt.y == 500, "a right-to-left menu opens above and left of the pointer: %ld,%ld\n", pt.x, pt.y);
+    anchor.x = 100;
+    LiberMenu_Origin(&work, anchor, 200, 100, TRUE, &pt);
+    ok(pt.x == 100, "a right-to-left menu near the left edge opens to the right: %ld\n", pt.x);
+    anchor.x = 1590;
+    LiberMenu_Origin(&work, anchor, 200, 100, TRUE, &pt);
+    ok(pt.x == 1390, "a right-to-left menu near the right edge still opens to the left: %ld\n", pt.x);
+    RECT narrow = { 0, 0, 300, 824 };
+    anchor.x = 150;
+    LiberMenu_Origin(&narrow, anchor, 200, 100, TRUE, &pt);
+    ok(pt.x == 100, "a right-to-left menu wider than both sides keeps inside the work area: %ld\n", pt.x);
     anchor.x = 1550;
-    LiberMenu_Origin(&work, anchor, 200, 100, &pt);
+    LiberMenu_Origin(&work, anchor, 200, 100, FALSE, &pt);
     ok(pt.x == 1350, "a menu near the right edge opens to the left: %ld\n", pt.x);
     anchor.x = 10;
     anchor.y = 50;
-    LiberMenu_Origin(&work, anchor, 200, 100, &pt);
+    LiberMenu_Origin(&work, anchor, 200, 100, FALSE, &pt);
     ok(pt.x == 10 && pt.y == 50, "a menu near the top opens below the pointer: %ld,%ld\n", pt.x, pt.y);
     anchor.y = 820;
-    LiberMenu_Origin(&work, anchor, 200, 900, &pt);
+    LiberMenu_Origin(&work, anchor, 200, 900, FALSE, &pt);
     ok(pt.y == 824 - 900, "a menu taller than the work area is pinned to its bottom: %ld\n", pt.y);
 }
 
@@ -503,16 +765,16 @@ static void TestCellRect()
 {
     RECT dock = { 400, 1012, 400 + LiberDock_Width(&g_Capsule, 5), 1012 + LIBER_DOCK_HEIGHT }, cell;
 
-    LiberDock_CellRect(&dock, 96, &g_Capsule, LIBER_DOCK_PAD_X, 0, &cell);
+    LiberDock_CellRect(&dock, 96, &g_Capsule, LIBER_DOCK_PAD_X, 5, 0, &cell);
     CheckRect(cell, 408, 1018, 456, 1066, "the Start cell");
-    LiberDock_CellRect(&dock, 96, &g_Capsule, LIBER_DOCK_PAD_X, 1, &cell);
+    LiberDock_CellRect(&dock, 96, &g_Capsule, LIBER_DOCK_PAD_X, 5, 1, &cell);
     CheckRect(cell, 458, 1018, 506, 1066, "the first app cell follows Start");
-    LiberDock_CellRect(&dock, 96, &g_Capsule, LIBER_DOCK_PAD_X, 4, &cell);
+    LiberDock_CellRect(&dock, 96, &g_Capsule, LIBER_DOCK_PAD_X, 5, 4, &cell);
     ok(cell.right == dock.right - LIBER_DOCK_PAD_X, "the last cell ends at the dock padding: %ld\n", cell.right);
     ok(cell.bottom == dock.bottom - LIBER_DOCK_PAD_Y, "cells are centred vertically: %ld\n", cell.bottom);
 
     RECT scaled = { 100, 200, 100 + LiberUI::ScaleToDpi(LiberDock_Width(&g_Capsule, 3), 144), 200 + LiberUI::ScaleToDpi(LIBER_DOCK_HEIGHT, 144) };
-    LiberDock_CellRect(&scaled, 144, &g_Capsule, LIBER_DOCK_PAD_X, 2, &cell);
+    LiberDock_CellRect(&scaled, 144, &g_Capsule, LIBER_DOCK_PAD_X, 3, 2, &cell);
     CheckRect(cell, 100 + LiberUI::ScaleToDpi(108, 144), 200 + LiberUI::ScaleToDpi(6, 144), 100 + LiberUI::ScaleToDpi(156, 144),
               200 + LiberUI::ScaleToDpi(54, 144), "an app cell at 150%");
     ok(cell.right <= scaled.right && cell.bottom <= scaled.bottom, "the cell stays inside the dock at 150%%\n");
@@ -777,16 +1039,21 @@ static void TestDockOrder()
        "a dragged order goes first and closed apps keep their place after it\n");
 
     RECT cells[3] = { { 0, 0, 48, 48 }, { 50, 0, 98, 48 }, { 100, 0, 148, 48 } };
-    ok(LiberDock_DropSlot(cells, 3, -20) == 0 && LiberDock_DropSlot(cells, 3, 23) == 0 &&
-           LiberDock_DropSlot(cells, 3, 24) == 1 && LiberDock_DropSlot(cells, 3, 130) == 2 &&
-           LiberDock_DropSlot(cells, 3, 900) == 2,
+    ok(LiberDock_DropSlot(cells, 3, -20, FALSE) == 0 && LiberDock_DropSlot(cells, 3, 23, FALSE) == 0 &&
+           LiberDock_DropSlot(cells, 3, 24, FALSE) == 1 && LiberDock_DropSlot(cells, 3, 130, FALSE) == 2 &&
+           LiberDock_DropSlot(cells, 3, 900, FALSE) == 2,
        "a drag lands on the cell whose center it has not passed\n");
+    RECT mirrored[3] = { { 100, 0, 148, 48 }, { 50, 0, 98, 48 }, { 0, 0, 48, 48 } };
+    ok(LiberDock_DropSlot(mirrored, 3, 900, TRUE) == 0 && LiberDock_DropSlot(mirrored, 3, 125, TRUE) == 0 &&
+           LiberDock_DropSlot(mirrored, 3, 124, TRUE) == 1 && LiberDock_DropSlot(mirrored, 3, 20, TRUE) == 2 &&
+           LiberDock_DropSlot(mirrored, 3, -20, TRUE) == 2,
+       "right to left, a drag moving left lands on the cell whose center it has not passed\n");
 }
 
 START_TEST(Dock)
 {
     TestDockOrder();
-    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, FALSE, FALSE, &g_Capsule);
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, 0, FALSE, &g_Capsule);
     TestStyles();
     TestLumaGrid();
     TestPreviewHelpers();
@@ -804,6 +1071,9 @@ START_TEST(Dock)
     TestLayout();
     TestWorkArea();
     TestFlyoutOrigin();
+    TestPlacement();
+    TestPlacementMirror();
+    TestPlacementFlyouts();
     TestRecentHelpers();
     TestCalendarGrid();
     TestWallpaperMapping();

@@ -10,6 +10,7 @@
 #include <math.h>
 #include <liberui.h>
 
+#include "experience.h"
 #include "liberdock.h"
 
 using namespace LiberUI;
@@ -95,12 +96,14 @@ VOID LiberDock_SortByOrder(LPCWSTR const *pKeys, UINT cKeys, LPCWSTR const *pOrd
     }
 }
 
-UINT LiberDock_DropSlot(const RECT *pCells, UINT cCells, LONG x)
+UINT LiberDock_DropSlot(const RECT *pCells, UINT cCells, LONG x, BOOL rtl)
 {
     ATLASSERT(pCells && cCells > 0);
     for (UINT i = 0; i < cCells; i++)
     {
-        if (x < (pCells[i].left + pCells[i].right) / 2)
+        LONG center = (pCells[i].left + pCells[i].right) / 2;
+        ATLASSERT(i == 0 || (rtl ? pCells[i].right <= pCells[i - 1].left : pCells[i].left >= pCells[i - 1].right));
+        if (rtl ? x > center : x < center)
             return i;
     }
     return cCells - 1;
@@ -148,14 +151,14 @@ VOID LiberDock_AppName(LPCWSTR pszPath, LPWSTR pszName, UINT cchName)
     }
 }
 
-VOID LiberDock_Metrics(UINT style, BOOL left, BOOL touched, LIBER_DOCK_METRICS *pMetrics)
+VOID LiberDock_Metrics(UINT style, UINT placement, BOOL touched, LIBER_DOCK_METRICS *pMetrics)
 {
-    ATLASSERT(pMetrics);
+    ATLASSERT(pMetrics && (placement & ~LIBER_PLACEMENT_ALL) == 0);
     ZeroMemory(pMetrics, sizeof(*pMetrics));
     if (style > LIBER_TASKBAR_STYLE_CLASSIC)
         style = LIBER_TASKBAR_STYLE_CAPSULE;
     pMetrics->Style = style;
-    pMetrics->Left = left;
+    pMetrics->Placement = placement & LIBER_PLACEMENT_ALL;
     if (style == LIBER_TASKBAR_STYLE_CLASSIC)
     {
         pMetrics->Height = LIBER_TASKBAR_CLASSIC;
@@ -186,11 +189,12 @@ VOID LiberDock_WorkArea(const RECT *prcMonitor, UINT dpi, const LIBER_DOCK_METRI
     prcWork->bottom = max(prcMonitor->top, prcMonitor->bottom - ScaleToDpi(pMetrics->Reserve, dpi));
 }
 
-VOID LiberDock_CellRect(const RECT *prcDock, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, int cellsLeftDip, UINT cell,
-                        RECT *prcCell)
+VOID LiberDock_CellRect(const RECT *prcDock, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, int cellsLeftDip, UINT cells,
+                        UINT cell, RECT *prcCell)
 {
-    ATLASSERT(prcDock && prcCell && pMetrics && dpi != 0);
-    int left = cellsLeftDip + (int)cell * (pMetrics->Cell + LIBER_DOCK_CELL_GAP);
+    ATLASSERT(prcDock && prcCell && pMetrics && dpi != 0 && cell < cells);
+    UINT slot = (pMetrics->Placement & LIBER_PLACEMENT_RTL) ? cells - 1 - cell : cell;
+    int left = cellsLeftDip + (int)slot * (pMetrics->Cell + LIBER_DOCK_CELL_GAP);
     prcCell->left = prcDock->left + ScaleToDpi(left, dpi);
     prcCell->top = prcDock->top + ScaleToDpi(pMetrics->PadY, dpi);
     prcCell->right = prcDock->left + ScaleToDpi(left + pMetrics->Cell, dpi);
@@ -204,6 +208,12 @@ VOID LiberDock_BlurBand(const RECT *prcMonitor, UINT dpi, const LIBER_DOCK_METRI
     int height = ScaleToDpi(pMetrics->Reserve, dpi);
     *prcBand = *prcMonitor;
     prcBand->top = prcMonitor->bottom - height * (int)(LIBER_BLUR_BAND_LAYERS - layer) / LIBER_BLUR_BAND_LAYERS;
+}
+
+int LiberDock_StackOffset(const LIBER_DOCK_METRICS *pMetrics)
+{
+    ATLASSERT(pMetrics);
+    return (pMetrics->Placement & LIBER_PLACEMENT_RTL) ? -LIBER_DOCK_STACK_OFFSET : LIBER_DOCK_STACK_OFFSET;
 }
 
 int LiberDock_Width(const LIBER_DOCK_METRICS *pMetrics, UINT cells)
@@ -250,27 +260,56 @@ VOID LiberDock_Layout(const RECT *prcMonitor, UINT dpi, UINT cells, int trayWidt
     int inset = ScaleToDpi(LIBER_TRAY_INSET, dpi);
     LONG monitorWidth = prcMonitor->right - prcMonitor->left;
     int monitorWidthDip = MulDiv((int)monitorWidth, 96, (int)dpi);
+    BOOL corner = (pMetrics->Placement & LIBER_PLACEMENT_CORNER) != 0;
+    BOOL rtl = (pMetrics->Placement & LIBER_PLACEMENT_RTL) != 0;
+    BOOL trayStart = (pMetrics->Placement & LIBER_PLACEMENT_TRAY_START) != 0;
+    BOOL trayRight = trayStart == rtl;
 
     pLayout->Dock.bottom = prcMonitor->bottom - ScaleToDpi(pMetrics->Gap, dpi);
     pLayout->Dock.top = pLayout->Dock.bottom - dockHeight;
+    pLayout->Tray.left = trayRight ? prcMonitor->right - inset - trayWidth : prcMonitor->left + inset;
     if (pMetrics->Style == LIBER_TASKBAR_STYLE_CLASSIC)
     {
+        int reserve = trayStart ? LIBER_TRAY_INSET + trayWidthDip : 0;
+        int group = !corner ? (monitorWidthDip - cellsWidth) / 2 : rtl ? monitorWidthDip - cellsWidth - reserve : reserve;
+        if (trayStart)
+        {
+            int trayLeft = rtl ? group + cellsWidth : group - trayWidthDip;
+            int shift = trayLeft < LIBER_TRAY_INSET ? LIBER_TRAY_INSET - trayLeft
+                      : trayLeft + trayWidthDip > monitorWidthDip - LIBER_TRAY_INSET
+                          ? monitorWidthDip - LIBER_TRAY_INSET - trayWidthDip - trayLeft
+                          : 0;
+            group += shift;
+            pLayout->Tray.left = prcMonitor->left + ScaleToDpi(trayLeft + shift, dpi);
+        }
         pLayout->Dock.left = prcMonitor->left;
         pLayout->Dock.right = prcMonitor->right;
         pLayout->DockWidthDip = monitorWidthDip;
-        pLayout->CellsLeft = pMetrics->Left ? pMetrics->PadX : max(pMetrics->PadX, (monitorWidthDip - cellsWidth) / 2 + pMetrics->PadX);
+        pLayout->CellsLeft = max(0, group) + pMetrics->PadX;
     }
     else
     {
         int dockWidth = ScaleToDpi(cellsWidth, dpi);
-        pLayout->Dock.left = pMetrics->Left ? prcMonitor->left + inset : prcMonitor->left + (monitorWidth - dockWidth) / 2;
+        int reserve = trayStart ? trayWidth + inset : 0;
+        pLayout->Dock.left = !corner ? prcMonitor->left + (monitorWidth - dockWidth) / 2
+                           : rtl     ? prcMonitor->right - inset - reserve - dockWidth
+                                     : prcMonitor->left + inset + reserve;
+        if (trayStart)
+        {
+            LONG trayLeft = rtl ? pLayout->Dock.left + dockWidth + inset : pLayout->Dock.left - inset - trayWidth;
+            LONG shift = trayLeft < prcMonitor->left + inset ? prcMonitor->left + inset - trayLeft
+                       : trayLeft + trayWidth > prcMonitor->right - inset
+                           ? prcMonitor->right - inset - trayWidth - trayLeft
+                           : 0;
+            pLayout->Dock.left += shift;
+            pLayout->Tray.left = trayLeft + shift;
+        }
         pLayout->Dock.right = pLayout->Dock.left + dockWidth;
         pLayout->DockWidthDip = cellsWidth;
         pLayout->CellsLeft = pMetrics->PadX;
     }
 
-    pLayout->Tray.right = prcMonitor->right - inset;
-    pLayout->Tray.left = pLayout->Tray.right - trayWidth;
+    pLayout->Tray.right = pLayout->Tray.left + trayWidth;
     pLayout->Tray.top = pLayout->Dock.top + (dockHeight - trayHeight) / 2;
     pLayout->Tray.bottom = pLayout->Tray.top + trayHeight;
 }

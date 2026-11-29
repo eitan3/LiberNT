@@ -112,4 +112,4 @@ private:
 int LiberWidget_IsoWeek(const SYSTEMTIME *pst);
 int LiberWidget_CpuPercent(const LIBER_CPU_SAMPLE *pBefore, const LIBER_CPU_SAMPLE *pAfter);
 UINT LiberWidget_MockSlot(const SYSTEMTIME *pst);
-VOID LiberWidget_Layout(const RECT *prcWork, UINT dpi, RECT prcWidgets[LIBER_WIDGET_COUNT]);
+VOID LiberWidget_Layout(const RECT *prcWork, UINT dpi, BOOL rtl, RECT prcWidgets[LIBER_WIDGET_COUNT]);
