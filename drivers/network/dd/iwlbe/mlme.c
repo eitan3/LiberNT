@@ -434,12 +434,53 @@ IwlUpdateBss(
     NdisReleaseSpinLock(&Adapter->Lock);
 }
 
+/* NDIS_STATUS_DOT11_LINK_QUALITY at most this often, and only when the value moved:
+ * nwifi maps ucLinkQuality 0..100 back to CurrentRssi = -100 + quality / 2 (msm.c). */
+#define IWL_LINK_QUALITY_PERIOD_MS   500
+
+typedef struct _IWL_LINK_QUALITY_INDICATION
+{
+    DOT11_LINK_QUALITY_PARAMETERS Parameters;
+    DOT11_LINK_QUALITY_ENTRY Entry;
+} IWL_LINK_QUALITY_INDICATION;
+
+static
+ULONG
+IwlLinkQuality(
+    _In_ LONG Rssi)
+{
+    return Rssi <= -100 ? 0 : Rssi >= -50 ? 100 : (ULONG)(2 * (Rssi + 100));
+}
+
+static
+VOID
+IwlIndicateLinkQuality(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Quality)
+{
+    IWL_LINK_QUALITY_INDICATION Indication;
+
+    RtlZeroMemory(&Indication, sizeof(Indication));
+    Indication.Parameters.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    Indication.Parameters.Header.Revision = DOT11_LINK_QUALITY_PARAMETERS_REVISION_1;
+    Indication.Parameters.Header.Size = sizeof(Indication.Parameters);
+    Indication.Parameters.uLinkQualityListSize = 1;
+    Indication.Parameters.uLinkQualityListOffset = FIELD_OFFSET(IWL_LINK_QUALITY_INDICATION, Entry);
+    RtlCopyMemory(Indication.Entry.PeerMacAddr, Adapter->ConnectedBssid, IWL_ADDRESS_LENGTH);
+    Indication.Entry.ucLinkQuality = (UCHAR)Quality;
+    IwlIndicateDot11Status(Adapter, NDIS_STATUS_DOT11_LINK_QUALITY, &Indication, sizeof(Indication));
+    DPRINT1("IWLBE: link quality %lu (rssi %ld)\n", Quality, Adapter->ConnectedRssi);
+}
+
 VOID
 IwlMlmeUpdateRssi(
     _In_ PIWL_ADAPTER Adapter,
     _In_reads_bytes_(IWL_ADDRESS_LENGTH) const UCHAR* Transmitter,
     _In_ LONG Rssi)
 {
+    ULONGLONG Now = KeQueryInterruptTime();
+    ULONG Quality = 0;
+    BOOLEAN Indicate = FALSE;
     ULONG i;
 
     NdisAcquireSpinLock(&Adapter->Lock);
@@ -452,8 +493,21 @@ IwlMlmeUpdateRssi(
         RtlEqualMemory(Transmitter, Adapter->ConnectedBssid, IWL_ADDRESS_LENGTH))
     {
         Adapter->ConnectedRssi = (Adapter->ConnectedRssi * 3 + Rssi) / 4;
+        if (Now - Adapter->LinkQualityTime >= (ULONGLONG)IWL_LINK_QUALITY_PERIOD_MS * 10000)
+        {
+            Quality = IwlLinkQuality(Adapter->ConnectedRssi);
+            if (Quality != Adapter->LinkQuality)
+            {
+                Adapter->LinkQuality = Quality;
+                Adapter->LinkQualityTime = Now;
+                Indicate = TRUE;
+            }
+        }
     }
     NdisReleaseSpinLock(&Adapter->Lock);
+
+    if (Indicate)
+        IwlIndicateLinkQuality(Adapter, Quality);
 }
 
 VOID
@@ -1496,6 +1550,7 @@ IwlDoConnect(
     _In_ PIWL_ADAPTER Adapter)
 {
     DOT11_ASSOC_STATUS Status = DOT11_ASSOC_STATUS_FAILURE;
+    ULONG Quality;
     IWL_BSS Candidate;
     PIWL_BSS Bss;
     ULONG Join;
@@ -1572,6 +1627,13 @@ IwlDoConnect(
         IwlReleaseHeldReceives(Adapter, TRUE);
         IwlIndicateConnectionCompletion(Adapter, DOT11_ASSOC_STATUS_SUCCESS);
         IwlIndicateLinkState(Adapter, TRUE);
+        /* The first value is the BSS's scan RSSI; the beacons refine it. */
+        NdisAcquireSpinLock(&Adapter->Lock);
+        Adapter->LinkQuality = IwlLinkQuality(Adapter->ConnectedRssi);
+        Adapter->LinkQualityTime = KeQueryInterruptTime();
+        Quality = Adapter->LinkQuality;
+        NdisReleaseSpinLock(&Adapter->Lock);
+        IwlIndicateLinkQuality(Adapter, Quality);
         return;
     }
 
