@@ -304,6 +304,7 @@ typedef struct _IWL_ADAPTER
     ULONGLONG RbPa[IWL_RX_POSTED];
     ULONG RxRead;
     ULONG RxWrite;
+    ULONG RxInvalid;         /* receive entries met without a buffer; the first and every 1024th is logged */
     BOOLEAN RxSkipFragment;
 
     IWL_TXQ CmdQueue;
