@@ -194,10 +194,19 @@ BuildLiberDesign(PageBuilder &page)
                 (int)design.TaskbarStyle,
                 [](int index) { g_LiberPending.TaskbarStyle = index >= 0 && index <= 2 ? (DWORD)index : 0; });
     aligns.push_back(Str(IDS_LIBER_ALIGN_CENTER));
-    aligns.push_back(Str(IDS_LIBER_ALIGN_LEFT));
+    aligns.push_back(Str(IDS_LIBER_ALIGN_CORNER));
     page.Choice(Str(IDS_LIBER_ALIGN), Str(IDS_LIBER_ALIGN_DESC), L"panel_bottom_20_regular", aligns,
                 (int)design.TaskbarAlignment,
                 [](int index) { g_LiberPending.TaskbarAlignment = index == 1 ? 1 : 0; });
+    std::vector<std::wstring> directions, trays;
+    directions.push_back(Str(IDS_LIBER_DIRECTION_LTR));
+    directions.push_back(Str(IDS_LIBER_DIRECTION_RTL));
+    page.Choice(Str(IDS_LIBER_DIRECTION), Str(IDS_LIBER_DIRECTION_DESC), L"local_language_20_regular", directions,
+                (int)design.Direction, [](int index) { g_LiberPending.Direction = index == 1 ? 1 : 0; });
+    trays.push_back(Str(IDS_LIBER_TRAY_CORNER));
+    trays.push_back(Str(IDS_LIBER_TRAY_START));
+    page.Choice(Str(IDS_LIBER_TRAY), Str(IDS_LIBER_TRAY_DESC), L"panel_bottom_20_regular", trays,
+                (int)design.TrayPosition, [](int index) { g_LiberPending.TrayPosition = index == 1 ? 1 : 0; });
 
     std::vector<std::wstring> dims;
     dims.push_back(Str(IDS_LIBER_DIM_NEUTRAL));

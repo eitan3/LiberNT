@@ -40,6 +40,8 @@ LiberDesign_Load(HKEY hKey, LIBER_DESIGN *pDesign)
     pDesign->TaskbarAlignment = ReadValue(hKey, L"TaskbarAlignment", 0) == 1 ? 1 : 0;
     pDesign->WallpaperDim = ReadValue(hKey, L"WallpaperDim", 0) == 1 ? 1 : 0;
     pDesign->Widgets = ReadValue(hKey, L"Widgets", 1) != 0 ? 1 : 0;
+    pDesign->Direction = ReadValue(hKey, L"Direction", 0) == 1 ? 1 : 0;
+    pDesign->TrayPosition = ReadValue(hKey, L"TrayPosition", 0) == 1 ? 1 : 0;
     if (!hKey || RegGetValueW(hKey, NULL, L"UiFont", RRF_RT_REG_SZ, NULL, pDesign->UiFont, &size) != ERROR_SUCCESS)
         pDesign->UiFont[0] = UNICODE_NULL;
     pDesign->UiFont[LF_FACESIZE - 1] = UNICODE_NULL;
@@ -61,6 +63,7 @@ LiberDesign_Store(HKEY hKey, const LIBER_DESIGN *pDesign, UINT changes)
     assert(pDesign->Experience <= 1 && pDesign->SurfaceTint <= 2 && pDesign->TaskbarStyle <= 2);
     assert(pDesign->Accent < LIBER_DESIGN_ACCENT_PRESETS || pDesign->Accent == LIBER_DESIGN_ACCENT_FOLLOW);
     assert(pDesign->TaskbarAlignment <= 1 && pDesign->WallpaperDim <= 1 && pDesign->Widgets <= 1);
+    assert(pDesign->Direction <= 1 && pDesign->TrayPosition <= 1);
     if (changes & LIBER_DESIGN_CHANGE_EXPERIENCE)
         error = StoreValue(hKey, L"Experience", pDesign->Experience);
     if (error == ERROR_SUCCESS && (changes & LIBER_DESIGN_CHANGE_TINT))
@@ -75,6 +78,10 @@ LiberDesign_Store(HKEY hKey, const LIBER_DESIGN *pDesign, UINT changes)
         error = StoreValue(hKey, L"WallpaperDim", pDesign->WallpaperDim);
     if (error == ERROR_SUCCESS && (changes & LIBER_DESIGN_CHANGE_WIDGETS))
         error = StoreValue(hKey, L"Widgets", pDesign->Widgets);
+    if (error == ERROR_SUCCESS && (changes & LIBER_DESIGN_CHANGE_DIRECTION))
+        error = StoreValue(hKey, L"Direction", pDesign->Direction);
+    if (error == ERROR_SUCCESS && (changes & LIBER_DESIGN_CHANGE_TRAY))
+        error = StoreValue(hKey, L"TrayPosition", pDesign->TrayPosition);
     if (error == ERROR_SUCCESS && (changes & LIBER_DESIGN_CHANGE_FONT))
     {
         error = RegSetValueExW(hKey, L"UiFont", 0, REG_SZ, (const BYTE *)pDesign->UiFont,
@@ -103,6 +110,10 @@ LiberDesign_Changes(const LIBER_DESIGN *pStored, const LIBER_DESIGN *pPending)
         changes |= LIBER_DESIGN_CHANGE_DIM;
     if (pStored->Widgets != pPending->Widgets)
         changes |= LIBER_DESIGN_CHANGE_WIDGETS;
+    if (pStored->Direction != pPending->Direction)
+        changes |= LIBER_DESIGN_CHANGE_DIRECTION;
+    if (pStored->TrayPosition != pPending->TrayPosition)
+        changes |= LIBER_DESIGN_CHANGE_TRAY;
     if (lstrcmpiW(pStored->UiFont, pPending->UiFont) != 0)
         changes |= LIBER_DESIGN_CHANGE_FONT;
     return changes;
@@ -120,9 +131,10 @@ LiberDesign_Notifications(UINT changes)
         notify |= LIBER_DESIGN_NOTIFY_COLORS | LIBER_DESIGN_NOTIFY_COMPOSITOR;
     if (changes & LIBER_DESIGN_CHANGE_FONT)
         notify |= LIBER_DESIGN_NOTIFY_COLORS;
-    if (changes & (LIBER_DESIGN_CHANGE_TASKBAR | LIBER_DESIGN_CHANGE_ALIGNMENT))
+    if (changes & (LIBER_DESIGN_CHANGE_TASKBAR | LIBER_DESIGN_CHANGE_ALIGNMENT | LIBER_DESIGN_CHANGE_DIRECTION |
+                   LIBER_DESIGN_CHANGE_TRAY))
         notify |= LIBER_DESIGN_NOTIFY_TASKBAR;
-    if (changes & LIBER_DESIGN_CHANGE_WIDGETS)
+    if (changes & (LIBER_DESIGN_CHANGE_WIDGETS | LIBER_DESIGN_CHANGE_DIRECTION))
         notify |= LIBER_DESIGN_NOTIFY_WIDGETS;
     assert((changes == 0) == (notify == 0));
     return notify;
@@ -149,6 +161,10 @@ LiberDesign_Rebase(const LIBER_DESIGN *pBase, const LIBER_DESIGN *pStored, LIBER
         pPending->WallpaperDim = pStored->WallpaperDim;
     if (!(edited & LIBER_DESIGN_CHANGE_WIDGETS))
         pPending->Widgets = pStored->Widgets;
+    if (!(edited & LIBER_DESIGN_CHANGE_DIRECTION))
+        pPending->Direction = pStored->Direction;
+    if (!(edited & LIBER_DESIGN_CHANGE_TRAY))
+        pPending->TrayPosition = pStored->TrayPosition;
     if (!(edited & LIBER_DESIGN_CHANGE_FONT))
         CopyMemory(pPending->UiFont, pStored->UiFont, sizeof(pPending->UiFont));
     assert((LiberDesign_Changes(pStored, pPending) & ~edited) == 0);

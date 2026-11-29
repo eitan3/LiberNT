@@ -20,7 +20,9 @@
 #define LIBER_DESIGN_CHANGE_DIM         0x0020
 #define LIBER_DESIGN_CHANGE_WIDGETS     0x0040
 #define LIBER_DESIGN_CHANGE_FONT        0x0080
-#define LIBER_DESIGN_CHANGE_ALL         0x00FF
+#define LIBER_DESIGN_CHANGE_DIRECTION   0x0100
+#define LIBER_DESIGN_CHANGE_TRAY        0x0200
+#define LIBER_DESIGN_CHANGE_ALL         0x03FF
 
 #define LIBER_DESIGN_NOTIFY_EXPERIENCE  0x0001
 #define LIBER_DESIGN_NOTIFY_COLORS      0x0002
@@ -37,6 +39,8 @@ typedef struct _LIBER_DESIGN
     DWORD TaskbarAlignment;
     DWORD WallpaperDim;
     DWORD Widgets;
+    DWORD Direction;
+    DWORD TrayPosition;
     WCHAR UiFont[LF_FACESIZE];
 } LIBER_DESIGN;
 
