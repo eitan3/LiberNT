@@ -192,6 +192,50 @@ static void TestAfterAssociation(void)
     printf("after: MODIFY mask 0x5e active 1 bi 100 dtim 100; deactivation mask 0x1 active 0\n");
 }
 
+static void TestBssFields(void)
+{
+    unsigned char Cmd[IWL_LINK_CMD_SIZE];
+    IWL_LINK_PARAMS P;
+
+    /* the BSS's rates and legacy parameters as IwlVifJoin hands them over (Adapter->LinkRates): the
+     * bitmaps, the preamble mode and the slot time of a 2.4 GHz BSS, and the HT flag of an HT BSS */
+    memset(&P, 0, sizeof(P));
+    P.Action = IWL_FW_CTXT_ACTION_MODIFY;
+    P.PhyId = 0;
+    P.Address = Address;
+    P.ModifyMask = IWL_LINK_MODIFY_RATES;
+    P.Active = 1;
+    P.Channel = 6;
+    P.CckRates = 0x0B;
+    P.OfdmRates = 0x55;
+    P.ShortPreamble = 1;
+    P.ShortSlot = 1;
+    P.Ht = 1;
+    memset(Cmd, 0xA5, sizeof(Cmd));
+    IwlLinkConfigBuild(Cmd, sizeof(Cmd), &P);
+    assert(Le32(Cmd + IWL_LINK_CCK_RATES) == 0x0B && Le32(Cmd + IWL_LINK_OFDM_RATES) == 0x55);
+    assert(Le32(Cmd + IWL_LINK_SHORT_PREAMBLE) == 1 && Le32(Cmd + IWL_LINK_SHORT_SLOT) == 1);
+    assert(Le32(Cmd + IWL_LINK_QOS_FLAGS) == (IWL_LINK_QOS_UPDATE_EDCA | IWL_LINK_QOS_TGN) && IWL_LINK_QOS_TGN == 0x02);
+    /* the same BSS with the Barker preamble and the long slot: both clear, the HT flag kept */
+    P.ShortPreamble = 0;
+    P.ShortSlot = 0;
+    IwlLinkConfigBuild(Cmd, sizeof(Cmd), &P);
+    assert(Le32(Cmd + IWL_LINK_SHORT_PREAMBLE) == 0 && Le32(Cmd + IWL_LINK_SHORT_SLOT) == 0);
+    assert(Le32(Cmd + IWL_LINK_QOS_FLAGS) == 0x03 && Le32(Cmd + IWL_LINK_CCK_RATES) == 0x0B);
+    /* a BSS without HT carries the update flag alone; the mandatory set when the driver knows no
+     * basic rates; 5 GHz the short slot time whatever the BSS's */
+    P.Ht = 0;
+    P.CckRates = 0;
+    P.OfdmRates = 0;
+    P.Channel = 48;
+    P.ShortPreamble = 1;
+    IwlLinkConfigBuild(Cmd, sizeof(Cmd), &P);
+    assert(Le32(Cmd + IWL_LINK_QOS_FLAGS) == IWL_LINK_QOS_UPDATE_EDCA && Le32(Cmd + IWL_LINK_CCK_RATES) == 0x0F);
+    assert(Le32(Cmd + IWL_LINK_OFDM_RATES) == 0x15 && Le32(Cmd + IWL_LINK_SHORT_SLOT) == 1);
+    printf("bss fields: the bitmaps, the preamble, the slot time and the HT flag as given, the mandatory set and "
+           "the 5 GHz slot time otherwise\n");
+}
+
 static void TestEdges(void)
 {
     unsigned char Cmd[IWL_LINK_CMD_SIZE];
@@ -224,7 +268,8 @@ int main(void)
     TestAdd();
     TestJoinModify();
     TestAfterAssociation();
+    TestBssFields();
     TestEdges();
-    printf("iwlbe link: the LINK_CONFIG builder pinned, 4 tests passed\n");
+    printf("iwlbe link: the LINK_CONFIG builder pinned, 5 tests passed\n");
     return 0;
 }
