@@ -202,10 +202,14 @@ IwlVifClearLink(
  * context at the BSSID change (mvm/mac80211.c:2755 iwl_mvm_mac_ctxt_changed: the same station
  * context, not associated, beacons accepted), the PHY context on the BSS's channel at the channel
  * context's assignment (:4898 iwl_mvm_phy_ctxt_add, :4971 iwl_mvm_phy_ctxt_changed), then the link
- * made active with its rates, protection and QoS parameters (mvm/link.c iwl_mvm_link_changed: a
- * change without LINK_CONTEXT_MODIFY_BEACON_TIMING, which "can be set only once after assoc",
- * fw/api/mac-cfg.h:493-496, and without flags, a link without HE: mvm/link.c:189-209), then the
- * station and the session protection as before */
+ * made active with LINK_CONTEXT_MODIFY_ACTIVE alone: the one mask by which the reference changes a
+ * link's state (mvm/link.c:91-116, :240-241), the active flag beside it (:132) and the PHY context's
+ * id (:123-125), which the firmware takes from a link only until it is active (:120-121).  The rates,
+ * the protection and the QoS parameters follow the association with the beacon timing, as the
+ * reference sends them at the ASSOC state (mvm/mac80211.c:3845: everything but the active flag;
+ * LINK_CONTEXT_MODIFY_BEACON_TIMING "can be set only once after assoc", fw/api/mac-cfg.h:493-496).
+ * Then the station, its queues and the session protection as before, the protection last as the
+ * reference's mgd_prepare_tx sends it before the authentication frame (mvm/mac80211.c:4140-4152) */
 NTSTATUS
 IwlVifJoin(
     _In_ PIWL_ADAPTER Adapter,
@@ -233,9 +237,8 @@ IwlVifJoin(
     Adapter->Aid = 0;
     Adapter->BeaconInterval = BeaconInterval;
 
-    Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID,
-                         IWL_LINK_MODIFY_ACTIVE | IWL_LINK_MODIFY_RATES | IWL_LINK_MODIFY_PROTECT |
-                         IWL_LINK_MODIFY_QOS, TRUE, BeaconInterval, DtimPeriod);
+    Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID, IWL_LINK_MODIFY_ACTIVE, TRUE,
+                         BeaconInterval, DtimPeriod);
     if (!NT_SUCCESS(Status))
         return Status;
     Adapter->LinkActive = TRUE;
@@ -259,8 +262,12 @@ IwlVifJoin(
 }
 
 /* After the association: the station with its AID, the MAC context associated (mvm/mac80211.c:3884
- * at the authorized state) and the beacon timing of the link, set once after it (mvm/mac80211.c:3845
- * at the ASSOC state) */
+ * at the authorized state) and the link with everything but the active flag as the reference sends it
+ * at the ASSOC state (mvm/mac80211.c:3845-3848: LINK_CONTEXT_MODIFY_ALL & ~LINK_CONTEXT_MODIFY_ACTIVE,
+ * the HE parameters dropped for a link without HE, mvm/link.c:157-161, and the EHT parameters for a
+ * PHY context command of version 6, :191-207: the rates, the protection, the QoS parameters, the
+ * beacon timing and the BSS color disable bit, 0x5e); the active flag is written though the mask does
+ * not cover it, as the reference writes it (link.c:132) */
 NTSTATUS
 IwlVifAssociated(
     _In_ PIWL_ADAPTER Adapter,
@@ -276,7 +283,9 @@ IwlVifAssociated(
     if (NT_SUCCESS(Status))
         Status = IwlSendMac(Adapter, IWL_FW_CTXT_ACTION_MODIFY);
     if (NT_SUCCESS(Status))
-        Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID, IWL_LINK_MODIFY_BEACON,
+        Status = IwlSendLink(Adapter, IWL_FW_CTXT_ACTION_MODIFY, IWL_PHY_ID,
+                             IWL_LINK_MODIFY_RATES | IWL_LINK_MODIFY_PROTECT | IWL_LINK_MODIFY_QOS |
+                             IWL_LINK_MODIFY_BEACON | IWL_LINK_MODIFY_BSS_COLOR_DIS,
                              TRUE, BeaconInterval, DtimPeriod);
     return Status;
 }
