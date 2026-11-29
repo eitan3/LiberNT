@@ -532,7 +532,10 @@ VWifiScheduleJob(
     NdisAcquireSpinLock(&Adapter->Lock);
     if (Adapter->JobCount < VWIFI_MAX_JOBS)
     {
-        Adapter->JobQueue[(Adapter->JobHead + Adapter->JobCount) % VWIFI_MAX_JOBS] = Job;
+        ULONG Slot = (Adapter->JobHead + Adapter->JobCount) % VWIFI_MAX_JOBS;
+
+        Adapter->JobQueue[Slot] = Job;
+        Adapter->JobDue[Slot] = DueTime;
         Adapter->JobCount++;
         Queued = TRUE;
         if (Adapter->JobDueTime == 0 || DueTime < Adapter->JobDueTime)
@@ -623,6 +626,26 @@ VWifiEngineTimerDpc(
     }
 }
 
+/* Index of the queued job with the earliest due time; the queue order breaks
+ * ties.  Adapter->Lock held by caller. */
+static
+ULONG
+VWifiEarliestJob(
+    IN PVWIFI_ADAPTER Adapter)
+{
+    ULONG i;
+    ULONG Pick = Adapter->JobHead;
+
+    for (i = 0; i < Adapter->JobCount; i++)
+    {
+        ULONG Slot = (Adapter->JobHead + i) % VWIFI_MAX_JOBS;
+
+        if (Adapter->JobDue[Slot] < Adapter->JobDue[Pick])
+            Pick = Slot;
+    }
+    return Pick;
+}
+
 VOID
 NTAPI
 VWifiEngineWorker(
@@ -631,16 +654,32 @@ VWifiEngineWorker(
 {
     PVWIFI_ADAPTER Adapter = (PVWIFI_ADAPTER)WorkItemContext;
     VWIFI_JOB Job = VWifiJobNone;
-    BOOLEAN Requeue;
+    LARGE_INTEGER Due;
+    ULONGLONG Now = KeQueryInterruptTime();
+    BOOLEAN Requeue = FALSE;
 
     UNREFERENCED_PARAMETER(NdisIoWorkItemHandle);
 
+    /* The earliest-due job runs when its due time has come; a job scheduled
+     * with a delay (the roam a second after the connect) waits for the timer. */
     NdisAcquireSpinLock(&Adapter->Lock);
     if (Adapter->JobCount != 0)
     {
-        Job = Adapter->JobQueue[Adapter->JobHead];
-        Adapter->JobHead = (Adapter->JobHead + 1) % VWIFI_MAX_JOBS;
-        Adapter->JobCount--;
+        ULONG Pick = VWifiEarliestJob(Adapter);
+
+        if (Adapter->JobDue[Pick] <= Now)
+        {
+            ULONG Tail = (Adapter->JobHead + Adapter->JobCount) % VWIFI_MAX_JOBS;
+            ULONG i;
+
+            Job = Adapter->JobQueue[Pick];
+            for (i = (Pick + 1) % VWIFI_MAX_JOBS; i != Tail; i = (i + 1) % VWIFI_MAX_JOBS)
+            {
+                Adapter->JobQueue[(i + VWIFI_MAX_JOBS - 1) % VWIFI_MAX_JOBS] = Adapter->JobQueue[i];
+                Adapter->JobDue[(i + VWIFI_MAX_JOBS - 1) % VWIFI_MAX_JOBS] = Adapter->JobDue[i];
+            }
+            Adapter->JobCount--;
+        }
     }
     NdisReleaseSpinLock(&Adapter->Lock);
 
@@ -871,13 +910,32 @@ VWifiEngineWorker(
 
     InterlockedExchange(&Adapter->WorkPending, 0);
 
+    /* A queued job whose due time has come runs at once; one scheduled with a
+     * delay calls the work item back through the timer. */
+    Now = KeQueryInterruptTime();
     NdisAcquireSpinLock(&Adapter->Lock);
-    Requeue = (Adapter->JobCount != 0);
+    if (Adapter->JobCount != 0)
+    {
+        Adapter->JobDueTime = Adapter->JobDue[VWifiEarliestJob(Adapter)];
+        if (Adapter->JobDueTime <= Now)
+            Requeue = TRUE;
+        else
+            Due.QuadPart = Int32x32To64((LONG)((Adapter->JobDueTime - Now + 9999) / 10000), -10000);
+    }
+    else
+        Adapter->JobDueTime = 0;
     NdisReleaseSpinLock(&Adapter->Lock);
 
-    if (Requeue && !Adapter->Halting &&
-        InterlockedCompareExchange(&Adapter->WorkPending, 1, 0) == 0)
+    if (Adapter->Halting)
+        return;
+
+    if (Requeue)
     {
-        NdisQueueIoWorkItem(Adapter->EngineWorkItem, VWifiEngineWorker, Adapter);
+        if (InterlockedCompareExchange(&Adapter->WorkPending, 1, 0) == 0)
+            NdisQueueIoWorkItem(Adapter->EngineWorkItem, VWifiEngineWorker, Adapter);
+    }
+    else if (Adapter->JobDueTime != 0 && Adapter->EngineTimer != NULL)
+    {
+        NdisSetTimerObject(Adapter->EngineTimer, Due, 0, NULL);
     }
 }
