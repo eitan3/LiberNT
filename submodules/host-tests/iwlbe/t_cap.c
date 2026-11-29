@@ -17,7 +17,7 @@ static const unsigned int Expected[] = {
     1,  /* uDesiredBSSIDListSize: vwifi 1 (Adapter->DesiredBssid, one entry) */
     1,  /* uDesiredSSIDListSize: vwifi 1 (Adapter->DesiredSsid, one entry) */
     0,  /* uExcludedMacAddressListSize: no list, the OID is NOT_SUPPORTED */
-    0,  /* uPrivacyExemptionListSize: no list, the OID is NOT_SUPPORTED */
+    4,  /* uPrivacyExemptionListSize: four entries (iwlsec.h IWL_PRIVACY_EXEMPTIONS) */
     1,  /* uKeyMappingTableSize: one pairwise key (Adapter->MgmtTk) */
     4,  /* uDefaultKeyTableSize: Adapter->GroupKey[4] */
     0,  /* uWEPKeyValueMaxLength: no WEP */

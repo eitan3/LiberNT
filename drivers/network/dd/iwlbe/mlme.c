@@ -225,19 +225,11 @@ IwlSendManagement(
     UCHAR Protected[IWL_PROTECTED_MGMT_MAX];
     UCHAR Tk[16];
     ULONGLONG Pn = 0;
-    BOOLEAN Protect;
 
-    NdisAcquireSpinLock(&Adapter->Lock);
-    Protect = Adapter->PmfActive && Adapter->MgmtKeyValid && !(Frame[4] & 0x01) &&
-              Length + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN <= sizeof(Protected);
-    if (Protect)
-    {
-        Pn = ++Adapter->MgmtTxPn;
-        RtlCopyMemory(Tk, Adapter->MgmtTk, sizeof(Tk));
-    }
-    NdisReleaseSpinLock(&Adapter->Lock);
-
-    if (!Protect)
+    /* a unicast management frame under protection gets CCMP in software with the pairwise key
+     * (iwlsec.h IwlTxProtection), the firmware encrypting nothing */
+    if (Length + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN > sizeof(Protected) ||
+        IwlFrameProtection(Adapter, Frame, Length, DOT11_HEADER_LENGTH, IWL_EXEMPT_NONE, Tk, &Pn) != IwlTxCcmp)
         return IwlTxFrame(Adapter, Frame, Length, TRUE);
 
     RtlCopyMemory(Protected, Frame, DOT11_HEADER_LENGTH);

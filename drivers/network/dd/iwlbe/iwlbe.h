@@ -20,6 +20,7 @@
 #include "iwlerr.h"
 #include "iwllink.h"
 #include "iwlrxmpdu.h"
+#include "iwlsec.h"
 
 #define IWL_TAG                         'lwIB'
 
@@ -110,10 +111,6 @@
 #define IWL_LINK_FW_ID                  0
 #define IWL_PHY_ID                      0
 
-#define DOT11_FC0_TYPE_MASK             0x0c
-#define DOT11_FC0_TYPE_MGMT             0x00
-#define DOT11_FC0_TYPE_CTRL             0x04
-#define DOT11_FC0_TYPE_DATA             0x08
 #define DOT11_FC0_SUBTYPE_MASK          0xf0
 #define DOT11_SUBTYPE_ASSOC_REQ         0x00
 #define DOT11_SUBTYPE_ASSOC_RESP        0x10
@@ -126,7 +123,6 @@
 #define DOT11_SUBTYPE_ACTION            0xd0
 #define DOT11_FC1_TODS                  0x01
 #define DOT11_FC1_FROMDS                0x02
-#define DOT11_FC1_PROTECTED             0x40
 #define DOT11_HEADER_LENGTH             24
 #define DOT11_QOS_SUBTYPE               0x80
 #define DOT11_FCS_LENGTH                4
@@ -390,6 +386,9 @@ typedef struct _IWL_ADAPTER
     DOT11_AUTH_ALGORITHM AuthAlgorithm;
     DOT11_CIPHER_ALGORITHM UnicastCipher;
     DOT11_CIPHER_ALGORITHM MulticastCipher;
+    /* the privacy exemption list of OID_DOT11_PRIVACY_EXEMPTION_LIST (iwlsec.h), under Lock */
+    IWL_PRIVACY_EXEMPTION PrivacyExemption[IWL_PRIVACY_EXEMPTIONS];
+    ULONG PrivacyExemptionCount;
 
     IWL_LINK_STATE LinkState;
     UCHAR ConnectedBssid[IWL_ADDRESS_LENGTH];
@@ -841,7 +840,20 @@ NTSTATUS
 IwlSendNetBuffer(
     _In_ PIWL_ADAPTER Adapter,
     _In_ PNET_BUFFER NetBuffer,
-    _In_ BOOLEAN Exempt);
+    _In_ USHORT SendAction);
+
+/* The protection of a frame about to go out (iwlsec.h IwlTxProtection), decided under the lock from
+ * the stored privacy exemption list and the keys; a protected frame gets the pairwise key and the
+ * next transmit PN (rx.c) */
+IWL_TX_PROTECT
+IwlFrameProtection(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_reads_bytes_(Length) const UCHAR *Frame,
+    _In_ ULONG Length,
+    _In_ ULONG HeaderLength,
+    _In_ USHORT SendAction,
+    _Out_writes_bytes_(16) PUCHAR Tk,
+    _Out_ PULONGLONG Pn);
 
 /* mlme.c and oid.c */
 ULONG

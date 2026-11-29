@@ -95,6 +95,14 @@ target_include_directories(iwlbe_msix PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_msix PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.msix COMMAND iwlbe_msix)
 
+# the transmit security (iwlsec.h): the protection of a data frame, an EAPOL frame and a management
+# frame before and after the pairwise key, under the sender's action and the stored privacy exemption
+# list; the TX command's bytes against the reference's struct iwl_tx_cmd
+add_executable(iwlbe_sec t_sec.c)
+target_include_directories(iwlbe_sec PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_sec PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.sec COMMAND iwlbe_sec)
+
 # the driver's register callbacks are reached only through the bus: the fake bus of iwlbe.bus
 # checks the context but cannot see a direct call elsewhere in the driver
 find_package(Python3 QUIET COMPONENTS Interpreter)
