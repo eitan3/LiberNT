@@ -1473,19 +1473,34 @@ IwlLogRxSample(
 
         /* the write pointer a second time, IWL_RX_WRPTR_AGAIN_MS after the first write went out
          * (IwlRestockRx), the same word: the engine's status read before and after tells whether
-         * a later pointer write starts the fetch, and the configuration dump follows the write */
+         * a later pointer write starts the fetch, and the configuration dump follows the write.
+         * This time the word is written under a NIC-access hold (IwlGrabNicAccess) and read back
+         * under the same hold before it is released: a read-back of the word says the pointer reached
+         * the register, 0xa5a5a5a5 that access was not granted (the write then went out without the
+         * hold, as the first one, and nothing was read); the status read follows in the same hold.
+         * Then the trigger register of the write path before BZ (pcie/rx.c iwl_pcie_rxq_inc_wr_ptr:200-202,
+         * RFH_Q0_FRBDCB_WIDX_TRG, iwl-fh.h:337) gets the count alone, the queue's id above bit 16
+         * dropped (IWL_RX_QUEUE_WRPTR), and is read back without the hold: a CSR-space register,
+         * which the family may or may not answer (0xbad0f1f2 = it does not) */
         if (Milliseconds - Adapter->RxRestockMs >= IWL_RX_WRPTR_AGAIN_MS &&
             InterlockedCompareExchange(&Adapter->RxWrptrAgain, 1, 0) == 0)
         {
-            ULONG RfhBefore = Rfh, RfhAfter = 0xA5A5A5A5;
+            ULONG RfhBefore = Rfh, RfhAfter = 0xA5A5A5A5, ReadBack = 0xA5A5A5A5, Trg = 0xA5A5A5A5;
+            int Access;
 
-            IwlWrite32(Adapter, HBUS_TARG_WRPTR, Adapter->RxWrptrValue);
             IwlAdapterBus(&Bus, Adapter);
-            if (Bus.GrabNicAccess(Bus.Context))
+            Access = Bus.GrabNicAccess(Bus.Context);
+            IwlWrite32(Adapter, HBUS_TARG_WRPTR, Adapter->RxWrptrValue);
+            if (Access)
             {
+                ReadBack = IwlRead32(Adapter, HBUS_TARG_WRPTR);
                 RfhAfter = IwlBusReadPrph(&Bus, RFH_GEN_STATUS_AX210 + IWL_UMAC_PRPH_OFFSET);
                 Bus.ReleaseNicAccess(Bus.Context);
             }
+            IwlWrite32(Adapter, RFH_Q0_FRBDCB_WIDX_TRG, Adapter->RxWrptrValue & 0xFFFFUL);
+            Trg = IwlRead32(Adapter, RFH_Q0_FRBDCB_WIDX_TRG);
+            DPRINT1("IWLBE: wrptr access %lu ms: wrote 0x%08lx read 0x%08lx trg 0x%08lx\n",
+                    Milliseconds, Adapter->RxWrptrValue, ReadBack, Trg);
             /* the receive engine's configuration right after the second write (IwlLogRfhRegs) */
             IwlLogRfhRegs(Adapter, "again");
             DPRINT1("IWLBE: wrptr again %lu ms: wrptr 0x%08lx rfh before 0x%08lx after 0x%08lx\n",
@@ -2179,9 +2194,11 @@ IwlDispatchPacket(
 /* The first IWL_RX_FRAME_LINES frames a load dispatches, as the device wrote them: the used
  * entry's slot, id and flag byte and the first IWL_RX_FRAME_BYTES of the buffer with the frame
  * header the dispatcher reads (the length word raw, the command, the group and the sequence),
- * taken here at dispatch before any handling.  The alive wait's sampler cannot show them: it
- * indexes the used ring from RxRead onward, which the worker has already advanced past the frames
- * it dispatched */
+ * taken here at dispatch before any handling.  The first frame, the alive notification, goes out
+ * whole: the rest of it follows in lines of the same width (`+N` the offset) up to the frame's
+ * length as the dispatcher takes it, so the PNVM chunk addresses and the other fields are in the
+ * log.  The alive wait's sampler cannot show them: it indexes the used ring from RxRead onward,
+ * which the worker has already advanced past the frames it dispatched */
 static
 VOID
 IwlLogRxFrame(
@@ -2192,7 +2209,7 @@ IwlLogRxFrame(
 {
     const UCHAR *Packet = Adapter->RbVa[Vid - 1];
     CHAR Text[320];
-    ULONG i, Length, Lines, Bytes;
+    ULONG i, Length, Lines, Bytes, Offset, FrameBytes;
 
     if (!Packet)
         return;
@@ -2226,6 +2243,34 @@ IwlLogRxFrame(
         IwlAppendHex(Text, sizeof(Text), &Length, Packet[i], 2);
     }
     DPRINT1("%s\n", Text);
+
+    /* the rest of the first frame, the alive notification (command 0x01), in lines of the same
+     * width up to the frame's length as the dispatcher takes it (IwlDispatchPacket): the length
+     * word under its mask plus the word's own four bytes; an invalid or short word leaves the first
+     * line alone, the buffer is the bound */
+    if (Lines == 1)
+    {
+        FrameBytes = IwlLe32(Packet) & IWL_RX_FRAME_SIZE_MASK;
+        if (IwlLe32(Packet) != IWL_RX_FRAME_INVALID && FrameBytes >= 4 && FrameBytes + 4 <= IWL_RB_SIZE)
+        {
+            FrameBytes += 4;
+            for (Offset = Bytes; Offset < FrameBytes; Offset += Bytes)
+            {
+                Length = 0;
+                IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: rx frame ");
+                IwlAppendDec(Text, sizeof(Text), &Length, Lines);
+                IwlAppendText(Text, sizeof(Text), &Length, " +");
+                IwlAppendDec(Text, sizeof(Text), &Length, Offset);
+                IwlAppendText(Text, sizeof(Text), &Length, ":");
+                for (i = Offset; i < Offset + Bytes && i < FrameBytes; i++)
+                {
+                    IwlAppendText(Text, sizeof(Text), &Length, " ");
+                    IwlAppendHex(Text, sizeof(Text), &Length, Packet[i], 2);
+                }
+                DPRINT1("%s\n", Text);
+            }
+        }
+    }
 }
 
 static
