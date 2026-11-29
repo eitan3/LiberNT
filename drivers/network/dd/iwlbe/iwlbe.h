@@ -58,6 +58,11 @@
 #define IWL_RX_TRACE_MAX                3
 #define IWL_RX_TRACE_FRAMES             4
 #define IWL_RX_TRACE_BYTES              16
+/* The alive wait's comparison of the normal mapping against the non-cached alias (IwlMapRxAlias):
+ * one line at the first sample with a closed count and at the two after it, the first entries of
+ * the used ring in each */
+#define IWL_RX_ALIAS_LINES              3
+#define IWL_RX_ALIAS_ENTRIES            4
 /* The alive wait samples the receive status word every millisecond by stalling for this long after
  * the kick: the clock's tick is coarser (the worker's 10 ms waits land on a 15.6 ms grid on the
  * device), so a timed wait cannot sample faster */
@@ -195,6 +200,14 @@ typedef struct _IWL_ADAPTER
     ULONG RxClosedSeen;
     volatile LONG RxTraceLines;
     volatile LONG RxRestockLines;
+    /* The device's receive interrupt as the alive wait first saw it (IwlLogRxSample), and the
+     * alias comparison lines spent; reset at the kick */
+    BOOLEAN RxIntSeen;
+    volatile LONG RxAliasLines;
+    /* A non-cached second mapping of the receive status page and of the used ring's first page
+     * (IwlMapRxAlias), read by the alive wait beside the normal mapping */
+    PUCHAR RxStatusNc;
+    PUCHAR RxUsedNc;
     /* Entries of the interrupt service routine and of its DPC, counted from the start so the
      * boot lines tell whether the device's interrupts reach the driver at all */
     volatile LONG IsrEntries;
@@ -575,12 +588,24 @@ IwlLogBootSample(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG Seconds);
 
-/* A receive sample of the alive wait (ucode.c): lines only while the status word's closed count
- * changes, at most IWL_RX_TRACE_MAX in all */
+/* A receive sample of the alive wait (ucode.c): the interrupt registers at every sample, one line
+ * at the first receive interrupt the device shows; the alias comparison beside the normal mapping
+ * at the first sample with a closed count and the two after it; then lines only while the status
+ * word's closed count changes, at most IWL_RX_TRACE_MAX in all */
 VOID
 IwlLogRxSample(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG Milliseconds);
+
+/* The non-cached alias of the receive status page and of the used ring's first page: mapped
+ * once the rings exist, unmapped at halt before the rings go; FALSE when a page did not map */
+BOOLEAN
+IwlMapRxAlias(
+    _Inout_ PIWL_ADAPTER Adapter);
+
+VOID
+IwlUnmapRxAlias(
+    _Inout_ PIWL_ADAPTER Adapter);
 
 /* The error-table addresses of the ALIVE notification last delivered */
 VOID
