@@ -1189,11 +1189,11 @@ IwlRestockRx(
      * anything else (bit 24 is the MSI mode the host wrote before the kick, iwl-prph.h:455-456;
      * read here it shows the mode during the run, where the boot-end echo only shows it after the
      * error), then the write pointer read back and the free ring's first entry as the CPU sees it.
-     * The free ring's index registers of the RFH (iwl-fh.h:334-341) are not read: both answered
-     * 0xbad0f1f2 on the owner's BZ device in images #7 and #8, and the reference never reads them
-     * (it writes them only in the multi-queue init of the non-gen2 families, pcie/rx.c
-     * iwl_pcie_rx_mq_hw_init:947-948, which the gen2 path does not take).  0xa5a5a5a5 = the NIC
-     * access was not granted */
+     * The free ring's index registers of the RFH (iwl-fh.h:334-341) are not read here: both answered
+     * 0xbad0f1f2 on the BZ device in images #7 and #8, and the reference never reads them (it writes
+     * them only in the multi-queue init of the non-gen2 families, pcie/rx.c iwl_pcie_rx_mq_hw_init:947-948,
+     * which the gen2 path does not take); the configuration dump (IwlLogRfhRegs) reads them at its
+     * three moments and logs what comes back.  0xa5a5a5a5 = the NIC access was not granted */
     if (!Adapter->Loading || InterlockedIncrement(&Adapter->RxRestockLines) > IWL_RESTOCK_TRACE_MAX)
         return;
     IwlAdapterBus(&Bus, Adapter);
@@ -1249,6 +1249,82 @@ IwlLogRxAlias(
     DPRINT1("%s\n", Text);
 }
 
+/* The receive engine's configuration as the card holds it, the same list at three moments of a
+ * load: in the worker when it sees the ALIVE cause (right after the service routine's write of the
+ * pointer, before any frame), in the alive wait right after its second write of the pointer
+ * (IwlLogRxSample), and in the error report (IwlReportError). Every register of the RFH list of
+ * iwlhw.h is read through the bus under one NIC-access hold, with the umac offset the reference's
+ * accessor adds (iwl-trans.h:1033-1036), and HBUS_TARG_WRPTR raw beside the writes, in two lines:
+ * the enable and configuration words with the write pointer, then the base addresses (low and high
+ * dword) and the index registers of queue 0 and of queue 1. A word the card does not answer reads
+ * 0xbad0f1f2 and is logged as is; 0xa5a5a5a5 = the NIC access was not granted. The callers run at
+ * passive level only: nothing is read here from the service routine, and nothing is written */
+static const ULONG IwlRfhRegAddresses[] =
+{
+    RFH_RXF_RXQ_ACTIVE, RFH_GEN_CFG, RFH_RXF_DMA_CFG_AX210, RFH_GEN_STATUS_AX210,
+    RFH_Q_FRBDCB_BA_LSB(0), RFH_Q_FRBDCB_BA_LSB(0) + 4,
+    RFH_Q_URBDCB_BA_LSB(0), RFH_Q_URBDCB_BA_LSB(0) + 4,
+    RFH_Q_URBD_STTS_WPTR_LSB(0), RFH_Q_URBD_STTS_WPTR_LSB(0) + 4,
+    RFH_Q_FRBDCB_WIDX(0), RFH_Q_FRBDCB_RIDX(0), RFH_Q_URBDCB_WIDX(0),
+    RFH_Q_FRBDCB_BA_LSB(1), RFH_Q_FRBDCB_BA_LSB(1) + 4,
+    RFH_Q_URBDCB_BA_LSB(1), RFH_Q_URBDCB_BA_LSB(1) + 4,
+    RFH_Q_URBD_STTS_WPTR_LSB(1), RFH_Q_URBD_STTS_WPTR_LSB(1) + 4,
+    RFH_Q_FRBDCB_WIDX(1), RFH_Q_FRBDCB_RIDX(1), RFH_Q_URBDCB_WIDX(1)
+};
+
+static
+VOID
+IwlLogRfhRegs(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ PCSTR Tag)
+{
+    static const PCSTR Names[RTL_NUMBER_OF(IwlRfhRegAddresses) + 1] =
+    {
+        "RXQ_ACTIVE", "GEN_CFG", "DMA_CFG", "GEN_STATUS", "WRPTR",
+        "Q0_FRBDCB_BA_LSB", "Q0_FRBDCB_BA_MSB", "Q0_URBDCB_BA_LSB", "Q0_URBDCB_BA_MSB",
+        "Q0_URBD_STTS_WPTR_LSB", "Q0_URBD_STTS_WPTR_MSB",
+        "Q0_FRBDCB_WIDX", "Q0_FRBDCB_RIDX", "Q0_URBDCB_WIDX",
+        "Q1_FRBDCB_BA_LSB", "Q1_FRBDCB_BA_MSB", "Q1_URBDCB_BA_LSB", "Q1_URBDCB_BA_MSB",
+        "Q1_URBD_STTS_WPTR_LSB", "Q1_URBD_STTS_WPTR_MSB",
+        "Q1_FRBDCB_WIDX", "Q1_FRBDCB_RIDX", "Q1_URBDCB_WIDX"
+    };
+    /* the write pointer (a control register, read raw) between the status word and the queue's base
+     * addresses: the registers after it take the next slot each */
+    ULONG Values[RTL_NUMBER_OF(Names)], i, First, Length;
+    CHAR Text[512];
+    IWL_BUS Bus;
+
+    for (i = 0; i < RTL_NUMBER_OF(Values); i++)
+        Values[i] = 0xA5A5A5A5;
+    Values[4] = IwlRead32(Adapter, HBUS_TARG_WRPTR);
+    IwlAdapterBus(&Bus, Adapter);
+    if (Bus.GrabNicAccess(Bus.Context))
+    {
+        for (i = 0; i < RTL_NUMBER_OF(IwlRfhRegAddresses); i++)
+            Values[i < 4 ? i : i + 1] = IwlBusReadPrph(&Bus, IwlRfhRegAddresses[i] + IWL_UMAC_PRPH_OFFSET);
+        Bus.ReleaseNicAccess(Bus.Context);
+    }
+
+    /* two lines, eleven items and twelve, each within the debug print's 512 bytes */
+    for (i = 0; i < 2; i++)
+    {
+        Length = 0;
+        IwlAppendText(Text, sizeof(Text), &Length, "IWLBE: rfh regs ");
+        IwlAppendText(Text, sizeof(Text), &Length, Tag);
+        IwlAppendText(Text, sizeof(Text), &Length, " ");
+        IwlAppendDec(Text, sizeof(Text), &Length, IwlMillisecondsSince(Adapter, Adapter->KickTick));
+        IwlAppendText(Text, sizeof(Text), &Length, i ? " ms 2/2:" : " ms 1/2:");
+        for (First = i * 11; First < i * 11 + (i ? 12 : 11); First++)
+        {
+            IwlAppendText(Text, sizeof(Text), &Length, " ");
+            IwlAppendText(Text, sizeof(Text), &Length, Names[First]);
+            IwlAppendText(Text, sizeof(Text), &Length, " 0x");
+            IwlAppendHex(Text, sizeof(Text), &Length, Values[First], 8);
+        }
+        DPRINT1("%s\n", Text);
+    }
+}
+
 /* The receive engine during the alive wait, from the waiter's samples (ucode.c): both interrupt
  * registers at every sample, one line at the first at which the device shows a receive interrupt
  * (CSR_FH_INT_STATUS's receive channels or CSR_INT bit 31 = FH_RX, iwl-csr.h:196, 223-224); the
@@ -1266,7 +1342,9 @@ IwlLogRxAlias(
  * raw, so the next log tells whether the engine fetched buffers between the restock and the error,
  * with the free ring's first entry (its id and address as the host posted it) and the used ring's
  * first two entries at their absolute indices as the CPU sees them at that instant, telling whether
- * anything rewrote what the host posted before the kick.  The registers are the device's own word,
+ * anything rewrote what the host posted before the kick.  Right after the second write of the
+ * pointer (IWL_RX_WRPTR_AGAIN_MS) the receive engine's whole configuration is dumped beside the
+ * status read (IwlLogRfhRegs, "again").  The registers are the device's own word,
  * never stale; nothing reaches a peripheral before the restock, and the peripheral reads go through
  * the bus (iwlbe.bus_glue). */
 VOID
@@ -1314,7 +1392,7 @@ IwlLogRxSample(
 
         /* the write pointer a second time, IWL_RX_WRPTR_AGAIN_MS after the first write went out
          * (IwlRestockRx), the same word: the engine's status read before and after tells whether
-         * a later pointer write starts the fetch */
+         * a later pointer write starts the fetch, and the configuration dump follows the write */
         if (Milliseconds - Adapter->RxRestockMs >= IWL_RX_WRPTR_AGAIN_MS &&
             InterlockedCompareExchange(&Adapter->RxWrptrAgain, 1, 0) == 0)
         {
@@ -1327,6 +1405,8 @@ IwlLogRxSample(
                 RfhAfter = IwlBusReadPrph(&Bus, RFH_GEN_STATUS_AX210 + IWL_UMAC_PRPH_OFFSET);
                 Bus.ReleaseNicAccess(Bus.Context);
             }
+            /* the receive engine's configuration right after the second write (IwlLogRfhRegs) */
+            IwlLogRfhRegs(Adapter, "again");
             DPRINT1("IWLBE: wrptr again %lu ms: wrptr 0x%08lx rfh before 0x%08lx after 0x%08lx\n",
                     Milliseconds, Adapter->RxWrptrValue, RfhBefore, RfhAfter);
         }
@@ -2460,6 +2540,8 @@ IwlReportError(
     Adapter->Loading = FALSE;
     DPRINT1("IWLBE: firmware error, causes 0x%08lx GP_CNTRL 0x%08lx\n",
             Causes, IwlRead32(Adapter, CSR_GP_CNTRL));
+    /* the receive engine's configuration as the error left it (IwlLogRfhRegs), before the tables */
+    IwlLogRfhRegs(Adapter, "error");
     /* the ALIVE of this pass may be delivered and not yet read by the waiter: its addresses first */
     IwlNoteAliveErrorTables(Adapter);
     IwlLogFwErrorTables(Adapter);
@@ -2774,6 +2856,9 @@ IwlWorkerThread(
 
             if (Causes & CSR_INT_BIT_ALIVE)
             {
+                /* the receive engine's configuration as the worker first sees the ALIVE cause, after the
+                 * service routine's write of the pointer and before the worker's own (IwlLogRfhRegs) */
+                IwlLogRfhRegs(Adapter, "alive");
                 IwlRearmChickAtAlive(Adapter);
                 /* the table again at the ALIVE cause, before the pointer (trans-gen2.c:381) */
                 IwlIctReset(Adapter);
