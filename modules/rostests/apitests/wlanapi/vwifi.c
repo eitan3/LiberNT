@@ -135,3 +135,22 @@ RemoveVwifi(HDEVINFO Devices, SP_DEVINFO_DATA *Device)
        "Removing the vwifi devnode failed: %lu\n", GetLastError());
     SetupDiDestroyDeviceInfoList(Devices);
 }
+
+/* Put the fixture's hidden BSS on the air (On) or off it; returns the API's error. */
+DWORD
+SetHiddenBss(HANDLE Client, const GUID *Interface, BOOL On)
+{
+    BYTE Command[3] = { VWIFI_IHV_MAGIC, VWIFI_IHV_CMD_HIDDEN_BSS, On ? 1 : 0 };
+    BYTE Reply[3];
+    DWORD Returned = 0;
+    DWORD Error;
+
+    Error = WlanIhvControl(Client, Interface, wlan_ihv_control_type_driver,
+                           sizeof(Command), Command, sizeof(Reply), Reply, &Returned);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    if (Returned != sizeof(Reply) || Reply[0] != VWIFI_IHV_MAGIC ||
+        Reply[1] != VWIFI_IHV_CMD_HIDDEN_BSS || Reply[2] != (On ? 1 : 0))
+        return ERROR_INVALID_DATA;
+    return ERROR_SUCCESS;
+}
