@@ -35,6 +35,12 @@ C_ASSERT(IWL_ALIVE_SKU_ID == 4 + 2 * 48 + 16);
 
 /* The commands the driver sends, at the command versions the image declares (its TLV 48), against
  * the reference structs of exactly those versions: sizes and the offsets the driver writes. */
+/* INIT_EXTENDED_CFG (not declared by the image): enum iwl_extended_cfg_flags of fw/api/alive.h,
+ * NVM 1 and PHY 2 as bits; the reference's value for a device without tx antenna diversity is
+ * BIT(NVM) alone (mvm/fw.c iwl_run_unified_mvm_ucode). NVM_ACCESS_COMPLETE 1 (declared):
+ * REGULATORY_AND_NVM_GROUP 0x0, struct iwl_nvm_access_complete_cmd of fw/api/nvm-reg.h, 4 bytes */
+C_ASSERT(IWL_INIT_NVM == 0x02 && IWL_INIT_PHY == 0x04);
+C_ASSERT(IWL_CMD_NVM_ACCESS_COMPLETE == 0x00 && IWL_NVM_ACCESS_COMPLETE_SIZE == 4);
 /* PHY_CONFIGURATION 3: struct iwl_phy_cfg_cmd_v3 (fw/api/config.h) is 28 bytes: phy_cfg 0,
  * calib_control 4 (flow_trigger 4, event_trigger 8), phy_specific_cfg 12 (four words) */
 C_ASSERT(IWL_PHY_CFG_CMD_SIZE == 28);
