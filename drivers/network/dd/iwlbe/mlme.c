@@ -1744,6 +1744,7 @@ IwlRestartFirmware(
     NdisAcquireSpinLock(&Adapter->Lock);
     Adapter->StationAdded = FALSE;
     Adapter->LinkActive = FALSE;
+    Adapter->SessionProtected = FALSE;
     Adapter->MacAdded = FALSE;
     Adapter->PhyAdded = FALSE;
     Adapter->Aid = 0;
