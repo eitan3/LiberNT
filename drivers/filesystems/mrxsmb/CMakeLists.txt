@@ -1,0 +1,14 @@
+list(APPEND SOURCE
+    driver.c
+    channel.c
+    mrxsmb.h)
+
+add_definitions(-DRDBSS_TRACKER)
+
+add_library(mrxsmb MODULE ${SOURCE} mrxsmb.rc)
+set_module_type(mrxsmb kernelmodedriver)
+target_link_libraries(mrxsmb rdbsslib rxce copysup memcmp ${PSEH_LIB})
+add_importlibs(mrxsmb ntoskrnl hal)
+
+add_cd_file(TARGET mrxsmb DESTINATION reactos/system32/drivers FOR all)
+add_registry_inf(mrxsmb_reg.inf)
