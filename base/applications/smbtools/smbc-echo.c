@@ -17,8 +17,9 @@
 
 #include "mrxsmb.h"
 
-/* Win32 mapping of STATUS_IO_TIMEOUT (1460); psdk/winerror.h does not name it */
-#define SMBC_ERROR_IO_TIMEOUT 1460
+/* Win32 mappings of STATUS_IO_TIMEOUT: Windows' ERROR_TIMEOUT (1460, not named in psdk/winerror.h)
+ * and ReactOS' ERROR_SEM_TIMEOUT (sdk/lib/rtl/error.c) */
+#define SMBC_ERROR_TIMEOUT 1460
 
 static int
 RunEcho(const char *Payload, BOOL TimeoutMode)
@@ -72,7 +73,7 @@ RunEcho(const char *Payload, BOOL TimeoutMode)
     if (!Ok)
     {
         printf("smbc-echo: IOCTL_SMB2_ECHO failed with error %lu after %lu ms", Error, Elapsed);
-        if (Error == SMBC_ERROR_IO_TIMEOUT)
+        if (Error == SMBC_ERROR_TIMEOUT || Error == ERROR_SEM_TIMEOUT)
             printf(" (STATUS_IO_TIMEOUT: the budget of %lu ms is over)", (ULONG)SMB2_RDR_BUDGET_MS);
         else if (Error == ERROR_NETNAME_DELETED)
             printf(" (STATUS_CONNECTION_DISCONNECTED: the engine is gone)");
