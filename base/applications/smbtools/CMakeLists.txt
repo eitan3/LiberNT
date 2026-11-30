@@ -13,3 +13,9 @@ target_compile_definitions(smb2-random-test PRIVATE _WINDOWS)
 target_include_directories(smb2-random-test PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/libsmb2/include
     ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/libsmb2/lib)
 add_importlibs(smb2-random-test smb2 msvcrt kernel32)
+
+# Development check of the mrxsmb channel; not shipped.
+add_executable(smbc-echo smbc-echo.c)
+set_module_type(smbc-echo win32cui)
+target_include_directories(smbc-echo PRIVATE ${REACTOS_SOURCE_DIR}/drivers/filesystems/mrxsmb)
+add_importlibs(smbc-echo msvcrt kernel32)
