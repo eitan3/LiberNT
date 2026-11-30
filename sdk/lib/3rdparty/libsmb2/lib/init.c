@@ -452,6 +452,17 @@ struct smb2_context *smb2_init_context(void)
          * creating contexts at once would race on. */
         srandom((unsigned)time(NULL) ^ getpid() ^ (unsigned)(uintptr_t)smb2);
 
+        /* A fill that fails leaves the challenge, the salt or the GUID
+         * predictable, so there is no context to hand out. Nothing else is
+         * allocated in it yet. */
+        if (smb2_random_bytes(smb2->client_challenge,
+                              sizeof(smb2->client_challenge)) < 0 ||
+            smb2_random_bytes(smb2->salt, sizeof(smb2->salt)) < 0 ||
+            smb2_random_bytes(smb2->client_guid, sizeof(smb2->client_guid)) < 0) {
+                free(smb2);
+                return NULL;
+        }
+
         ret = getlogin_r(buf, sizeof(buf));
         smb2_set_user(smb2, ret == 0 ? buf : "Guest");
         smb2->fd = SMB2_INVALID_SOCKET;
@@ -462,11 +473,6 @@ struct smb2_context *smb2_init_context(void)
         smb2->sec = SMB2_SEC_UNDEFINED;
         smb2->version = SMB2_VERSION_ANY;
         smb2->ndr = 1;
-
-        smb2_random_bytes(smb2->client_challenge,
-                          sizeof(smb2->client_challenge));
-        smb2_random_bytes(smb2->salt, sizeof(smb2->salt));
-        smb2_random_bytes(smb2->client_guid, sizeof(smb2->client_guid));
 
         smb2->session_key = NULL;
 
