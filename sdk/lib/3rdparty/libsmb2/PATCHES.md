@@ -50,6 +50,23 @@ header.
    confidentiality and the integrity of the sealed traffic. Windows therefore gets no
    weak fallback: a failed call is reported as -1 instead of silently yielding bytes
    from `rand()`.
+3. `lib/init.c`, `smb2_destroy_context()`; `lib/libsmb2.c`, `smb2_connect_share_async()`,
+   `smb2_serve_port()` and `smb2_session_setup_request_cb()`; `lib/socket.c`,
+   `smb2_connect_async()`; and `include/libsmb2-private.h`, `struct smb2_context`:
+   `smb2->connect_data` held two kinds of pointer. For a server's context and for
+   `smb2_connect_share_async()` it is a `struct connect_data` the library allocated, which
+   `smb2_destroy_context()` frees (the guard in `free_c_data()` clears the field first, so a
+   connect that already freed it is not freed twice); but the public `smb2_connect_async()`
+   stored the caller's callback data there too, which is whatever pointer the caller chose,
+   often an object on its stack. Destroying such a context, after a successful connect or
+   while one was pending, called `free()` on the words at the `struct connect_data` offsets
+   of that object and on the object itself. Reason: the free is right only for a
+   `struct connect_data` the library allocated. How: the private field `connect_data_owned`
+   (the public headers only forward-declare `struct smb2_context`) says whether
+   `connect_data` is one the library allocated. Every assignment of `connect_data` sets it:
+   the server's paths and `smb2_connect_share_async()` to 1, `smb2_connect_async()` to 0.
+   `smb2_destroy_context()` frees only when it is set, so a public caller's callback data is
+   never freed.
 
 Nothing else in an imported file differs from the revision above.
 
