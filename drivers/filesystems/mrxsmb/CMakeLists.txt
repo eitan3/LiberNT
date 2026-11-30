@@ -1,6 +1,7 @@
 list(APPEND SOURCE
     driver.c
     channel.c
+    ops.c
     mrxsmb.h)
 
 add_definitions(-DRDBSS_TRACKER)

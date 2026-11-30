@@ -1,14 +1,16 @@
 /*
  * PROJECT:     LiberNT SMB client redirector
  * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     DriverEntry, the mini-redirector dispatch table and the name parser
+ * PURPOSE:     DriverEntry, the mini-redirector dispatch table, the name parser and the
+ *              server connection (CONNECT in MRxCreateSrvCall)
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
  * Registration follows the NFSv4.1 client (nfs41_driver.c:7125-7213). Every
- * mini-redirector callback the skeleton does not need is NULL (RDBSS answers
- * STATUS_NOT_IMPLEMENTED for a NULL entry, rxcontx.h:389-395) or
- * MrxsmbUnimplemented; only the entries RDBSS calls without a NULL check are
- * real. Design: M1a-channel-design.md, sections 2 and 2.1.
+ * mini-redirector callback the read path does not need is NULL (RDBSS answers
+ * STATUS_NOT_IMPLEMENTED for a NULL entry, rxcontx.h:389-395) or MrxsmbUnimplemented;
+ * only the entries RDBSS calls without a NULL check, MRxCreateVNetRoot (which must
+ * answer STATUS_PENDING after its callback, rxce.c:1215-1258) and the open path of
+ * ops.c are real. Design: M1a-channel-design.md, sections 2, 2.1 and 8.
  */
 #define MINIRDR__NAME "Value is ignored, only fact of definition"
 #include <rx.h>
@@ -55,6 +57,152 @@ MrxsmbStop(PRX_CONTEXT RxContext, PRDBSS_DEVICE_OBJECT Device)
     return STATUS_SUCCESS;
 }
 
+/*
+ * The CONNECT upcall of MRxCreateSrvCall (design section 8): the server and the
+ * create's logon LUID go to the engine, which builds the session; the result
+ * is the session handle every later upcall of this server is stamped with. RDBSS
+ * waits for the callback (rxce.c:1352-1356) and hands the callback status to the
+ * caller when nobody claimed the name (rxce.c:4134-4137), so a failed connect
+ * fails the create with the engine's status.
+ */
+typedef struct _MRXSMB_CONNECT_WORK {
+    PMRX_SRVCALL_CALLBACK_CONTEXT CallbackContext;
+    PSMB2_SRVCALL SrvCtx;
+} MRXSMB_CONNECT_WORK, *PMRXSMB_CONNECT_WORK;
+
+static VOID NTAPI
+MrxsmbConnectWorker(PVOID Context)
+{
+    PMRXSMB_CONNECT_WORK Work = Context;
+    PMRX_SRVCALL_CALLBACK_CONTEXT CallbackContext = Work->CallbackContext;
+    PSMB2_SRVCALL SrvCtx = Work->SrvCtx;
+    MrxsmbGetDeviceExtensionOf(CallbackContext->RxDeviceObject, DevExt);
+    SMB2_UPCALL_REQUEST Request;
+    SMB2_CONNECT_RESULT Result;
+    NTSTATUS status;
+    ULONG Returned;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Opcode = SMB2_OP_CONNECT;
+    Request.LogonId = &SrvCtx->LogonId;
+    Request.Server = &SrvCtx->Server;
+    Request.DataCapacity = sizeof(Result);
+    status = Smb2ChannelUpcall(&DevExt->Channel, &Request, &Result, sizeof(Result), &Returned);
+    if (status == STATUS_SUCCESS)
+    {
+        if (Returned == sizeof(Result) && Result.Session != 0)
+            SrvCtx->Session = Result.Session;
+        else
+            status = STATUS_INVALID_NETWORK_RESPONSE;
+    }
+
+    if (NT_SUCCESS(status))
+        CallbackContext->RecommunicateContext = SrvCtx;
+    else
+    {
+        CallbackContext->RecommunicateContext = NULL;
+        RxFreePool(SrvCtx);
+    }
+    CallbackContext->Status = status;
+    CallbackContext->SrvCalldownStructure->CallBack(CallbackContext);
+    RxFreePool(Work);
+}
+
+/* the create's logon LUID, as RDBSS derives it for the V_NET_ROOT (rxce.c:5001-5009) */
+static NTSTATUS
+MrxsmbGetCreateLogonId(PRX_CONTEXT RxContext, PLUID LogonId)
+{
+    PIO_SECURITY_CONTEXT SecurityContext;
+    PACCESS_TOKEN Token;
+
+    if (RxContext == NULL || RxContext->MajorFunction != IRP_MJ_CREATE)
+        return STATUS_INVALID_PARAMETER;
+    SecurityContext = RxContext->Create.NtCreateParameters.SecurityContext;
+    if (SecurityContext == NULL || SecurityContext->AccessState == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Token = SeQuerySubjectContextToken(&SecurityContext->AccessState->SubjectSecurityContext);
+    return SeQueryAuthenticationIdToken(Token, LogonId);
+}
+
+static NTSTATUS NTAPI
+MrxsmbCreateSrvCall(PMRX_SRV_CALL SrvCall, PMRX_SRVCALL_CALLBACK_CONTEXT CallbackContext)
+{
+    PMRXSMB_CONNECT_WORK Work;
+    PSMB2_SRVCALL SrvCtx;
+    PRX_CONTEXT RxContext;
+    NTSTATUS status;
+
+    ASSERT(NodeType(SrvCall) == RDBSS_NTC_SRVCALL);
+    ASSERT(SrvCall->pSrvCallName != NULL);
+
+    SrvCtx = RxAllocatePoolWithTag(PagedPool, sizeof(SMB2_SRVCALL), SMB2_POOL_TAG);
+    Work = RxAllocatePoolWithTag(NonPagedPool, sizeof(MRXSMB_CONNECT_WORK), SMB2_POOL_TAG);
+    if (SrvCtx == NULL || Work == NULL)
+    {
+        if (SrvCtx != NULL)
+            RxFreePool(SrvCtx);
+        if (Work != NULL)
+            RxFreePool(Work);
+        CallbackContext->Status = STATUS_INSUFFICIENT_RESOURCES;
+        CallbackContext->SrvCalldownStructure->CallBack(CallbackContext);
+        return STATUS_PENDING;
+    }
+    RtlZeroMemory(SrvCtx, sizeof(SMB2_SRVCALL));
+
+    /* '\server' (pSrvCallName, rxce.c:2477-2489) becomes 'server' */
+    status = MrxsmbCopyName(SrvCall->pSrvCallName, &SrvCtx->Server, SrvCtx->ServerBuffer, SMB2_MAX_NAME);
+    if (status == STATUS_SUCCESS)
+    {
+        /* the calldown carries the create (rxce.c:1338): its security context has the logon */
+        RxContext = CallbackContext->SrvCalldownStructure->RxContext;
+        status = MrxsmbGetCreateLogonId(RxContext, &SrvCtx->LogonId);
+        if (status != STATUS_SUCCESS)
+            status = Smb2GetLogonId(&SrvCtx->LogonId);
+    }
+    if (status != STATUS_SUCCESS)
+    {
+        RxFreePool(SrvCtx);
+        RxFreePool(Work);
+        CallbackContext->Status = status;
+        CallbackContext->SrvCalldownStructure->CallBack(CallbackContext);
+        return STATUS_PENDING;
+    }
+
+    Work->CallbackContext = CallbackContext;
+    Work->SrvCtx = SrvCtx;
+    CallbackContext->RecommunicateContext = NULL;
+    if (IoGetCurrentProcess() == RxGetRDBSSProcess())
+    {
+        MrxsmbConnectWorker(Work);
+    }
+    else
+    {
+        /* RDBSS wants the callback from one of its own threads (nfs41_driver.c:2667-2689) */
+        status = RxDispatchToWorkerThread(MrxsmbDevice, DelayedWorkQueue, MrxsmbConnectWorker, Work);
+        if (status != STATUS_SUCCESS)
+        {
+            RxFreePool(SrvCtx);
+            RxFreePool(Work);
+            CallbackContext->Status = status;
+            CallbackContext->SrvCalldownStructure->CallBack(CallbackContext);
+        }
+    }
+    /* RDBSS expects STATUS_PENDING (rxce.c:1344-1346) */
+    return STATUS_PENDING;
+}
+
+/* the winner keeps the CONNECT result as SrvCall->Context (nfs41_driver.c:2695-2716) */
+static NTSTATUS NTAPI
+MrxsmbSrvCallWinnerNotify(PMRX_SRV_CALL SrvCall, BOOLEAN ThisMinirdrIsTheWinner, PVOID RecommunicateContext)
+{
+    ASSERT(NodeType(SrvCall) == RDBSS_NTC_SRVCALL);
+    if (ThisMinirdrIsTheWinner)
+        SrvCall->Context = RecommunicateContext;
+    else if (RecommunicateContext != NULL)
+        RxFreePool(RecommunicateContext);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS NTAPI
 MrxsmbDeallocateForFcb(PMRX_FCB Fcb)
 {
@@ -72,8 +220,13 @@ MrxsmbDeallocateForFobx(PMRX_FOBX Fobx)
 static NTSTATUS NTAPI
 MrxsmbFinalizeSrvCall(PMRX_SRV_CALL SrvCall, BOOLEAN Force)
 {
-    UNREFERENCED_PARAMETER(SrvCall);
     UNREFERENCED_PARAMETER(Force);
+    ASSERT(NodeType(SrvCall) == RDBSS_NTC_SRVCALL);
+    if (SrvCall->Context != NULL)
+    {
+        RxFreePool(SrvCall->Context);
+        SrvCall->Context = NULL;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -93,47 +246,40 @@ MrxsmbFinalizeVNetRoot(PMRX_V_NET_ROOT VirtualNetRoot, PBOOLEAN Force)
     return STATUS_SUCCESS;
 }
 
+/*
+ * RDBSS calls this for every V_NET_ROOT and insists on STATUS_PENDING after the
+ * callback ran (rxce.c:1215-1258); the V_NET_ROOT takes the server's session.
+ */
 static NTSTATUS NTAPI
-MrxsmbSrvCallWinnerNotify(PMRX_SRV_CALL SrvCall, BOOLEAN ThisMinirdrIsTheWinner, PVOID RecommunicateContext)
+MrxsmbCreateVNetRoot(PMRX_CREATENETROOT_CONTEXT Context)
 {
-    UNREFERENCED_PARAMETER(SrvCall);
-    UNREFERENCED_PARAMETER(ThisMinirdrIsTheWinner);
-    UNREFERENCED_PARAMETER(RecommunicateContext);
-    return STATUS_SUCCESS;
-}
+    PMRX_V_NET_ROOT VNetRoot = (PMRX_V_NET_ROOT)Context->pVNetRoot;
+    PMRX_NET_ROOT NetRoot = VNetRoot->pNetRoot;
+    PMRX_SRV_CALL SrvCall = NetRoot->pSrvCall;
+    MrxsmbGetVNetRoot(VNetRoot, VNetCtx);
+    MrxsmbGetSrvCall(SrvCall, SrvCtx);
+    NTSTATUS status = STATUS_SUCCESS;
 
-/* no SMB yet: answer every server with STATUS_NOT_IMPLEMENTED so MUP moves on */
-static VOID NTAPI
-MrxsmbCreateSrvCallWorker(PVOID Context)
-{
-    PMRX_SRVCALL_CALLBACK_CONTEXT CallbackContext = Context;
-
-    CallbackContext->Status = STATUS_NOT_IMPLEMENTED;
-    CallbackContext->SrvCalldownStructure->CallBack(CallbackContext);
-}
-
-static NTSTATUS NTAPI
-MrxsmbCreateSrvCall(PMRX_SRV_CALL SrvCall, PMRX_SRVCALL_CALLBACK_CONTEXT CallbackContext)
-{
-    NTSTATUS status;
-
-    UNREFERENCED_PARAMETER(SrvCall);
-    if (IoGetCurrentProcess() == RxGetRDBSSProcess())
-    {
-        MrxsmbCreateSrvCallWorker(CallbackContext);
-    }
+    ASSERT(NodeType(NetRoot) == RDBSS_NTC_NETROOT);
+    ASSERT(NodeType(SrvCall) == RDBSS_NTC_SRVCALL);
+    if (NetRoot->Type != NET_ROOT_DISK && NetRoot->Type != NET_ROOT_WILD)
+        status = STATUS_NOT_SUPPORTED;
+    else if (SrvCtx == NULL || SrvCtx->Session == 0)
+        status = STATUS_CONNECTION_DISCONNECTED;
     else
-    {
-        /* RDBSS wants the callback from one of its own threads (nfs41_driver.c:2667-2689) */
-        status = RxDispatchToWorkerThread(MrxsmbDevice, DelayedWorkQueue, MrxsmbCreateSrvCallWorker, CallbackContext);
-        if (status != STATUS_SUCCESS)
-        {
-            CallbackContext->Status = status;
-            CallbackContext->SrvCalldownStructure->CallBack(CallbackContext);
-        }
-    }
-    /* RDBSS expects STATUS_PENDING (rxce.c:1344-1346) */
+        VNetCtx->Session = SrvCtx->Session;
+
+    Context->VirtualNetRootStatus = status;
+    Context->NetRootStatus = status;
+    Context->Callback(Context);
     return STATUS_PENDING;
+}
+
+static NTSTATUS NTAPI
+MrxsmbCleanupFobx(PRX_CONTEXT RxContext)
+{
+    UNREFERENCED_PARAMETER(RxContext);
+    return STATUS_SUCCESS;
 }
 
 /* design section 2.2: '\\share' out of [\;X:<id>][\][\]server[\share[\path]] */
@@ -211,13 +357,13 @@ MrxsmbInitDispatch(VOID)
     MrxsmbDispatch.NodeTypeCode = RDBSS_NTC_MINIRDR_DISPATCH;
     MrxsmbDispatch.NodeByteSize = sizeof(MINIRDR_DISPATCH);
 
-    /* no NET_ROOT, V_NET_ROOT, FCB or FOBX extensions until the session table arrives */
-    MrxsmbDispatch.MRxFlags = 0;
-    MrxsmbDispatch.MRxSrvCallSize = 0;
+    /* the extensions the open path keeps: the V_NET_ROOT session, the SRV_OPEN handle */
+    MrxsmbDispatch.MRxFlags = RDBSS_MANAGE_V_NET_ROOT_EXTENSION | RDBSS_MANAGE_SRV_OPEN_EXTENSION;
+    MrxsmbDispatch.MRxSrvCallSize = 0;   /* the CONNECT result is SrvCall->Context (nfs41_driver.c:6928) */
     MrxsmbDispatch.MRxNetRootSize = 0;
-    MrxsmbDispatch.MRxVNetRootSize = 0;
+    MrxsmbDispatch.MRxVNetRootSize = sizeof(SMB2_V_NET_ROOT);
     MrxsmbDispatch.MRxFcbSize = 0;
-    MrxsmbDispatch.MRxSrvOpenSize = 0;
+    MrxsmbDispatch.MRxSrvOpenSize = sizeof(SMB2_SRV_OPEN);
     MrxsmbDispatch.MRxFobxSize = 0;
 
     /* start/stop and the control device */
@@ -234,18 +380,23 @@ MrxsmbInitDispatch(VOID)
     MrxsmbDispatch.MRxFinalizeVNetRoot = MrxsmbFinalizeVNetRoot;
     MrxsmbDispatch.MRxDeallocateForFcb = MrxsmbDeallocateForFcb;
     MrxsmbDispatch.MRxDeallocateForFobx = MrxsmbDeallocateForFobx;
+    /* RDBSS asserts on anything but STATUS_PENDING here (rxce.c:1215-1258) */
+    MrxsmbDispatch.MRxCreateVNetRoot = MrxsmbCreateVNetRoot;
 
-    /* everything a create would reach answers STATUS_NOT_IMPLEMENTED */
-    MrxsmbDispatch.MRxCreate = MrxsmbUnimplemented;
+    /* the read path of this round: CREATE, CLOSE, READ and QUERY_INFO through the channel (ops.c) */
+    MrxsmbDispatch.MRxCreate = MrxsmbCreate;
+    MrxsmbDispatch.MRxCleanupFobx = MrxsmbCleanupFobx;
+    MrxsmbDispatch.MRxCloseSrvOpen = MrxsmbCloseSrvOpen;
+    MrxsmbDispatch.MRxQueryFileInfo = MrxsmbQueryFileInfo;
+    MrxsmbDispatch.MRxQueryDirectory = MrxsmbQueryDirectory;
+    MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_READ] = MrxsmbRead;
+
+    /* everything else a create or an I/O could reach answers STATUS_NOT_IMPLEMENTED */
     MrxsmbDispatch.MRxCollapseOpen = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxShouldTryToCollapseThisOpen = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxFlush = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxZeroExtend = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxTruncate = MrxsmbUnimplemented;
-    MrxsmbDispatch.MRxCleanupFobx = MrxsmbUnimplemented;
-    MrxsmbDispatch.MRxCloseSrvOpen = MrxsmbUnimplemented;
-    MrxsmbDispatch.MRxQueryDirectory = MrxsmbUnimplemented;
-    MrxsmbDispatch.MRxQueryFileInfo = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxSetFileInfo = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxSetFileInfoAtCleanup = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxQueryEaInfo = MrxsmbUnimplemented;
@@ -257,7 +408,8 @@ MrxsmbInitDispatch(VOID)
     MrxsmbDispatch.MRxQueryVolumeInfo = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxSetVolumeInfo = MrxsmbUnimplemented;
     for (i = 0; i <= LOWIO_OP_MAXIMUM; i++)
-        MrxsmbDispatch.MRxLowIOSubmit[i] = MrxsmbUnimplemented;
+        if (MrxsmbDispatch.MRxLowIOSubmit[i] == NULL)
+            MrxsmbDispatch.MRxLowIOSubmit[i] = MrxsmbUnimplemented;
 
     /* the rest stays NULL: every caller is a guarded MINIRDR_CALL (rxcontx.h:389-395) */
 }

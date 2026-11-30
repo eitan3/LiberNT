@@ -91,7 +91,7 @@ typedef struct _SMB2_CANCEL_REQUEST {
 
 typedef enum _SMB2_OPCODE {
     SMB2_OP_ECHO = 0,          /* test: the engine sends the data back */
-    SMB2_OP_CONNECT = 1,       /* reserved: the session handshake (design section 8) */
+    SMB2_OP_CONNECT = 1,       /* MRxCreateSrvCall: the session for (server, LUID), design section 8 */
     SMB2_OP_CREATE = 2,
     SMB2_OP_CLOSE = 3,
     SMB2_OP_READ = 4,
@@ -187,6 +187,30 @@ typedef struct _SMB2_COMPLETION {
     ULONG Reserved2;
 } SMB2_COMPLETION, *PSMB2_COMPLETION;
 
+/* the data of a CONNECT completion (design section 8): the engine's session */
+typedef struct _SMB2_CONNECT_RESULT {
+    ULONGLONG Session;     /* the engine session for (server, logon LUID); never 0 */
+    ULONG ShareCapabilities; /* SMB2 share capabilities of the server's negotiate, informational */
+    ULONG MaxReadSize;     /* bytes the server accepts in one READ */
+} SMB2_CONNECT_RESULT, *PSMB2_CONNECT_RESULT;
+
+/* the data of a CREATE completion: what the driver puts into the FCB and the SRV_OPEN */
+typedef struct _SMB2_CREATE_RESULT {
+    ULONGLONG Session;     /* the engine session the handle belongs to */
+    ULONGLONG Handle;      /* the engine open handle; never 0 on success */
+    ULONG CreateAction;    /* FILE_OPENED, FILE_CREATED, FILE_OVERWRITTEN, FILE_SUPERSEDED */
+    ULONG FileAttributes;  /* FILE_ATTRIBUTE_* as the server reports them */
+    LARGE_INTEGER CreationTime;
+    LARGE_INTEGER LastAccessTime;
+    LARGE_INTEGER LastWriteTime;
+    LARGE_INTEGER ChangeTime;   /* all four in NT FILETIME (100 ns since 1601) */
+    LARGE_INTEGER AllocationSize;
+    LARGE_INTEGER EndOfFile;
+    UCHAR FileId[16];      /* SMB2 file id, opaque to the driver (kept for diagnostics) */
+    UCHAR IsDirectory;     /* 1 when the server opened a directory */
+    UCHAR Reserved[15];
+} SMB2_CREATE_RESULT, *PSMB2_CREATE_RESULT;
+
 #pragma pack(pop)
 
 #define SMB2_RDR_MAX_RECORD  (sizeof(SMB2_UPCALL_HEADER) + sizeof(SMB2_UPCALL_PARAMS) + SMB2_RDR_MAX_DATA)
@@ -241,12 +265,72 @@ typedef struct _SMB2_DEVICE_EXTENSION {
     PSMB2_DEVICE_EXTENSION pExt = (PSMB2_DEVICE_EXTENSION) \
     ((PBYTE)(RxContext)->RxDeviceObject + sizeof(RDBSS_DEVICE_OBJECT))
 
+#define MrxsmbGetDeviceExtensionOf(DeviceObject, pExt) \
+    PSMB2_DEVICE_EXTENSION pExt = (PSMB2_DEVICE_EXTENSION) \
+    ((PBYTE)(DeviceObject) + sizeof(RDBSS_DEVICE_OBJECT))
+
+/* the longest server or share name the driver keeps (UTF-16, no separator) */
+#define SMB2_MAX_NAME           255
+
+/* what MRxCreateSrvCall keeps per server (SrvCall->Context): the CONNECT result */
+typedef struct _SMB2_SRVCALL {
+    LUID LogonId;                 /* the logon the session was built for */
+    ULONGLONG Session;            /* the engine session handle, 0 until CONNECT completed */
+    UNICODE_STRING Server;        /* UTF-16, separators dropped, not terminated */
+    WCHAR ServerBuffer[SMB2_MAX_NAME];
+} SMB2_SRVCALL, *PSMB2_SRVCALL;
+
+/* what each V_NET_ROOT keeps (MRxVNetRootSize): the session its opens use */
+typedef struct _SMB2_V_NET_ROOT {
+    ULONGLONG Session;            /* copied from the SRVCALL at construction */
+} SMB2_V_NET_ROOT, *PSMB2_V_NET_ROOT;
+
+/* what each SRV_OPEN keeps (MRxSrvOpenSize): the engine open handle */
+typedef struct _SMB2_SRV_OPEN {
+    ULONGLONG Session;
+    ULONGLONG Handle;             /* 0 once CLOSE went through */
+    UCHAR IsDirectory;
+} SMB2_SRV_OPEN, *PSMB2_SRV_OPEN;
+
+/* one upcall raised from a mini-redirector callback: channel.c builds the record */
+typedef struct _SMB2_UPCALL_REQUEST {
+    ULONG Opcode;                 /* SMB2_OP_* (not ECHO, not CANCEL) */
+    const LUID *LogonId;          /* the logon the operation is for; NULL = the calling thread's */
+    ULONGLONG Session;            /* Header.Session */
+    ULONGLONG Handle;             /* Header.Handle */
+    PCUNICODE_STRING Server;      /* optional, UTF-16 without separators */
+    PCUNICODE_STRING Share;       /* optional, UTF-16 without separators */
+    PCUNICODE_STRING Path;        /* optional, relative to the share, no leading separator */
+    const VOID *Params;           /* the opcode's parameters, at most sizeof(SMB2_UPCALL_PARAMS) */
+    ULONG ParamsLength;
+    const VOID *Data;             /* initial data, optional */
+    ULONG DataLength;
+    ULONG DataCapacity;           /* bytes the completion may copy back */
+    ULONG TimeoutMs;              /* 0 = SMB2_RDR_BUDGET_MS */
+} SMB2_UPCALL_REQUEST, *PSMB2_UPCALL_REQUEST;
+
+#define MrxsmbGetSrvCall(SrvCall, pSrv) PSMB2_SRVCALL pSrv = (PSMB2_SRVCALL)((SrvCall)->Context)
+#define MrxsmbGetVNetRoot(VNetRoot, pVNet) PSMB2_V_NET_ROOT pVNet = (PSMB2_V_NET_ROOT)((VNetRoot)->Context)
+#define MrxsmbGetSrvOpen(SrvOpen, pOpen) PSMB2_SRV_OPEN pOpen = (PSMB2_SRV_OPEN)((SrvOpen)->Context)
+
 extern PRDBSS_DEVICE_OBJECT MrxsmbDevice;
 
 /* channel.c */
+#define SMB2_POOL_TAG 0x32626D73UL /* 'smb2' */
+
 NTSTATUS Smb2ChannelInitialize(PSMB2_CHANNEL Channel);
-NTSTATUS NTAPI MrxsmbDeviceControl(PRX_CONTEXT RxContext);
+NTSTATUS Smb2GetLogonId(PLUID LogonId);NTSTATUS NTAPI MrxsmbDeviceControl(PRX_CONTEXT RxContext);
 VOID Smb2ChannelEngineGone(PSMB2_CHANNEL Channel);
+NTSTATUS Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
+                           PVOID Output, ULONG OutputSize, PULONG OutputLength);
+
+/* ops.c */
+NTSTATUS MrxsmbCopyName(PCUNICODE_STRING Name, PUNICODE_STRING Copy, PWCH Buffer, ULONG BufferChars);
+NTSTATUS NTAPI MrxsmbCreate(PRX_CONTEXT RxContext);
+NTSTATUS NTAPI MrxsmbCloseSrvOpen(PRX_CONTEXT RxContext);
+NTSTATUS NTAPI MrxsmbRead(PRX_CONTEXT RxContext);
+NTSTATUS NTAPI MrxsmbQueryFileInfo(PRX_CONTEXT RxContext);
+NTSTATUS NTAPI MrxsmbQueryDirectory(PRX_CONTEXT RxContext);
 
 #endif /* MRXSMB_KERNEL */
 
