@@ -14,6 +14,7 @@
 #include <dxgi1_2.h>
 #include <d3dkmthk.h>
 #include <d3dcompiler.h>
+#include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -37,6 +38,7 @@ extern "C" {
 #include "presenttrace.h"
 #include "dxsurface.h"
 #include "framebuttons.h"
+#include "libermaterial.h"
 }
 #include <dwmoverlay.h>
 
@@ -134,6 +136,7 @@ struct Constants
     FLOAT FrameKey[4], FrameClient[4], FrameButtons[4], SourceOrigin[4];
     FLOAT Taps[33][4];
     FLOAT SourceScale[4];
+    FLOAT MicaTint[4], MicaParams[4];
 };
 
 struct ConstantBuffer
@@ -142,7 +145,7 @@ struct ConstantBuffer
     ConstantBuffer *Next;
 };
 
-enum Shader { Solid, Copy, Window, Filter, Shadow, BlurCopy, PointerSprite, ShaderCount };
+enum Shader { Solid, Copy, Window, Filter, Shadow, BlurCopy, PointerSprite, FrameEdge, ShaderCount };
 
 /* Disjoint rectangles repaired separately, so distant damage does not
  * redraw everything between it. */
@@ -203,7 +206,8 @@ struct Compositor
     /* ClientCopies fences the copies Begin makes of new client publications.
      * A copy made after that fence cannot be released early. */
     BOOL CopyingClients, ClientCopiesFenced, ClientCopiesUnfenced;
-    Texture Canvas, Backdrop, PointerImage, PointerInvert, Hud;
+    Texture Canvas, Backdrop, Mica, PointerImage, PointerInvert, Hud;
+    BOOL MicaValid;
     ID3D11Texture2D *BackBuffer, *Mirror;
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
     ClientSource ClientSources[DWM_MAX_WINDOWS * 2];
@@ -646,7 +650,7 @@ BOOL CreateShaders()
     CompileProc Compile = (CompileProc)GetProcAddress(State.Compiler, "D3DCompile");
     if (Compile == NULL)
         return FALSE;
-    const char *Entries[] = {"QuadVS", "SolidPS", "CopyPS", "WindowPS", "FilterPS", "ShadowPS", "BlurCopyPS", "PointerPS"};
+    const char *Entries[] = {"QuadVS", "SolidPS", "CopyPS", "WindowPS", "FilterPS", "ShadowPS", "BlurCopyPS", "PointerPS", "EdgePS"};
     for (ULONG Index = 0; Index < ARRAYSIZE(Entries); ++Index)
     {
         ID3DBlob *Bytecode = NULL, *Errors = NULL;
@@ -1717,6 +1721,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         return FALSE;
     BOOL Glass = !State.Software && Window->BackdropType == DWM_BACKDROP_TRANSIENT && Window->BackdropRegion != 0 &&
         Window->BackdropOpacity < 255 && (!Client || Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW);
+    DWM_LIBER_MICA MicaInfo = {};
+    BOOL Mica = State.MicaValid && (!Client || Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW) &&
+        DwmLiberWindowMica(Window, &MicaInfo);
     RECT Capture = {};
     BlurTarget *Blur = NULL;
     if (Glass)
@@ -1773,10 +1780,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         ULONG Key = DwmFrameKey(Window);
         RECTL ButtonBounds;
 
-        Data.FrameKey[0] = ((Key >> 16) & 0xFFu) / 255.0f;
-        Data.FrameKey[1] = ((Key >> 8) & 0xFFu) / 255.0f;
-        Data.FrameKey[2] = (Key & 0xFFu) / 255.0f;
-        Data.FrameKey[3] = 1.0f;
+        SetColor(Data.FrameKey, RGB(Key >> 16, Key >> 8, Key));
         Buttons = FrameButtonsView(Window, Key, &ButtonBounds);
         if (Buttons != NULL)
         {
@@ -1792,10 +1796,23 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     Data.CaptureRect[3] = (FLOAT)(Capture.bottom - Capture.top);
     if (Blur != NULL)
         SetSampleExtent(Data, Blur->Result, Blur->Width, Blur->Height);
+    if (Mica)
+    {
+        assert(!Glass && State.Mica.View != NULL);
+        Data.CaptureRect[2] = (FLOAT)State.Width;
+        Data.CaptureRect[3] = (FLOAT)State.Height;
+        SetSampleExtent(Data, State.Mica, State.Width, State.Height);
+        Data.MicaTint[0] = ((MicaInfo.Tint >> 16) & 0xFFu) / 255.0f;
+        Data.MicaTint[1] = ((MicaInfo.Tint >> 8) & 0xFFu) / 255.0f;
+        Data.MicaTint[2] = (MicaInfo.Tint & 0xFFu) / 255.0f;
+        Data.MicaTint[3] = MicaInfo.Alpha / 255.0f;
+        Data.MicaParams[0] = 1.0f;
+        Data.MicaParams[1] = MicaInfo.Saturation / 256.0f;
+    }
     SetColor(Data.Brush, Window->BackdropColor);
     SetColor(Data.Colorization, Window->BackdropColorization);
     SetColor(Data.ColorKey, Window->ColorKey);
-    Data.Flags[0] = (FLOAT)Glass;
+    Data.Flags[0] = (FLOAT)(Glass || Mica);
     Data.Flags[1] = Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW;
     BOOL Premultiplied = !!(Window->LayerFlags & DWM_WINDOW_PREMULTIPLIED_ALPHA) ||
         (Client && !!(Window->LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA));
@@ -1806,13 +1823,13 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     Data.Extra[3] = (FLOAT)Premultiplied;
     BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Premultiplied;
     /* An opaque layer without glass or colour key is its source unchanged. */
-    Shader Program = !Blend && !Glass && !Frame && Data.Flags[3] == 0 ? Copy : Shader::Window;
+    Shader Program = !Blend && !Glass && !Mica && !Frame && Data.Flags[3] == 0 ? Copy : Shader::Window;
     return Draw(State.Canvas,
                 Program,
                 ClipDraw(Bounds),
                 Data,
                 Image->View,
-                Blur ? Blur->Result.View : NULL,
+                Blur ? Blur->Result.View : Mica ? State.Mica.View : NULL,
                 Blend,
                 Premultiplied,
                 Buttons);
@@ -1956,6 +1973,8 @@ DwmD3dShutdown(void)
     for (ULONG Index = 0; Index < ARRAYSIZE(State.FrameAtlases); ++Index)
         State.FrameAtlases[Index].Image.Reset();
     State.Backdrop.Reset();
+    State.Mica.Reset();
+    State.MicaValid = FALSE;
     State.Canvas.Reset();
     State.PointerImage.Reset();
     State.PointerInvert.Reset();
@@ -2022,6 +2041,8 @@ DwmD3dResize(LONG Width, LONG Height)
     for (ULONG Index = 0; Index < ARRAYSIZE(State.FrameAtlases); ++Index)
         State.FrameAtlases[Index].Image.Reset();
     State.Backdrop.Reset();
+    State.Mica.Reset();
+    State.MicaValid = FALSE;
     State.Canvas.Reset();
     State.PointerImage.Reset();
     State.PointerInvert.Reset();
@@ -2411,7 +2432,7 @@ SelectOccluder(void)
 }
 
 BOOL
-DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdrop,
+DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPixels, BOOL RefreshBackdrop,
             const RECT *Damage, ULONG DamageCount)
 {
     if (!State.Active || !FinishGpuReads())
@@ -2494,6 +2515,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
     SetColor(Data.Brush, BackdropColor);
     if (!Draw(State.Canvas, Solid, State.Draw, Data))
         return FALSE;
+    State.MicaValid = FALSE;
     if (BackdropPixels == NULL)
         return TRUE;
     if (State.Backdrop.Resource == NULL)
@@ -2513,7 +2535,24 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
         if (!Success)
             return FALSE;
     }
-    Data.SourceSize[2] = 1;
+    if (MicaPixels != NULL && (State.Mica.Resource == NULL || RefreshBackdrop))
+    {
+        DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_CPU_UPLOAD);
+        BOOL Success;
+        if (State.Mica.Resource == NULL)
+        {
+            Success = CreateTexture(State.Mica, State.Width, State.Height, FALSE, MicaPixels, State.Width * 4);
+        }
+        else
+        {
+            State.Context->UpdateSubresource(State.Mica.Resource, 0, NULL, MicaPixels, State.Width * 4, 0);
+            Success = Result(State.Device->GetDeviceRemovedReason(), "Mica update");
+        }
+        DptEnd(&g_DwmPresentTrace, Trace, Success, Success ? (ULONGLONG)State.Width * State.Height * sizeof(ULONG) : 0);
+        if (!Success)
+            return FALSE;
+    }
+    State.MicaValid = MicaPixels != NULL && State.Mica.View != NULL;
     return Draw(State.Canvas, Copy, State.Draw, Data, State.Backdrop.View);
 }
 
@@ -2581,7 +2620,8 @@ WindowBlurRect(const DWM_WIN *Window, const RECTL *Region, LONG OriginX, LONG Or
 }
 
 BOOL
-DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles, LONG OriginX, LONG OriginY, ULONG Radius)
+DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles, LONG OriginX, LONG OriginY, ULONG Radius,
+                 FLOAT Saturation)
 {
     if (!(Window->BlurFlags & DWM_BLUR_ENABLE) || State.Software)
         return TRUE;
@@ -2615,11 +2655,24 @@ DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles, LONG OriginX, L
     SetRectangle(Data, Capture.left, Capture.top, Capture.right, Capture.bottom);
     Data.SourceSize[2] = Alpha;
     SetSampleExtent(Data, Blur->Result, Blur->Width, Blur->Height);
+    Data.Filter[3] = Saturation != 1.0f ? Saturation : 0.0f;
+    DWM_GPU_WINDOW_GEOMETRY Geometry;
+    BOOL Fade = (Window->LiberMaterial & DWM_LIBER_MATERIAL_FADE) != 0;
+    BOOL Rounded = (Window->CornerRadius != 0 || Fade) && DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry);
+    if (Rounded)
+    {
+        Data.Extra[3] = Fade ? 1.0f : 0.0f;
+        Data.ClientRect[0] = (FLOAT)Geometry.Left;
+        Data.ClientRect[1] = (FLOAT)Geometry.Top;
+        Data.ClientRect[2] = (FLOAT)(Geometry.Left + Geometry.Width);
+        Data.ClientRect[3] = (FLOAT)(Geometry.Top + Geometry.Height);
+        Data.Extra[2] = (FLOAT)Window->CornerRadius * Geometry.Width / max(Window->cx, 1);
+    }
     for (ULONG Index = 0; Index < Count; ++Index)
     {
         RECT Part;
         if (WindowBlurRect(Window, &Rectangles[Index], OriginX, OriginY, Part) &&
-            !Draw(State.Canvas, BlurCopy, ClipDraw(Part), Data, Blur->Result.View, NULL, Alpha < 1))
+            !Draw(State.Canvas, BlurCopy, ClipDraw(Part), Data, Blur->Result.View, NULL, Alpha < 1 || Rounded))
             return FALSE;
     }
     return TRUE;
@@ -2627,10 +2680,10 @@ DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles, LONG OriginX, L
 
 BOOL
 DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height,
-              LONG Offset, LONG WideExtent, LONG Radius, BOOL Active, ULONG WideOpacity,
-              ULONG TightOpacity, ULONG WindowAlpha)
+              const DWM_GPU_SHADOW *Params, LONG Radius, ULONG WindowAlpha)
 {
-    if (!State.Active || Bounds == NULL || Width <= 0 || Height <= 0 || WideExtent <= 0)
+    if (!State.Active || Bounds == NULL || Params == NULL || Width <= 0 || Height <= 0 ||
+        !(Params->WideSigma > 0.0f) || !(Params->TightSigma > 0.0f))
         return FALSE;
     if (State.Software || WindowAlpha == 0 || !DrawIntersects(*Bounds))
         return TRUE;
@@ -2640,13 +2693,14 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
     Data.SourceSize[1] = (FLOAT)Height;
     Data.CaptureRect[0] = (FLOAT)X;
     Data.CaptureRect[1] = (FLOAT)Y;
-    Data.Shadow[0] = WideExtent / 3.0f;
-    Data.Shadow[1] = WideExtent * (Active ? 2.0f : 1.0f) / 9.0f;
-    Data.Shadow[2] = (FLOAT)WideOpacity;
-    Data.Shadow[3] = (FLOAT)TightOpacity;
+    Data.Shadow[0] = Params->WideSigma;
+    Data.Shadow[1] = Params->TightSigma;
+    Data.Shadow[2] = (FLOAT)Params->WideOpacity;
+    Data.Shadow[3] = (FLOAT)Params->TightOpacity;
     Data.Extra[0] = (FLOAT)Radius;
-    Data.Extra[1] = (FLOAT)Offset;
+    Data.Extra[1] = (FLOAT)Params->WideOffset;
     Data.Extra[2] = (FLOAT)WindowAlpha;
+    Data.Extra[3] = (FLOAT)Params->TightOffset;
     LONG L = (LONG)max(Bounds->left, min(Bounds->right, X));
     LONG T = (LONG)max(Bounds->top, min(Bounds->bottom, Y));
     LONG R = (LONG)max(Bounds->left, min(Bounds->right, X + Width));
@@ -2667,6 +2721,30 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
             return FALSE;
     }
     return TRUE;
+}
+
+BOOL
+DwmD3dFrameEdge(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height,
+                LONG Radius, ULONG Color, BOOL Bevel, ULONG WindowAlpha)
+{
+    if (!State.Active || Bounds == NULL || Width <= 0 || Height <= 0 || Radius < 0)
+        return FALSE;
+    if ((Color >> 24) == 0 || WindowAlpha == 0 || !DrawIntersects(*Bounds))
+        return TRUE;
+    Constants Data = {};
+    Data.SourceSize[0] = (FLOAT)Width;
+    Data.SourceSize[1] = (FLOAT)Height;
+    Data.CaptureRect[0] = (FLOAT)X;
+    Data.CaptureRect[1] = (FLOAT)Y;
+    Data.Brush[0] = ((Color >> 16) & 0xFFu) / 255.0f;
+    Data.Brush[1] = ((Color >> 8) & 0xFFu) / 255.0f;
+    Data.Brush[2] = (Color & 0xFFu) / 255.0f;
+    Data.Brush[3] = 1.0f;
+    Data.Extra[0] = (FLOAT)Radius;
+    Data.Extra[1] = (FLOAT)((Color >> 24) * WindowAlpha);
+    Data.Extra[2] = Bevel ? 1.0f : 0.0f;
+    SetRectangle(Data, Bounds->left, Bounds->top, Bounds->right, Bounds->bottom);
+    return Draw(State.Canvas, FrameEdge, ClipDraw(*Bounds), Data, NULL, NULL, TRUE);
 }
 
 void
@@ -2743,7 +2821,7 @@ DwmD3dSetPointerImage(LONG Width, LONG Height, const ULONG *Image, const ULONG *
 
 /* FIXME: the copy has no overlay plane, and it assumes the canvas origin is the device's. */
 BOOL
-DwmD3dMirrorCanvas(HDC Screen)
+DwmD3dMirrorCanvas(HDC Screen, ULONG ReadRequest)
 {
     if (!State.Active || State.Canvas.Resource == NULL)
         return FALSE;
@@ -2771,7 +2849,7 @@ DwmD3dMirrorCanvas(HDC Screen)
         Frame->Width = (ULONG)State.Width;
         Frame->Height = (ULONG)State.Height;
         Frame->Pitch = RowBytes;
-        Frame->Reserved = 0;
+        Frame->ReadRequest = ReadRequest;
         for (LONG Row = 0; Row < State.Height; ++Row)
             memcpy((BYTE *)(Frame + 1) + (ULONG)Row * RowBytes, (const BYTE *)Mapped.pData + (SIZE_T)Row * Mapped.RowPitch, RowBytes);
         Done = ExtEscape(Screen, DWM_ESCAPE_MIRROR_FRAME, (int)Bytes, (LPCSTR)Frame, 0, NULL) > 0;

@@ -601,6 +601,10 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
             {
                 EnumWindows(ThemeNotifyProcessColorScheme, 0);
             }
+            else if (lParam && !lstrcmpiW((LPCWSTR)lParam, L"LiberExperience") && ThemeReloadLiber())
+            {
+                EnumWindows(ThemeNotifyProcessColorScheme, 0);
+            }
             break;
         case WM_CREATE:
         case WM_STYLECHANGED:

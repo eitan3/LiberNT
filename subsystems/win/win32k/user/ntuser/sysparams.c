@@ -20,6 +20,7 @@ SPIVALUES gspv;
 BOOL gbSpiInitialized = FALSE;
 BOOL g_PaintDesktopVersion = FALSE;
 BOOL g_bWindowSnapEnabled = TRUE;
+BOOL g_bLiberExperience = FALSE;
 
 static const WCHAR* KEY_MOUSE = L"Control Panel\\Mouse";
 static const WCHAR* VAL_MOUSE1 = L"MouseThreshold1";
@@ -636,6 +637,7 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.animationinfo.iMinAnimate = !!SpiLoadInt(KEY_METRIC, VAL_MINANIMATE, TRUE);
 
     g_bWindowSnapEnabled = SpiLoadInt(KEY_DESKTOP, VAL_SNAP_ENABLED, TRUE);
+    g_bLiberExperience = SpiLoadDWord(L"Software\\LiberNT\\Shell\\Design", L"Experience", 0) == 1;
     gspv.bDockMoving = SpiLoadInt(KEY_DESKTOP, VAL_SNAP_DOCKMOVING, TRUE);
 
     /* Make sure we don't use broken values */
@@ -815,6 +817,42 @@ SpiGet(PVOID pvParam, PVOID pvData, ULONG cbSize, FLONG fl)
     if (!SpiCallerMayRead(fl))
         return 0;
     return SpiMemCopy(pvParam, pvData, cbSize, fl & SPIF_PROTECT);
+}
+
+static
+UINT_PTR
+SpiGetWallpaper(PVOID pvParam, UINT cchBuffer, FLONG fl)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    SIZE_T cchCopy;
+
+    if (!SpiCallerMayRead(fl))
+        return 0;
+    if (cchBuffer == 0 || cchBuffer > MAXULONG / sizeof(WCHAR))
+        return 0;
+
+    ASSERT(gspv.ustrWallpaper.Length < sizeof(gspv.awcWallpaper));
+    cchCopy = min((SIZE_T)cchBuffer - 1, gspv.ustrWallpaper.Length / sizeof(WCHAR));
+    ASSERT(cchCopy < cchBuffer);
+    _SEH2_TRY
+    {
+        if (fl & SPIF_PROTECT)
+            ProbeForWrite(pvParam, cchBuffer * sizeof(WCHAR), sizeof(UCHAR));
+        RtlCopyMemory(pvParam, gspv.awcWallpaper, cchCopy * sizeof(WCHAR));
+        RtlZeroMemory((PWCHAR)pvParam + cchCopy, (cchBuffer - cchCopy) * sizeof(WCHAR));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+    {
+        SetLastNtError(Status);
+        return 0;
+    }
+    return 1;
 }
 
 static
@@ -1394,14 +1432,17 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiSetInt(&gspv.uiGridGranularity, uiParam, KEY_DESKTOP, VAL_GRID, fl);
 
         case SPI_GETDESKWALLPAPER:
-            uiParam = min(uiParam, gspv.ustrWallpaper.Length + 1UL);
-            return SpiGet(pvParam, gspv.awcWallpaper, uiParam, fl);
+            return SpiGetWallpaper(pvParam, uiParam, fl);
 
         case SPI_SETDESKWALLPAPER:
             return SpiSetWallpaper(pvParam, fl, NULL);
 
         case SPI_ROS_SETDESKWALLPAPERBITMAP:
             return SpiSetWallpaper(pvParam, fl, LongToHandle((LONG)uiParam));
+
+        case SPI_LIBER_SETEXPERIENCE:
+            return SpiSetDWord(&g_bLiberExperience, uiParam == 1, L"Software\\LiberNT\\Shell\\Design", L"Experience",
+                               fl);
 
         case SPI_SETDESKPATTERN:
             ERR("SPI_SETDESKPATTERN is unimplemented\n");
@@ -2513,10 +2554,6 @@ SpiGetSetProbeBuffer(UINT uiAction, UINT uiParam, PVOID pvParam)
 
         case SPI_GETMOUSE:
             cbSize = 3 * sizeof(INT);
-            break;
-
-        case SPI_GETDESKWALLPAPER:
-            cbSize = min(uiParam, gspv.ustrWallpaper.Length + 1UL);
             break;
 
         case SPI_GETICONTITLELOGFONT:

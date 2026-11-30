@@ -9,6 +9,7 @@
 #include <ntstatus.h>
 #define WIN32_NO_STATUS
 #include <windows.h>
+#include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <libernt/dwmcore.h>
@@ -24,6 +25,7 @@
 #include "animation.h"
 #include "presenttrace.h"
 #include "settings.h"
+#include "libermaterial.h"
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 static void DwmLog(const char *s) { OutputDebugStringA(s); }
@@ -49,12 +51,6 @@ typedef struct _DWM_SURFACE
 #define DWM_VIEW_CACHE_SIZE (DWM_MAX_WINDOWS * 2)
 static DWM_SURFACE g_views[DWM_VIEW_CACHE_SIZE];
 static ULONG g_frameSeq;
-
-static BOOL
-DwmWindowHasBase(const DWM_WIN *Window)
-{
-    return Window->Generation != 0 && Window->BaseUpdateId != 0;
-}
 
 static void
 DwmDropView(DWM_SURFACE *v)
@@ -222,9 +218,33 @@ static LONG g_shadowMarginRight;
 static LONG g_shadowMarginBottom;
 static LONG g_shadowActiveOffset;
 static LONG g_shadowInactiveOffset;
+static LONG g_shadowWideExtent;
+static BOOL g_shadowLiber;
 static DWM_SHADOW_KERNEL g_shadowWide;
 static DWM_SHADOW_KERNEL g_shadowActiveTight;
 static DWM_SHADOW_KERNEL g_shadowInactiveTight;
+static DWM_SHADOW_KERNEL g_shadowLiberKernels[2][2];
+
+typedef struct _DWM_MICA_CACHE
+{
+    ULONG *Bits;
+    float *Scratch;
+    SIZE_T ScratchCount;
+    LONG Width;
+    LONG Height;
+    BOOL Valid;
+} DWM_MICA_CACHE;
+
+static DWM_MICA_CACHE g_mica;
+static DWM_LIBER_TINT_SOURCE g_micaSource = { DWM_LIBER_TINT_HUE, 0.0 };
+
+static const ULONG *
+DwmMicaBits(void)
+{
+    assert(!g_mica.Valid || (g_mica.Bits != NULL && g_mica.Width == g_W && g_mica.Height == g_H));
+    return g_mica.Valid && g_mica.Width == g_W && g_mica.Height == g_H ? g_mica.Bits : NULL;
+}
+
 static ULONG *g_shadowCoverWide;
 static ULONG *g_shadowCoverTight;
 static LONG g_shadowCoverWidth;
@@ -310,19 +330,72 @@ DwmShadowBuildKernel(DWM_SHADOW_KERNEL *Kernel, LONG Support, double Sigma)
     return TRUE;
 }
 
+static void
+DwmShadowSetMargins(void)
+{
+    LONG dpi = g_shadowDpi > 0 ? g_shadowDpi : 96;
+    RECT Liber;
+
+    g_shadowMarginLeft = g_shadowWideExtent;
+    g_shadowMarginTop = MulDiv(DWM_SHADOW_TOP_MARGIN_96, dpi, 96);
+    g_shadowMarginRight = g_shadowWideExtent;
+    g_shadowMarginBottom = max(g_shadowWideExtent, MulDiv(DWM_SHADOW_BOTTOM_MARGIN_96, dpi, 96));
+    if (!g_shadowLiber)
+        return;
+    DwmLiberShadowMargins((ULONG)dpi, &Liber);
+    g_shadowMarginLeft = max(g_shadowMarginLeft, Liber.left);
+    g_shadowMarginTop = max(g_shadowMarginTop, Liber.top);
+    g_shadowMarginRight = max(g_shadowMarginRight, Liber.right);
+    g_shadowMarginBottom = max(g_shadowMarginBottom, Liber.bottom);
+}
+
+static void
+DwmShadowFreeLiberKernels(DWM_SHADOW_KERNEL Kernels[2][2])
+{
+    ULONG Active;
+
+    for (Active = 0; Active < 2; ++Active)
+    {
+        DwmShadowFreeKernel(&Kernels[Active][0]);
+        DwmShadowFreeKernel(&Kernels[Active][1]);
+    }
+}
+
+static BOOL
+DwmShadowBuildLiberKernels(LONG dpi, DWM_SHADOW_KERNEL Kernels[2][2])
+{
+    ULONG Active;
+
+    RtlZeroMemory(Kernels, sizeof(DWM_SHADOW_KERNEL) * 4);
+    for (Active = 0; Active < 2; ++Active)
+    {
+        DWM_LIBER_SHADOW Shadow;
+
+        DwmLiberWindowShadow(FALSE, Active != 0, (ULONG)dpi, &Shadow);
+        if (!DwmShadowBuildKernel(&Kernels[Active][0], Shadow.Ambient.Support, Shadow.Ambient.Sigma) ||
+            !DwmShadowBuildKernel(&Kernels[Active][1], Shadow.Contact.Support, Shadow.Contact.Sigma))
+        {
+            DwmShadowFreeLiberKernels(Kernels);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 static BOOL
 DwmShadowInit(HDC hdcScreen)
 {
     LONG dpi = GetDeviceCaps(hdcScreen, LOGPIXELSX);
     LONG wideExtent, support;
     double wideSigma, activeTightSigma, inactiveTightSigma;
-    DWM_SHADOW_KERNEL Wide, ActiveTight, InactiveTight;
+    DWM_SHADOW_KERNEL Wide, ActiveTight, InactiveTight, Liber[2][2];
 
     if (dpi <= 0)
         dpi = 96;
     if (g_shadowWide.Prefix != NULL &&
         g_shadowActiveTight.Prefix != NULL &&
         g_shadowInactiveTight.Prefix != NULL &&
+        g_shadowLiberKernels[1][1].Prefix != NULL &&
         g_shadowDpi == dpi)
         return TRUE;
 
@@ -349,18 +422,26 @@ DwmShadowInit(HDC hdcScreen)
         DwmShadowFreeKernel(&ActiveTight);
         return FALSE;
     }
+    if (!DwmShadowBuildLiberKernels(dpi, Liber))
+    {
+        DwmShadowFreeKernel(&Wide);
+        DwmShadowFreeKernel(&ActiveTight);
+        DwmShadowFreeKernel(&InactiveTight);
+        return FALSE;
+    }
 
     DwmShadowFreeKernel(&g_shadowWide);
     DwmShadowFreeKernel(&g_shadowActiveTight);
     DwmShadowFreeKernel(&g_shadowInactiveTight);
+    DwmShadowFreeLiberKernels(g_shadowLiberKernels);
     g_shadowWide = Wide;
     g_shadowActiveTight = ActiveTight;
     g_shadowInactiveTight = InactiveTight;
+    memcpy(g_shadowLiberKernels, Liber, sizeof(g_shadowLiberKernels));
     g_shadowDpi = dpi;
-    g_shadowMarginLeft = wideExtent;
-    g_shadowMarginTop = MulDiv(DWM_SHADOW_TOP_MARGIN_96, dpi, 96);
-    g_shadowMarginRight = wideExtent;
-    g_shadowMarginBottom = support;
+    g_shadowWideExtent = wideExtent;
+    DwmShadowSetMargins();
+    assert(g_shadowLiber || g_shadowMarginBottom == support);
     g_shadowActiveOffset = MulDiv(
         DWM_SHADOW_ACTIVE_OFFSET_NUMERATOR_96, dpi,
         96 * DWM_SHADOW_OFFSET_DENOMINATOR_96);
@@ -404,6 +485,7 @@ static BOOL g_noiseReady;
 
 #define DWM_BLUR_RADIUS_96          10
 #define DWM_BLUR_RADIUS_MAX         48
+#define DWM_GPU_BLUR_RADIUS_MAX     64
 #define DWM_BLUR_PASSES             3
 
 static BOOL
@@ -810,6 +892,29 @@ static LONG
 DwmMaterialBlurRadius(void)
 {
     return DwmScaledBlurRadius(DWM_MATERIAL_BLUR_RADIUS_96);
+}
+
+static LONG
+DwmWindowBlurRadius(const DWM_WIN *Window, ULONG MaxRadius, FLOAT *Saturation)
+{
+    DWM_LIBER_BLUR Blur;
+
+    if (DwmLiberBlur(Window, g_shadowDpi > 0 ? g_shadowDpi : 96, MaxRadius, &Blur))
+    {
+        if (Saturation)
+            *Saturation = Blur.Saturation;
+        return (LONG)Blur.Radius;
+    }
+    if (Saturation)
+        *Saturation = 1.0f;
+    return DwmBlurRadius();
+}
+
+static LONG
+DwmMaxBlurReach(void)
+{
+    return max(DwmBlurRadius(),
+               (LONG)min(DwmLiberMaxBlurRadius(g_shadowDpi > 0 ? g_shadowDpi : 96), (ULONG)DWM_GPU_BLUR_RADIUS_MAX));
 }
 
 /* Adds a buffer-relative rectangle, clipped to the buffer, to the damage
@@ -1411,6 +1516,18 @@ Upsample:
                              ClipLeft, ClipTop, ClipRight, ClipBottom,
                              Width, Height, &Clipped))
             continue;
+        if (Window->LiberMaterial & DWM_LIBER_MATERIAL_FADE)
+        {
+            LONG Row;
+            for (Row = Clipped.top; Row < Clipped.bottom; ++Row)
+            {
+                ULONG RowAlpha = DwmLiberFadeAlpha(Alpha, Row - WindowY, Window->cy);
+                if (RowAlpha != 0)
+                    DwmBlurUpsample(Result, HalfWidth, HalfHeight, Composition, Width,
+                                    Clipped.left, Row, Clipped.right, Row + 1, RowAlpha);
+            }
+            continue;
+        }
         DwmBlurUpsample(Result, HalfWidth, HalfHeight, Composition, Width,
                         Clipped.left, Clipped.top, Clipped.right,
                         Clipped.bottom, Alpha);
@@ -1428,7 +1545,7 @@ static BOOL
 DwmCaptureReads(const DWM_WIN *Windows, ULONG First, ULONG Last,
                 LONGLONG Left, LONGLONG Top, LONGLONG Right, LONGLONG Bottom)
 {
-    LONG FilterReach = 2 * (((DwmBlurRadius() + 1) / 2) * DWM_BLUR_PASSES + 2);
+    LONG FilterReach = 2 * (((DwmMaxBlurReach() + 1) / 2) * DWM_BLUR_PASSES + 2);
     ULONG Index;
 
     for (Index = First; Index < Last; ++Index)
@@ -1512,6 +1629,10 @@ DwmWindowReach(const DWM_WIN *Window, RECT *Reach)
         Reach->top -= g_shadowMarginTop;
         Reach->right += g_shadowMarginRight;
         Reach->bottom += g_shadowMarginBottom;
+    }
+    else if (DwmLiberFrameEdge(Window->LayerFlags) != DWM_LIBER_EDGE_NONE)
+    {
+        InflateRect(Reach, DWM_LIBER_FRAME_OUTSET, DWM_LIBER_FRAME_OUTSET);
     }
 }
 
@@ -1695,6 +1816,13 @@ DwmWindowIsHidden(const DWM_WIN *Windows, ULONG Count, ULONG Index,
         Top -= g_shadowMarginTop;
         Right += g_shadowMarginRight;
         Bottom += g_shadowMarginBottom;
+    }
+    else if (DwmLiberFrameEdge(Window->LayerFlags) != DWM_LIBER_EDGE_NONE)
+    {
+        Left -= DWM_LIBER_FRAME_OUTSET;
+        Top -= DWM_LIBER_FRAME_OUTSET;
+        Right += DWM_LIBER_FRAME_OUTSET;
+        Bottom += DWM_LIBER_FRAME_OUTSET;
     }
     if (Left < ClipLeft) Left = ClipLeft;
     if (Top < ClipTop) Top = ClipTop;
@@ -2600,8 +2728,9 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
     LONGLONG shadowBottom = ownerBottom + g_shadowMarginBottom;
     LONG y0, y1, x0, x1, x, y;
     ULONG wideOpacity, tightOpacity, windowAlpha = 255;
-    const DWM_SHADOW_KERNEL *tightKernel;
-    LONG verticalOffset;
+    const DWM_SHADOW_KERNEL *wideKernel, *tightKernel;
+    LONG wideOffset, tightOffset;
+    FLOAT wideSigma, tightSigma;
     BOOL active, dark;
 
     if (g_shadowWide.Prefix == NULL ||
@@ -2670,9 +2799,30 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
 
     active = (w->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
     dark = (w->LayerFlags & DWM_WINDOW_DARK) != 0;
+    wideKernel = &g_shadowWide;
     tightKernel = active ? &g_shadowActiveTight : &g_shadowInactiveTight;
-    verticalOffset = active ? g_shadowActiveOffset : g_shadowInactiveOffset;
-    if (dark)
+    wideOffset = tightOffset = active ? g_shadowActiveOffset : g_shadowInactiveOffset;
+    wideSigma = (FLOAT)g_shadowWideExtent / 3.0f;
+    tightSigma = (FLOAT)g_shadowWideExtent * (active ? 2.0f : 1.0f) / 9.0f;
+    if (w->LayerFlags & DWM_WINDOW_LIBER_FRAME)
+    {
+        DWM_LIBER_SHADOW Liber;
+
+        DwmLiberWindowShadow(dark, active, (ULONG)g_shadowDpi, &Liber);
+        wideKernel = &g_shadowLiberKernels[active ? 1 : 0][0];
+        tightKernel = &g_shadowLiberKernels[active ? 1 : 0][1];
+        if (!g_shadowLiber || wideKernel->Prefix == NULL || tightKernel->Prefix == NULL)
+            return TRUE;
+        assert(wideKernel->Support == Liber.Ambient.Support && tightKernel->Support == Liber.Contact.Support);
+        assert(g_shadowMarginBottom >= Liber.Ambient.Support + Liber.Ambient.Offset);
+        wideOffset = Liber.Ambient.Offset;
+        tightOffset = Liber.Contact.Offset;
+        wideSigma = (FLOAT)Liber.Ambient.Sigma;
+        tightSigma = (FLOAT)Liber.Contact.Sigma;
+        wideOpacity = Liber.Ambient.Opacity;
+        tightOpacity = Liber.Contact.Opacity;
+    }
+    else if (dark)
     {
         if (active)
         {
@@ -2701,10 +2851,11 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
     if (DwmGpuComposeIsActive())
     {
         RECT Bounds = {x0, y0, x1, y1};
-        return DwmGpuComposeShadow(&Bounds, ownerX, ownerY, w->cx, w->cy,
-                                  verticalOffset, g_shadowMarginLeft,
+        DWM_GPU_SHADOW Shadow = {wideSigma, tightSigma, wideOffset, tightOffset, wideOpacity, tightOpacity};
+
+        return DwmGpuComposeShadow(&Bounds, ownerX, ownerY, w->cx, w->cy, &Shadow,
                                   (LONG)min(w->CornerRadius, (ULONG)min(w->cx / 2, w->cy / 2)),
-                                  active, wideOpacity, tightOpacity, windowAlpha);
+                                  windowAlpha);
     }
 
     if (!DwmEnsureShadowCoverage(scrW))
@@ -2715,7 +2866,7 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
         for (x = x0; x < x1; ++x)
         {
             LONGLONG Position = (LONGLONG)x - ownerX;
-            ULONG Wide = DwmShadowCoverage(&g_shadowWide, Position, w->cx);
+            ULONG Wide = DwmShadowCoverage(wideKernel, Position, w->cx);
             ULONG Tight = DwmShadowCoverage(tightKernel, Position, w->cx);
 
             g_shadowCoverWide[x] = (Wide * 256u + 32767u) / 65535u;
@@ -2735,9 +2886,9 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
     for (y = y0; y < y1; y++)
     {
         ULONG *row = comp + (SIZE_T)y * scrW;
-        LONGLONG PositionY = (LONGLONG)y - ownerY - verticalOffset;
-        ULONG WideY = DwmShadowCoverage(&g_shadowWide, PositionY, w->cy);
-        ULONG TightY = DwmShadowCoverage(tightKernel, PositionY, w->cy);
+        LONGLONG PositionY = (LONGLONG)y - ownerY;
+        ULONG WideY = DwmShadowCoverage(wideKernel, PositionY - wideOffset, w->cy);
+        ULONG TightY = DwmShadowCoverage(tightKernel, PositionY - tightOffset, w->cy);
 
         WideY = (ULONG)(((ULONGLONG)WideY * wideOpacity * windowAlpha) /
                         (65535ull * 1000ull));
@@ -2767,6 +2918,114 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
     return TRUE;
 }
 
+static void
+DwmBlendFrameEdgePixel(ULONG *Pixel, ULONG Color, ULONG Coverage, ULONG WindowAlpha)
+{
+    ULONG Alpha = (Coverage * (Color >> 24) * WindowAlpha + 32640u) / 65280u;
+    ULONG Inverse, Value = *Pixel;
+
+    assert(Coverage <= 256 && WindowAlpha <= 255 && Alpha <= 255);
+    if (Alpha == 0)
+        return;
+    Inverse = 255u - Alpha;
+    *Pixel = (Value & 0xFF000000u) |
+             (((((Color >> 16) & 0xFFu) * Alpha + ((Value >> 16) & 0xFFu) * Inverse + 127u) / 255u) << 16) |
+             (((((Color >> 8) & 0xFFu) * Alpha + ((Value >> 8) & 0xFFu) * Inverse + 127u) / 255u) << 8) |
+             (((Color & 0xFFu) * Alpha + (Value & 0xFFu) * Inverse + 127u) / 255u);
+}
+
+static void
+DwmBlendFrameEdgeSpan(ULONG *Row, LONGLONG OwnerX, LONG X0, LONG X1, LONG Y, LONG ClipL, LONG ClipR,
+                      const DWM_WIN *w, LONG Radius, const DWM_LIBER_EDGE_COLORS *Colors, ULONG WindowAlpha)
+{
+    LONGLONG Start = max(OwnerX + X0, (LONGLONG)ClipL), End = min(OwnerX + X1, (LONGLONG)ClipR), x;
+
+    for (x = Start; x < End; ++x)
+    {
+        ULONG Outline, Bevel;
+
+        DwmLiberFrameEdgeCoverage((LONG)(x - OwnerX), Y, w->cx, w->cy, (ULONG)Radius, &Outline, &Bevel);
+        if (Outline != 0)
+            DwmBlendFrameEdgePixel(&Row[x], Colors->Outline, Outline, WindowAlpha);
+        if (Bevel != 0)
+            DwmBlendFrameEdgePixel(&Row[x], Colors->Bevel, Bevel, WindowAlpha);
+    }
+}
+
+static BOOL
+DwmBlendFrameEdge(ULONG *comp, LONG scrW, LONG scrH,
+                  LONG clipL, LONG clipT, LONG clipR, LONG clipB,
+                  const DWM_WIN *w)
+{
+    ULONG Edge = DwmLiberFrameEdge(w->LayerFlags), windowAlpha = 255;
+    DWM_LIBER_EDGE_COLORS Colors;
+    DWM_WIN AnimatedWindow;
+    LONGLONG ownerX, ownerY;
+    LONG Outset = DWM_LIBER_FRAME_OUTSET, Radius, y, y0, y1;
+
+    assert(Edge != DWM_LIBER_EDGE_GLASS);
+    if (Edge == DWM_LIBER_EDGE_NONE)
+        return TRUE;
+    if (w->AnimFlags != 0)
+    {
+        AnimatedWindow = *w;
+        AnimatedWindow.x = w->AnimX;
+        AnimatedWindow.y = w->AnimY;
+        AnimatedWindow.cx = w->AnimCx;
+        AnimatedWindow.cy = w->AnimCy;
+        w = &AnimatedWindow;
+    }
+    if (w->cx <= 0 || w->cy <= 0)
+        return TRUE;
+    if (w->LayerFlags & DWM_LWA_ALPHA)
+        windowAlpha = w->Alpha;
+    if (windowAlpha == 0)
+        return TRUE;
+    DwmLiberFrameEdgeColors((w->LayerFlags & DWM_WINDOW_DARK) != 0, Edge, &Colors);
+    Radius = (LONG)min(w->CornerRadius, (ULONG)min(w->cx / 2, w->cy / 2));
+    assert(Edge != DWM_LIBER_EDGE_SEAM || Colors.Bevel == 0);
+    ownerX = (LONGLONG)w->x - g_originX;
+    ownerY = (LONGLONG)w->y - g_originY;
+    if (DwmGpuComposeIsActive())
+        return DwmGpuComposeFrameEdge(ownerX, ownerY, w->cx, w->cy, Radius, Colors.Outline, Colors.Bevel, windowAlpha);
+
+    clipL = max(clipL, 0);
+    clipT = max(clipT, 0);
+    clipR = min(clipR, scrW);
+    clipB = min(clipB, scrH);
+    y0 = (LONG)max((LONGLONG)clipT, ownerY - Outset);
+    y1 = (LONG)min((LONGLONG)clipB, ownerY + w->cy + Outset);
+    for (y = y0; y < y1; ++y)
+    {
+        ULONG *Row = comp + (SIZE_T)y * scrW;
+        LONG Y = (LONG)((LONGLONG)y - ownerY);
+
+        if (Y < Radius + Outset || Y >= w->cy - Radius - Outset)
+        {
+            if (Y < 1 || Y >= w->cy)
+            {
+                DwmBlendFrameEdgeSpan(Row, ownerX, -Outset, w->cx + Outset, Y, clipL, clipR, w, Radius, &Colors,
+                                      windowAlpha);
+            }
+            else
+            {
+                LONG Split = max(w->cx - Radius - Outset, Radius + Outset);
+
+                DwmBlendFrameEdgeSpan(Row, ownerX, -Outset, min(Radius + Outset, Split), Y, clipL, clipR, w, Radius,
+                                      &Colors, windowAlpha);
+                DwmBlendFrameEdgeSpan(Row, ownerX, Split, w->cx + Outset, Y, clipL, clipR, w, Radius, &Colors,
+                                      windowAlpha);
+            }
+        }
+        else
+        {
+            DwmBlendFrameEdgeSpan(Row, ownerX, -Outset, 0, Y, clipL, clipR, w, Radius, &Colors, windowAlpha);
+            DwmBlendFrameEdgeSpan(Row, ownerX, w->cx, w->cx + Outset, Y, clipL, clipR, w, Radius, &Colors,
+                                  windowAlpha);
+        }
+    }
+    return TRUE;
+}
 
 static ULONGLONG g_statGlassPixels, g_statBlitPixels;
 static ULONGLONG g_statConstantGlassPixels, g_statFullWeightGlassPixels;
@@ -2852,7 +3111,7 @@ DwmBlendGlassSpan(ULONG * __restrict Dest, const ULONG * __restrict Base,
 static ULONG
 DwmFrameMaterial(ULONG Source, ULONG Under, const DWM_WIN *Window,
                  ULONG BackdropKey, ULONG ColorizationKey,
-                 const ULONG *Wallpaper)
+                 const ULONG *Wallpaper, const DWM_LIBER_MICA *Mica)
 {
     ULONG Near = DwmChannelDistance(Source, BackdropKey);
     ULONG Other = DwmChannelDistance(Source, ColorizationKey);
@@ -2863,6 +3122,11 @@ DwmFrameMaterial(ULONG Source, ULONG Under, const DWM_WIN *Window,
     {
         Near = Other;
         Key = ColorizationKey;
+    }
+    if (Mica != NULL && Wallpaper != NULL)
+    {
+        Weight = DwmMaterialWeight(Source, Key);
+        return Weight != 0 ? DwmLiberMicaPixel(Source, Key, Weight, *Wallpaper, Mica) : Source;
     }
     if (Near == 0 && Wallpaper != NULL &&
         (Window->BackdropType == DWM_BACKDROP_MAIN ||
@@ -2899,7 +3163,7 @@ DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
                   const DWM_WIN *Window,
                   BOOL UseBackdrop, ULONG BackdropKey, ULONG ColorizationKey,
                   ULONG Frame, const ULONG *const *Buttons, ULONG WindowAlpha,
-                  const ULONG *Edge, LONG EdgeInset)
+                  const ULONG *Edge, LONG EdgeInset, const DWM_LIBER_MICA *Mica)
 {
     LONG Index;
     ULONG Button;
@@ -2936,13 +3200,13 @@ DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
             Out = s & 0x00FFFFFFu;
             if (UseBackdrop)
                 Out = DwmFrameMaterial(Out, Under[Index], Window, BackdropKey, ColorizationKey,
-                                       Wallpaper != NULL ? &Wallpaper[Index] : NULL);
+                                       Wallpaper != NULL ? &Wallpaper[Index] : NULL, Mica);
         }
         else
         {
             if (UseBackdrop)
                 f = DwmFrameMaterial(f, Under[Index], Window, BackdropKey, ColorizationKey,
-                                     Wallpaper != NULL ? &Wallpaper[Index] : NULL);
+                                     Wallpaper != NULL ? &Wallpaper[Index] : NULL, Mica);
 
             Red = ((s >> 16) & 0xFFu) + ((f >> 16) & 0xFFu) * Inverse / 255u;
             Green = ((s >> 8) & 0xFFu) + ((f >> 8) & 0xFFu) * Inverse / 255u;
@@ -3001,6 +3265,8 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
     BOOL edgeLeft, edgeTop, edgeRight, edgeBottom;
     const ULONG *edgeLine = NULL;
     LONG edgeLines;
+    DWM_LIBER_MICA mica;
+    const DWM_LIBER_MICA *useMica = NULL;
 
     if (w->cx <= 0 || w->cy <= 0 ||
         (ULONG)w->cx > ((ULONG)-1) / sizeof(ULONG) ||
@@ -3021,6 +3287,11 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
     r1 = (bottom > clipB) ? (LONG)(clipB - wy) : w->cy;
     if (r1 <= r0) return;
     edgeLines = useFrame ? DwmClientTopEdge(pix, w, &edgeLine) : 0;
+    if (useBackdrop && DwmLiberWindowMica(w, &mica) && DwmMicaBits() != NULL)
+    {
+        useMica = &mica;
+        wallpaper = DwmMicaBits();
+    }
 
     if (useKey)
     {
@@ -3313,7 +3584,13 @@ next_segment:
 
             d = backdropBase != NULL && x >= directStart && x < directEnd ?
                 baserow[x] : dstrow[x];
-            if (materialPixel &&
+            if (useMica != NULL)
+            {
+                assert(wallpaperrow != NULL);
+                if (materialWeight != 0)
+                    s = DwmLiberMicaPixel(s & 0x00FFFFFFu, materialKey, materialWeight, wallpaperrow[x], useMica);
+            }
+            else if (materialPixel &&
                 (w->BackdropType == DWM_BACKDROP_MAIN ||
                  w->BackdropType == DWM_BACKDROP_TABBED) &&
                 wallpaperrow != NULL)
@@ -3397,7 +3674,7 @@ next_segment:
                               bandEnd[band] - bandStart[band], srcx0 + bandStart[band], r,
                               w, useBackdrop,
                               backdropKey, colorizationKey, frameKey,
-                              frameButtons, frameAlpha, topEdge, cornerRows);
+                              frameButtons, frameAlpha, topEdge, cornerRows, useMica);
             x = bandEnd[band];
             band++;
             goto next_segment;
@@ -3414,7 +3691,7 @@ DwmFindOpaqueCover(const DWM_WIN *Windows, ULONG Count, ULONG Index,
                    RECTL *Result)
 {
     LONGLONG Reach = 0, BestArea = 0;
-    LONG FilterReach = 2 * (((DwmBlurRadius() + 1) / 2) * DWM_BLUR_PASSES + 2);
+    LONG FilterReach = 2 * (((DwmMaxBlurReach() + 1) / 2) * DWM_BLUR_PASSES + 2);
     ULONG Above;
 
     /* GPU blur has its own sampling footprint. Use the uncropped path while
@@ -3739,6 +4016,8 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
     ULONG lastColor = 0xFFFFFFFFu, lastKey = 0, lastWeight = 0;
     BOOL useFrame = material != NULL && (material->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0;
     ULONG frameKey = 0, button;
+    DWM_LIBER_MICA mica;
+    const ULONG *micaBits = material != NULL && DwmLiberWindowMica(material, &mica) ? DwmMicaBits() : NULL;
     RECTL frameInterior = { 0, 0, 0, 0 };
     const ULONG *frameButtons[DWM_CAPTION_BUTTONS] = { NULL };
 
@@ -3947,6 +4226,11 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                     lastColor = s;
                     lastKey = Key;
                     lastWeight = Weight;
+                }
+                if (Weight != 0 && micaBits != NULL)
+                {
+                    s = DwmLiberMicaPixel(s, Key, Weight, micaBits[(SIZE_T)y * scrW + x], &mica);
+                    Weight = 0;
                 }
                 if (Weight != 0 && glassRow != NULL && sx1 - sx0 <= stepX)
                 {
@@ -4335,6 +4619,50 @@ static void   *g_backdropBits;
 static BYTE   *g_buf;
 static ULONG   g_bufSize;
 
+static void
+DwmMicaRefresh(void)
+{
+    DWM_LIBER_MICA_SCHEDULE Schedule;
+    SIZE_T Pixels, Scratch;
+    LARGE_INTEGER Start, End;
+
+    g_mica.Valid = FALSE;
+    DwmLiberReadTintSource(&g_micaSource);
+    if (g_backdropBits == NULL || g_W <= 0 || g_H <= 0)
+        return;
+    DwmLiberMicaSchedule(g_shadowDpi > 0 ? (ULONG)g_shadowDpi : 96, &Schedule);
+    Pixels = (SIZE_T)g_W * (SIZE_T)g_H;
+    Scratch = DwmLiberMicaScratchCount(g_W, g_H, Schedule.Factor);
+    if (g_mica.Width != g_W || g_mica.Height != g_H || g_mica.ScratchCount < Scratch)
+    {
+        if (g_mica.Bits != NULL)
+            VirtualFree(g_mica.Bits, 0, MEM_RELEASE);
+        if (g_mica.Scratch != NULL)
+            VirtualFree(g_mica.Scratch, 0, MEM_RELEASE);
+        g_mica.Bits = VirtualAlloc(NULL, Pixels * sizeof(ULONG), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        g_mica.Scratch = VirtualAlloc(NULL, Scratch * sizeof(float), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        g_mica.ScratchCount = g_mica.Scratch != NULL ? Scratch : 0;
+        g_mica.Width = g_mica.Bits != NULL ? g_W : 0;
+        g_mica.Height = g_mica.Bits != NULL ? g_H : 0;
+        if (g_mica.Bits == NULL || g_mica.Scratch == NULL)
+            return;
+    }
+    QueryPerformanceCounter(&Start);
+    g_mica.Valid = DwmLiberMicaBuild((const ULONG *)g_backdropBits, g_W, g_H, (ULONG)g_W * sizeof(ULONG), &Schedule,
+                                     g_mica.Scratch, g_mica.ScratchCount, g_mica.Bits);
+    QueryPerformanceCounter(&End);
+    if (g_frameStats && g_qpcPerSecond != 0)
+    {
+        char Message[128];
+
+        _snprintf(Message, sizeof(Message) - 1, "DWM: mica wallpaper %ldx%ld factor %lu built in %llu us\n",
+                  g_W, g_H, Schedule.Factor,
+                  ((ULONGLONG)(End.QuadPart - Start.QuadPart) * 1000000ull) / g_qpcPerSecond);
+        Message[sizeof(Message) - 1] = 0;
+        DwmLog(Message);
+    }
+}
+
 static BOOL
 DwmCreateSurfaces(HDC hdcScreen, LONG W, LONG H)
 {
@@ -4441,6 +4769,7 @@ DwmCreateSurfaces(HDC hdcScreen, LONG W, LONG H)
     g_hdcBackdrop = hdcBackdropNew;
     g_hbmBackdrop = hbmBackdropNew;
     g_backdropBits = backdropBitsNew;
+    g_mica.Valid = FALSE;
 
     g_W = W;
     g_H = H;
@@ -4481,6 +4810,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     ULONG screenCaptureProbes = 0;
     LONG screenMirrorNeeded = 0;
     BOOL gpuDeferred = FALSE;
+    BOOL occludedService = FALSE;
     DWORD gpuLastOutputCheck = 0;
     DWORD gpuRetryLast = GetTickCount();
     ULONG gpuRetryFailures = 0;
@@ -4594,6 +4924,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             DispatchMessageW(&message);
         }
 
+        DwmSettingsUpdateRemote(&Settings);
         if (Settings.Changed)
         {
             /* A preference change can expose pixels outside ordinary
@@ -4605,21 +4936,33 @@ DwmComposeLoop(HANDLE hStopEvent)
         if (WaitForSingleObject(hStopEvent, 0) == WAIT_OBJECT_0)
             break;
 
+        occludedService = FALSE;
         if (gpuDeferred)
         {
             DWORD Elapsed = GetTickCount() - gpuLastOutputCheck;
-            DWM_GPU_RESULT Output;
 
             /* Keep servicing this thread's windows while an exclusive owner
              * has the output. Dirty notifications must not turn suspension
-             * into a render loop; only test output availability periodically. */
+             * into a render loop; a wake only fetches the frame, which
+             * serves pending screen reads, and output availability is tested
+             * periodically. */
             if (Elapsed < 200)
             {
-                if (MsgWaitForMultipleObjects(1, &hStopEvent, FALSE,
-                                              200 - Elapsed, QS_ALLINPUT) == WAIT_OBJECT_0)
+                HANDLE WaitHandles[2] = {hStopEvent, hWake};
+                DWORD Wait = MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
+                                                       200 - Elapsed, QS_ALLINPUT);
+
+                if (Wait == WAIT_OBJECT_0)
                     break;
-                continue;
+                if (Wait != WAIT_OBJECT_0 + 1)
+                    continue;
+                occludedService = TRUE;
             }
+        }
+        if (gpuDeferred && !occludedService)
+        {
+            DWM_GPU_RESULT Output;
+
             Output = DwmGpuComposeCheckOutput();
             gpuLastOutputCheck = GetTickCount();
             if (Output == DWM_GPU_DEFERRED)
@@ -4737,6 +5080,18 @@ DwmComposeLoop(HANDLE hStopEvent)
         DwmDxSweepSurfaces(wins, hdr->Count);
         for (i = 0; i < hdr->Count; ++i)
             DwmApplyResizeBorders(&wins[i], (PRECTL)(g_buf + hdr->BlurRectArrayBase), hdr->BlurRectCount);
+        {
+            BOOL Liber = FALSE;
+
+            for (i = 0; i < hdr->Count && !Liber; ++i)
+                Liber = (wins[i].LayerFlags & DWM_WINDOW_LIBER_FRAME) != 0;
+            if (Liber != g_shadowLiber)
+            {
+                g_shadowLiber = Liber;
+                DwmShadowSetMargins();
+                forceFull = TRUE;
+            }
+        }
 
         if ((LONG)hdr->ScreenW != primW || (LONG)hdr->ScreenH != primH)
         {
@@ -4789,6 +5144,13 @@ DwmComposeLoop(HANDLE hStopEvent)
 
         pointerChanged = DwmPointerUpdate(hdcScreen, hdr);
         screenRead = hdr->ScreenReadRequest;
+        if (occludedService)
+        {
+            /* The fetched damage is redrawn in full once the output returns; an occluded output composes only for a screen read. */
+            forceFull = TRUE;
+            if (screenRead == 0)
+                continue;
+        }
         if (hdr->Dirty == 0 && !forceFull && !pointerChanged && screenRead == 0)
         {
             HANDLE WaitHandles[2] = {hStopEvent, hWake};
@@ -4859,7 +5221,11 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
             }
             for (i = 0; i < hdr->Count; ++i)
+            {
+                DwmLiberApplyMaterial(&wins[i]);
                 DwmSettingsApplyWindow(&Settings, &wins[i]);
+                DwmLiberClassifyMica(&wins[i]);
+            }
 
             cl = pl; ct = pt; cr = pr; cb = pb;
             for (i = 0; i < hdr->Count; i++)
@@ -4882,7 +5248,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (wr <= pl || wl >= pr || wb <= pt || wt >= pb)
                     continue;
-                margin = DwmBlurRadius() * DWM_BLUR_PASSES + 1;
+                margin = DwmWindowBlurRadius(&wins[i], DWM_GPU_BLUR_RADIUS_MAX, NULL) * DWM_BLUR_PASSES + 1;
                 cl = pl - margin; ct = pt - margin;
                 cr = pr + margin; cb = pb + margin;
                 if (cl < 0) cl = 0;
@@ -4914,7 +5280,18 @@ DwmComposeLoop(HANDLE hStopEvent)
                         forceFull = TRUE;
                         continue;
                     }
+                    else
+                    {
+                        DWM_LIBER_DIM dim;
+                        DwmLiberReadDim(&dim);
+                        GdiFlush();
+                        if (dim.Enabled)
+                            DwmLiberDimBackdrop((ULONG *)g_backdropBits, g_W, g_H, g_W * sizeof(ULONG), dim.Shade);
+                        DwmMicaRefresh();
+                    }
                 }
+                for (i = 0; i < hdr->Count; ++i)
+                    DwmLiberApplyMica(&wins[i], DwmMicaBits(), g_W, g_H, g_originX, g_originY, &g_micaSource);
 
                 QueryPerformanceCounter(&statFrameStart);
                 g_framePrepareTicks = g_frameStats ?
@@ -4949,9 +5326,9 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DwmGpuComposeScene(wins, hdr->Count,
                                         (const RECTL *)(g_buf + hdr->BlurRectArrayBase),
                                         hdr->BlurRectCount, g_originX, g_originY,
-                                        refreshBackdrop, DwmBlurRadius(), &gpuShadowMargins);
+                                        refreshBackdrop, DwmMaxBlurReach(), &gpuShadowMargins);
                     gpuFrame = DwmGpuComposeBegin(GetSysColor(COLOR_DESKTOP),
-                                                       g_backdropBits, refreshBackdrop,
+                                                       g_backdropBits, (const BYTE *)DwmMicaBits(), refreshBackdrop,
                                                        gpuDamage, gpuDamageCount);
 
                     DwmStatCounter(&statBackdropEnd);
@@ -4982,20 +5359,23 @@ DwmComposeLoop(HANDLE hStopEvent)
                             gpuFrame = FALSE;
                             break;
                         }
+                        FLOAT blurSaturation;
+                        LONG blurRadius = DwmWindowBlurRadius(&wins[i], DWM_GPU_BLUR_RADIUS_MAX, &blurSaturation);
                         if (!DwmGpuComposeBlurWindow(&wins[i],
                                 wins[i].BlurRectCount != 0 ?
                                     &((const RECTL *)(g_buf + hdr->BlurRectArrayBase))[wins[i].BlurRectBase] : NULL,
-                                g_originX, g_originY, DwmBlurRadius()) ||
+                                g_originX, g_originY, (ULONG)blurRadius, blurSaturation) ||
                             !DwmBlendShadow(NULL, g_W, g_H, 0, 0, g_W, g_H, &wins[i]) ||
                             !DwmGpuComposeWindow(&wins[i], gpix,
-                                                 g_originX, g_originY))
+                                                 g_originX, g_originY) ||
+                            !DwmBlendFrameEdge(NULL, g_W, g_H, 0, 0, g_W, g_H, &wins[i]))
                         {
                             gpuFrame = FALSE;
                         }
                     }
 
                     if (gpuFrame && screenRead != 0)
-                        DwmGpuComposeMirror(hdcScreen);
+                        DwmGpuComposeMirror(hdcScreen, screenRead);
                     if (gpuFrame && g_pointer.Composed && g_pointer.Valid)
                     {
                         RECT PointerRect = g_pointer.Rect;
@@ -5041,6 +5421,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     }
                     if (gpuResult == DWM_GPU_COMPLETE)
                     {
+                        gpuDeferred = FALSE;
                         NtUserCallOneParam(DWM_PRESENTED_FRAME, DWM_ROUTINE_PRESENTED);
                         /* A read tells CDD whether the driver can capture, before any client reads;
                          * one issued before the compositor owns the output finds nothing yet. */
@@ -5147,6 +5528,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     RECTL Cover;
                     BOOL HaveCover;
                     BOOL HasBase;
+                    BOOL HasContent;
 
                     if (DwmWindowIsHidden(wins, hdr->Count, i, cl, ct, cr, cb))
                         continue;
@@ -5198,6 +5580,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                                               DwmDxGetSurfacePixels(&wins[i], &dxPitch),
                                               dxPitch, &wins[i], animatedBackdrop);
                         DwmBlitReplaced((ULONG *)g_compBits, g_W, cl, ct, cr, cb, &wins[i]);
+                        DwmBlendFrameEdge((ULONG *)g_compBits, g_W, g_H, cl, ct, cr, cb, &wins[i]);
                         DwmStatCounter(&stgB);
                         if (g_frameStats)
                             g_statAnimTicks += (ULONGLONG)(stgB.QuadPart - stgA.QuadPart);
@@ -5205,24 +5588,28 @@ DwmComposeLoop(HANDLE hStopEvent)
                     }
                     DwmStatCounter(&stgA);
                     backdropBase = NULL;
-                    if (HasBase)
+                    dxpix = DwmDxGetSurfacePixels(&wins[i], &dxPitch);
+                    HasContent = DwmWindowHasContent(&wins[i], dxpix != NULL);
+                    if (HasContent)
                     {
                         DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &wins[i], FALSE);
                         DwmApplyBlur((const ULONG *)g_compBits,
                                      (ULONG *)g_compBits, g_W, g_H,
                                      pl, pt, pr, pb, &wins[i],
-                                     windowBlurRects, DwmBlurRadius());
+                                     windowBlurRects, DwmWindowBlurRadius(&wins[i], DWM_BLUR_RADIUS_MAX, NULL));
                     }
                     DwmStatCounter(&stgB);
                     if (g_frameStats)
                         g_statBlurTicks += (ULONGLONG)(stgB.QuadPart - stgA.QuadPart);
+                    /* TODO: filter a transient system backdrop under a window that has only a DX layer */
                     if (HasBase)
                     {
                         backdropBase = DwmApplyBackdropBlur(
                             (ULONG *)g_compBits, g_W, g_H,
                             pl, pt, pr, pb, &wins[i], wins, i);
-                        DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &wins[i], TRUE);
                     }
+                    if (HasContent)
+                        DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &wins[i], TRUE);
                     DwmStatCounter(&stgA);
                     if (g_frameStats)
                         g_statBackdropBlurTicks += (ULONGLONG)(stgA.QuadPart - stgB.QuadPart);
@@ -5245,7 +5632,6 @@ DwmComposeLoop(HANDLE hStopEvent)
                     if (g_frameStats)
                         g_statBlitTicks += (ULONGLONG)(stgA.QuadPart - stgB.QuadPart);
 
-                    dxpix = DwmDxGetSurfacePixels(&wins[i], &dxPitch);
                     if (dxpix != NULL)
                     {
                         DWM_WIN client = wins[i];
@@ -5292,6 +5678,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                                                  HaveCover ? &Cover : NULL);
                         }
                     }
+                    DwmBlendFrameEdge((ULONG *)g_compBits, g_W, g_H, cl, ct, cr, cb, &wins[i]);
                 }
 
                 /* Never replace the last complete scan-out with a partially

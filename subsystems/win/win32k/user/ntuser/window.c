@@ -2522,7 +2522,8 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
          EngSetLastError(ERROR_TLW_WITH_WSCHILD);
          goto cleanup;  /* WS_CHILD needs a parent, but WS_POPUP doesn't */
     }
-    else if (Cs->lpszClass != (LPCWSTR)MAKEINTATOM(gpsi->atomSysClass[ICLS_DESKTOP]) &&
+    else if (Class->fnid != FNID_DIALOG &&
+             Cs->lpszClass != (LPCWSTR)MAKEINTATOM(gpsi->atomSysClass[ICLS_DESKTOP]) &&
              (IS_INTRESOURCE(Cs->lpszClass) ||
               Cs->lpszClass != (LPCWSTR)MAKEINTATOM(gpsi->atomSysClass[ICLS_HWNDMESSAGE]) ||
               _wcsicmp(Cs->lpszClass, L"Message") != 0))
@@ -3313,6 +3314,7 @@ BOOLEAN co_UserDestroyWindow(PVOID Object)
       }
       else
       {
+         IntCompositionLiberClose(Window);
          co_WinPosSetWindowPos(Window, 0, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_HIDEWINDOW );
       }
    }

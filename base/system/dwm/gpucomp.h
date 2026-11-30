@@ -68,7 +68,7 @@ BOOL DwmGpuComposeIsActive(void);
 /* Starts with cached wallpaper. NULL damage requests a full redraw; several
  * rectangles may be repaired separately. Buffer preservation follows the
  * selected backend's actual swap contract. */
-BOOL DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
+BOOL DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPixels,
                         BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount);
 
 /* Describe the scene before Begin so damage can include blur dependencies. */
@@ -93,12 +93,21 @@ BOOL DwmGpuComposeBlurRect(const RECT *Rect, ULONG Radius);
 /* Apply an explicit blur-behind region using a single GPU backdrop capture. */
 BOOL DwmGpuComposeBlurWindow(const struct _DWM_WIN *Window,
                              const RECTL *Rectangles,
-                             LONG OriginX, LONG OriginY, ULONG Radius);
+                             LONG OriginX, LONG OriginY, ULONG Radius, FLOAT Saturation);
+
+typedef struct _DWM_GPU_SHADOW
+{
+    FLOAT WideSigma, TightSigma;
+    LONG WideOffset, TightOffset;
+    ULONG WideOpacity, TightOpacity;
+} DWM_GPU_SHADOW;
 
 BOOL DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
-                          LONG Width, LONG Height, LONG Offset, LONG WideExtent,
-                          LONG Radius, BOOL Active, ULONG WideOpacity,
-                          ULONG TightOpacity, ULONG WindowAlpha);
+                          LONG Width, LONG Height, const DWM_GPU_SHADOW *Shadow,
+                          LONG Radius, ULONG WindowAlpha);
+
+BOOL DwmGpuComposeFrameEdge(LONGLONG X, LONGLONG Y, LONG Width, LONG Height, LONG Radius,
+                            ULONG Outline, ULONG Bevel, ULONG WindowAlpha);
 
 /* TRUE when the frame's copies of new client publications have completed on
  * the GPU, so they may be acknowledged before the frame is presented. */
@@ -111,7 +120,7 @@ BOOL DwmGpuComposeSetPointerImage(LONG Width, LONG Height, const ULONG *Image, c
 BOOL DwmGpuComposePointer(const RECT *Rect);
 
 /* Gives CDD a copy of the frame so far, for a screen read. */
-BOOL DwmGpuComposeMirror(HDC Screen);
+BOOL DwmGpuComposeMirror(HDC Screen, ULONG ReadRequest);
 
 /* COMPLETE means presentation was accepted. DEFERRED means the output is
  * temporarily unavailable and GPU reads have completed, so client copies

@@ -11,6 +11,7 @@ extern void func_DeviceClassName(void);
 extern void func_DeviceDescription(void);
 extern void func_DeviceExtension(void);
 extern void func_DeviceInterfaceAlias(void);
+extern void func_DisabledService(void);
 extern void func_KmdfServiceSection(void);
 extern void func_PackageRootDevice(void);
 extern void func_DriverFeatureScore(void);
@@ -30,6 +31,7 @@ extern void func_LegacyDeviceParent(void);
 extern void func_NetInterfaceNames(void);
 extern void func_NewDeviceInstall(void);
 extern void func_ParentIdPrefix(void);
+extern void func_PciBridgeInterrupt(void);
 extern void func_PciBridgeWindows(void);
 extern void func_PciDebuggerDevice(void);
 extern void func_PciDeviceIds(void);
@@ -64,6 +66,7 @@ const struct test winetest_testlist[] =
     { "DeviceDescription", func_DeviceDescription },
     { "DeviceExtension", func_DeviceExtension },
     { "DeviceInterfaceAlias", func_DeviceInterfaceAlias },
+    { "DisabledService", func_DisabledService },
     { "KmdfServiceSection", func_KmdfServiceSection },
     { "PackageRootDevice", func_PackageRootDevice },
     { "DriverFeatureScore", func_DriverFeatureScore },
@@ -83,6 +86,7 @@ const struct test winetest_testlist[] =
     { "NetInterfaceNames", func_NetInterfaceNames },
     { "NewDeviceInstall", func_NewDeviceInstall },
     { "ParentIdPrefix", func_ParentIdPrefix },
+    { "PciBridgeInterrupt", func_PciBridgeInterrupt },
     { "PciBridgeWindows", func_PciBridgeWindows },
     { "PciDebuggerDevice", func_PciDebuggerDevice },
     { "PciDeviceIds", func_PciDeviceIds },

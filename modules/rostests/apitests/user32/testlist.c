@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_TouchProximity(void);
+extern void func_DeleteItemMessage(void);
 extern void func_RegisterTouchWindow(void);
 extern void func_AltTabHook(void);
 extern void func_AnimatedCursor(void);
@@ -126,6 +127,8 @@ extern void func_OwnedZOrder(void);
 extern void func_OwnerDestroy(void);
 extern void func_OwnerDrawButtonCues(void);
 extern void func_PersianLayout(void);
+extern void func_ArabicText(void);
+extern void func_WindowMirroring(void);
 extern void func_PhysicalPoint(void);
 extern void func_PhysicalToLogicalPoint(void);
 extern void func_LogicalToPhysicalPoint(void);
@@ -141,6 +144,7 @@ extern void func_ScrollDC(void);
 extern void func_ScrollWindowEx(void);
 extern void func_UnhookWinEvent(void);
 extern void func_SendMessageTimeout(void);
+extern void func_SendMessageTimeoutBuffer(void);
 extern void func_SendMessageTimeoutHung(void);
 extern void func_ServiceAccountDesktop(void);
 extern void func_SetActiveWindow(void);
@@ -186,6 +190,7 @@ extern void func_wsprintfApi(void);
 const struct test winetest_testlist[] =
 {
     { "TouchProximity", func_TouchProximity },
+    { "DeleteItemMessage", func_DeleteItemMessage },
     { "RegisterTouchWindow", func_RegisterTouchWindow },
     { "AltTabHook", func_AltTabHook },
     { "AnimatedCursor", func_AnimatedCursor },
@@ -309,6 +314,8 @@ const struct test winetest_testlist[] =
     { "OwnerDestroy", func_OwnerDestroy },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
     { "PersianLayout", func_PersianLayout },
+    { "ArabicText", func_ArabicText },
+    { "WindowMirroring", func_WindowMirroring },
     { "PhysicalPoint", func_PhysicalPoint },
     { "PhysicalToLogicalPoint", func_PhysicalToLogicalPoint },
     { "LogicalToPhysicalPoint", func_LogicalToPhysicalPoint },
@@ -324,6 +331,7 @@ const struct test winetest_testlist[] =
     { "ScrollWindowEx", func_ScrollWindowEx },
     { "UnhookWinEvent", func_UnhookWinEvent },
     { "SendMessageTimeout", func_SendMessageTimeout },
+    { "SendMessageTimeoutBuffer", func_SendMessageTimeoutBuffer },
     { "SendMessageTimeoutHung", func_SendMessageTimeoutHung },
     { "ServiceAccountDesktop", func_ServiceAccountDesktop },
     { "SetActiveWindow", func_SetActiveWindow },

@@ -10,8 +10,11 @@ list(APPEND SOURCE
     CryptStringToBinary.c
     FindOIDInfo.c
     GeneralizedTime.c
+    NameToStr.c
+    OtherName.c
     RevocationTimeout.c
     RootProgram.c
+    StrToName.c
     testlist.c)
 
 add_executable(crypt32_apitest ${SOURCE})

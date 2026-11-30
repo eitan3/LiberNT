@@ -15,6 +15,7 @@
 @ stdcall CcGetDirtyPages(ptr ptr ptr ptr)
 @ stdcall CcGetFileObjectFromBcb(ptr)
 @ stdcall CcGetFileObjectFromSectionPtrs(ptr)
+@ stdcall CcGetFileObjectFromSectionPtrsRef(ptr)
 @ stdcall CcGetFlushedValidData(ptr long)
 @ stdcall CcGetLsnForFileObject(ptr ptr)
 @ stdcall CcInitializeCacheMap(ptr ptr long ptr ptr)
@@ -2026,7 +2027,6 @@
 @ stub -arch=win64 CcErrorCallbackRoutine
 @ stub -arch=win64 CcFlushCacheToLsn
 @ stub -arch=win64 CcGetCachedDirtyPageCountForFile
-@ stub -arch=win64 CcGetFileObjectFromSectionPtrsRef
 @ stub -arch=win64 CcGetNumberOfMappedPages
 @ stub -arch=win64 CcInitializeCacheMapEx
 @ stub -arch=win64 CcInitializeCacheMapEx2
@@ -2305,8 +2305,8 @@
 @ stub -arch=win64 FsRtlQueryMaximumVirtualDiskNestingLevel
 @ stub -arch=win64 FsRtlRegisterFltMgrCalls
 @ stub -arch=win64 FsRtlRegisterMupCalls
-@ stub -arch=win64 FsRtlRegisterUncProviderEx
-@ stub -arch=win64 FsRtlRegisterUncProviderEx2
+@ stdcall FsRtlRegisterUncProviderEx(ptr ptr ptr long)
+@ stdcall FsRtlRegisterUncProviderEx2(ptr ptr ptr ptr)
 @ stub -arch=win64 FsRtlReleaseEofLock
 @ stub -arch=win64 FsRtlReleaseFileNameInformation
 @ stub -arch=win64 FsRtlReleaseHeaderMutex
@@ -2649,7 +2649,7 @@
 @ stub -arch=win64 MmAddVerifierSpecialThunks
 @ stub -arch=win64 MmAllocateContiguousMemoryEx
 @ stdcall -arch=win64 MmAllocateContiguousMemorySpecifyCacheNode(long long long long long long long long long)
-@ stdcall -arch=win64 MmAllocateContiguousNodeMemory(long long long long long long long long long)
+@ stdcall MmAllocateContiguousNodeMemory(long long long long long long long long long)
 @ stub -arch=win64 MmAllocateMappingAddressEx
 @ stdcall MmAllocateMdlForIoSpace(ptr long ptr)
 @ stub -arch=win64 MmAllocateMemoryRanges
@@ -2674,7 +2674,7 @@
 @ stdcall -arch=win64,arm MmIsDriverVerifyingByAddress(ptr)
 @ stub -arch=win64 MmIsFileSectionActive
 @ stub -arch=arm64 MmLockPreChargedPagedPool
-@ stdcall -arch=win64 MmMapIoSpaceEx(long long long long)
+@ stdcall MmMapIoSpaceEx(long long long long)
 @ stub -arch=win64 MmMapMdl
 @ stub -arch=win64 MmMapMemoryDumpMdlEx
 @ stdcall MmMapViewInSessionSpaceEx(ptr ptr ptr ptr ptr) MmpMapViewInSessionSpaceEx

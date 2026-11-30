@@ -9,6 +9,7 @@ list(APPEND SOURCE
     DeviceDescription.c
     DeviceExtension.c
     DeviceInterfaceAlias.c
+    DisabledService.c
     KmdfServiceSection.c
     PackageRootDevice.c
     DriverFeatureScore.c
@@ -29,6 +30,7 @@ list(APPEND SOURCE
     NetInterfaceNames.c
     NewDeviceInstall.c
     ParentIdPrefix.c
+    PciBridgeInterrupt.c
     PciBridgeWindows.c
     PciDebuggerDevice.c
     PciDeviceIds.c

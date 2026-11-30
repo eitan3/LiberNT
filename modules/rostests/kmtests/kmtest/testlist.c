@@ -25,9 +25,11 @@ KMT_TESTFUNC Test_SeAuditAlarm;
 KMT_TESTFUNC Test_SeSecurityDirectory;
 KMT_TESTFUNC Test_SeSaclParts;
 KMT_TESTFUNC Test_FltMgrIo;
+KMT_TESTFUNC Test_FltMgrVolInfo;
 KMT_TESTFUNC Test_FltMgrScan;
 KMT_TESTFUNC Test_FltMgrTx;
 KMT_TESTFUNC Test_CmFlushReaders;
+KMT_TESTFUNC Test_FsRtlUncProvider;
 KMT_TESTFUNC Test_NtfsTxfRecovery;
 KMT_TESTFUNC Test_FltMgrLoad;
 KMT_TESTFUNC Test_FltMgrReg;
@@ -41,6 +43,7 @@ KMT_TESTFUNC Test_IoHandleAccess;
 KMT_TESTFUNC Test_IoIs32bitProcess;
 KMT_TESTFUNC Test_IoCustomTargetEvent;
 KMT_TESTFUNC Test_IoDeviceTree;
+KMT_TESTFUNC Test_IoDriverDatabase;
 KMT_TESTFUNC Test_IoDriverKey;
 KMT_TESTFUNC Test_IoErrorLogRecord;
 KMT_TESTFUNC Test_IoInterfaceOrder;
@@ -130,9 +133,11 @@ const KMT_TEST TestList[] =
     { "SeSecurityDirectory",          Test_SeSecurityDirectory },
     { "SeSaclParts",                  Test_SeSaclParts },
     { "FltMgrIo",                     Test_FltMgrIo },
+    { "FltMgrVolInfo",                Test_FltMgrVolInfo },
     { "FltMgrScan",                   Test_FltMgrScan },
     { "FltMgrTx",                     Test_FltMgrTx },
     { "CmFlushReaders",               Test_CmFlushReaders },
+    { "FsRtlUncProvider",             Test_FsRtlUncProvider },
     { "NtfsTxfRecovery",              Test_NtfsTxfRecovery },
     { "-FltMgrLoad",                  Test_FltMgrLoad }, // TODO: WIP/untested/crashes.
     { "-FltMgrReg",                   Test_FltMgrReg }, // TODO: WIP/untested/crashes.
@@ -146,6 +151,7 @@ const KMT_TEST TestList[] =
     { "IoIs32bitProcess",             Test_IoIs32bitProcess },
     { "-IoCustomTargetEvent",         Test_IoCustomTargetEvent },
     { "-IoDeviceTree",                Test_IoDeviceTree },
+    { "-IoDriverDatabase",            Test_IoDriverDatabase },
     { "-IoDriverKey",                 Test_IoDriverKey },
     { "IoErrorLogRecord",             Test_IoErrorLogRecord },
     { "-IoInterfaceOrder",            Test_IoInterfaceOrder },

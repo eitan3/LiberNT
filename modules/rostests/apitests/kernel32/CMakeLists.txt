@@ -39,8 +39,13 @@ list(APPEND SOURCE
     CallbackMayRunLong.c
     CheckElevationEnabled.c
     Arm64ThreadContext.c
+    Arm64ThreadIdRegister.c
+    ProcessorFeatures.c
+    PrefetchVirtualMemory.c
+    ProcessAddressSpaceIsolation.c
     ConsoleCommandHistory.c
     ConsoleCP.c
+    ConsoleCtrlCRead.c
     ConsoleFontInfo.c
     ConsoleInputSignal.c
     ConsoleRequestStress.c
@@ -51,6 +56,7 @@ list(APPEND SOURCE
     ConsoleReadSharedInput.c
     ConsoleVirtualTerminal.c
     CopyContext.c
+    CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
     CreateDirectoryRoot.c
@@ -84,6 +90,7 @@ list(APPEND SOURCE
     FindFiles.c
     FindPackagesByPackageFamily.c
     FLS.c
+    FlushProcessWriteBuffers.c
     FormatMessage.c
     GetComputerNameEx.c
     GetCPInfo.c
@@ -100,6 +107,7 @@ list(APPEND SOURCE
     GetPackageFamilyName.c
     GetProcessorSystemCycleTime.c
     AppModelInternal.c
+    AppPolicy.c
     GetSystemWow64Directory.c
     GetTempFileName.c
     GetTempPath2.c
@@ -194,6 +202,7 @@ list(APPEND SOURCE
     SetThreadIdealProcessor.c
     SetThreadStackGuarantee.c
     SetUnhandledExceptionFilter.c
+    StackProbeExports.c
     SetWaitableTimerEx.c
     WaitableTimerHighResolution.c
     WaitableTimerApcReset.c
@@ -206,6 +215,7 @@ list(APPEND SOURCE
     SynchronizationBarrier.c
     SystemFirmware.c
     SystemFirmwareAcpi.c
+    AcpiRegistryTables.c
     ProcessTokenSession.c
     LimitedProcessQueries.c
     SystemFileCacheSize.c
@@ -253,6 +263,8 @@ list(APPEND SOURCE
 list(APPEND PCH_SKIP_SOURCE
     ../advapi32/svchlp.c
     FileSecurityCache.c
+    MapViewOfFile3.c
+    TokenExports.c
     testlist.c)
 
 add_executable(kernel32_apitest

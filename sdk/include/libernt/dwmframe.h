@@ -70,7 +70,7 @@ typedef struct _DWM_MIRROR_FRAME
     ULONG Width;
     ULONG Height;
     ULONG Pitch;
-    ULONG Reserved;
+    ULONG ReadRequest;      /* the screen-read request this copy serves, 0 = none */
 } DWM_MIRROR_FRAME;
 
 /* Pixels at DestRect were at SourcePoint in the previous frame; Rect still covers DestRect. */
@@ -267,6 +267,12 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_LWA_ALPHA    0x00000002u
 
 /* Compositor-owned attributes carried in the unused high LayerFlags bits. */
+#define DWM_WINDOW_LIBER_EDGE_SHIFT 20
+#define DWM_WINDOW_LIBER_EDGE_MASK  0x00300000u
+#define DWM_WINDOW_LIBER_FRAME      0x00800000u
+#define DWM_WINDOW_LIBER_EDGE(Flags) (((ULONG)(Flags) & DWM_WINDOW_LIBER_EDGE_MASK) >> DWM_WINDOW_LIBER_EDGE_SHIFT)
+#define DWM_WINDOW_LIBER_EDGE_PACK(Edge) (((ULONG)(Edge) << DWM_WINDOW_LIBER_EDGE_SHIFT) & DWM_WINDOW_LIBER_EDGE_MASK)
+#define DWM_LIBER_FRAME_OUTSET      1
 #define DWM_WINDOW_FRAME_ALPHA 0x01000000u
 #define DWM_WINDOW_DX_SCANOUT  0x02000000u /* see DWM_DX_PUBLISH_SCANOUT */
 #define DWM_WINDOW_DX_RETAINED 0x04000000u /* see DWM_DX_PUBLISH_RETAINED */
@@ -313,6 +319,137 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
     ((((ULONG)((LONG)(x) + 0x8000)) & 0xFFFFu) | \
      ((((ULONG)((LONG)(y) + 0x8000)) & 0xFFFFu) << 16))
 #define DWM_PROP_GPU_OUTPUT           L"ReactOS.Dwm.GpuOutput"
+#define DWM_PROP_LIBER_MATERIAL       L"LiberNT.Dwm.Material"
+#define DWM_PROP_LIBER_MATERIAL_TINT  L"LiberNT.Dwm.MaterialTint"
+#define DWM_PROP_LIBER_DARK_FRAME     L"LiberNT.Dwm.DarkFrame"
+
+/* Liber material kinds are LIBER_MATERIAL_KIND + 1, so 0 means no material. */
+#define DWM_LIBER_MATERIAL_NONE       0u
+#define DWM_LIBER_MATERIAL_MAX        5u
+#define DWM_LIBER_LAYER_DESKTOP       0u
+#define DWM_LIBER_LAYER_WINDOW        1u
+#define DWM_LIBER_LAYER_SHELL         2u
+#define DWM_LIBER_ELEVATION_MAX       7u
+#define DWM_LIBER_EDGE_NONE           0u
+#define DWM_LIBER_EDGE_GLASS          1u
+#define DWM_LIBER_EDGE_WINDOW         2u
+#define DWM_LIBER_EDGE_SEAM           3u
+#define DWM_LIBER_MATERIAL_ADAPTIVE   0x00000010u
+#define DWM_LIBER_MATERIAL_FADE       0x00004000u
+#define DWM_LIBER_MATERIAL_VALID      0x80000000u
+#define DWM_LIBER_MATERIAL_PACK(Kind, Adaptive, Layer, Elevation, Edge, Alpha) \
+    (DWM_LIBER_MATERIAL_VALID | ((ULONG)(Kind) & 0xFu) | ((Adaptive) ? DWM_LIBER_MATERIAL_ADAPTIVE : 0u) | \
+     (((ULONG)(Layer) & 0x3u) << 5) | (((ULONG)(Elevation) & 0xFu) << 8) | (((ULONG)(Edge) & 0x3u) << 12) | \
+     (((ULONG)(Alpha) & 0xFFu) << 16))
+#define DWM_LIBER_MATERIAL_KIND(Packed)      ((ULONG)(Packed) & 0xFu)
+#define DWM_LIBER_MATERIAL_LAYER(Packed)     (((ULONG)(Packed) >> 5) & 0x3u)
+#define DWM_LIBER_MATERIAL_ELEVATION(Packed) (((ULONG)(Packed) >> 8) & 0xFu)
+#define DWM_LIBER_MATERIAL_EDGE(Packed)      (((ULONG)(Packed) >> 12) & 0x3u)
+#define DWM_LIBER_MATERIAL_ALPHA(Packed)     (((ULONG)(Packed) >> 16) & 0xFFu)
+#define DWM_LIBER_MATERIAL_MASK              0x80FF7F7Fu
+
+#define DWM_CORNER_RADIUS_LIBER_96    12u
+#define DWM_LIBER_ANIM_MINIMIZE_MS    300u
+#define DWM_LIBER_ANIM_RESTORE_MS     340u
+#define DWM_LIBER_ANIM_MOVE_MS        300u
+#define DWM_LIBER_ANIM_FADE_FROM      40u
+#define DWM_LIBER_ANIM_OPEN_MS        280u
+#define DWM_LIBER_ANIM_OPEN_SCALE     94u
+
+static __inline void
+DwmLiberOpenFromRect(const RECT *Window, RECT *From)
+{
+    LONG Cx = Window->right - Window->left, Cy = Window->bottom - Window->top;
+    LONG Dx = (LONG)(((LONGLONG)Cx * (100 - DWM_LIBER_ANIM_OPEN_SCALE)) / 200);
+    LONG Dy = (LONG)(((LONGLONG)Cy * (100 - DWM_LIBER_ANIM_OPEN_SCALE)) / 200);
+
+    From->left = Window->left + Dx;
+    From->top = Window->top + Dy;
+    From->right = Window->right - Dx;
+    From->bottom = Window->bottom - Dy;
+}
+
+#define DWM_LIBER_ANIM_CLOSE_MS       200u
+#define DWM_LIBER_ANIM_CLOSE_SCALE    94u
+
+static __inline void
+DwmLiberCloseRect(const RECT *Window, ULONG Progress, ULONG Scale, RECT *Shown)
+{
+    LONG Cx = Window->right - Window->left, Cy = Window->bottom - Window->top;
+    ULONG Step = (Scale == 0 || Progress >= Scale) ? 1u : Progress;
+    ULONG Range = (Scale == 0 || Progress >= Scale) ? 1u : Scale;
+    LONG Dx = (LONG)(((LONGLONG)Cx * (100 - DWM_LIBER_ANIM_CLOSE_SCALE) * Step) / (200LL * Range));
+    LONG Dy = (LONG)(((LONGLONG)Cy * (100 - DWM_LIBER_ANIM_CLOSE_SCALE) * Step) / (200LL * Range));
+
+    Shown->left = Window->left + Dx;
+    Shown->top = Window->top + Dy;
+    Shown->right = Window->right - Dx;
+    Shown->bottom = Window->bottom - Dy;
+}
+
+static __inline ULONG
+DwmLiberCloseAlpha(ULONG Progress, ULONG Scale)
+{
+    if (Scale == 0 || Progress >= Scale)
+        return 0u;
+    return (ULONG)(255u - ((ULONGLONG)Progress * 255u) / Scale);
+}
+
+static __inline ULONG
+DwmLiberWindowCornerRadius(ULONG Dpi)
+{
+    return DWM_CORNER_RADIUS_LIBER_96 * (Dpi ? Dpi : 96u) / 96u;
+}
+
+static __inline ULONG
+DwmLiberFrameEdgeFor(BOOLEAN Zoomed, BOOLEAN Snapped, ULONG CornerRadius)
+{
+    if (Zoomed)
+        return DWM_LIBER_EDGE_NONE;
+    if (Snapped)
+        return DWM_LIBER_EDGE_SEAM;
+    return CornerRadius != 0 ? DWM_LIBER_EDGE_WINDOW : DWM_LIBER_EDGE_NONE;
+}
+
+static __inline ULONG
+DwmLiberFrameEdge(ULONG LayerFlags)
+{
+    return (LayerFlags & DWM_WINDOW_LIBER_FRAME) ? DWM_WINDOW_LIBER_EDGE(LayerFlags) : DWM_LIBER_EDGE_NONE;
+}
+
+#define DWM_LIBER_MATERIAL_ULTRATHIN  1u
+
+#define DWM_LIBER_CAPTION_BUTTON_CX   40
+#define DWM_LIBER_CAPTION_BUTTON_CY   28
+#define DWM_LIBER_CAPTION_BUTTON_R    4
+
+static __inline void
+DwmLiberCaptionButtonRect(LONG WindowWidth, LONG CaptionHeight, ULONG Dpi, ULONG Index, RECT *Button)
+{
+    LONG Cx = (LONG)(DWM_LIBER_CAPTION_BUTTON_CX * (Dpi ? Dpi : 96u) / 96u);
+    LONG Cy = (LONG)(DWM_LIBER_CAPTION_BUTTON_CY * (Dpi ? Dpi : 96u) / 96u);
+    LONG Inset;
+
+    if (Cy > CaptionHeight)
+        Cy = CaptionHeight > 0 ? CaptionHeight : 0;
+    Inset = (CaptionHeight - Cy) / 2;
+    Button->right = WindowWidth - Inset - (LONG)Index * Cx;
+    Button->left = Button->right - Cx;
+    Button->top = Inset;
+    Button->bottom = Inset + Cy;
+}
+
+static __inline ULONG
+DwmLiberMinimizeAlpha(ULONG Progress, ULONG Scale)
+{
+    ULONG From = (ULONG)(((ULONGLONG)Scale * DWM_LIBER_ANIM_FADE_FROM) / 100u);
+
+    if (Scale == 0 || Progress <= From)
+        return 255u;
+    if (Progress >= Scale)
+        return 0u;
+    return (ULONG)(255u - ((ULONGLONG)(Progress - From) * 255u) / (Scale - From));
+}
 
 /* Values intentionally match DWM_SYSTEMBACKDROP_TYPE in dwmapi.h. */
 #define DWM_BACKDROP_NONE       1u
@@ -435,6 +572,8 @@ typedef struct _DWM_WIN
     LONG  ResizeBorderBottom;
     LONG  SourceX;
     LONG  SourceY;
+    ULONG LiberMaterial;
+    ULONG LiberMaterialTint;
 } DWM_WIN, *PDWM_WIN;
 
 typedef struct _DWM_FRAME_HEADER

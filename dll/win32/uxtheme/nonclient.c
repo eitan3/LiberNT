@@ -7,6 +7,7 @@
  */
 
 #include "uxthemep.h"
+#include <winreg.h>
 #include <libernt/dwmframe.h>
 #include <math.h>
 
@@ -437,6 +438,17 @@ ThemeCaptionIsLight(HTHEME hTheme)
            (GetRValue(fill) * 299 + GetGValue(fill) * 587 + GetBValue(fill) * 114) / 1000 >= 128;
 }
 
+static void
+ThemeMarkDarkFrame(HWND hWnd, BOOL Dark)
+{
+    if ((GetPropW(hWnd, DWM_PROP_LIBER_DARK_FRAME) != NULL) == Dark)
+        return;
+    if (Dark)
+        SetPropW(hWnd, DWM_PROP_LIBER_DARK_FRAME, (HANDLE)1);
+    else
+        RemovePropW(hWnd, DWM_PROP_LIBER_DARK_FRAME);
+}
+
 void
 ThemeInitDrawContext(PDRAW_CONTEXT pcontext,
                      HWND hWnd,
@@ -451,6 +463,7 @@ ThemeInitDrawContext(PDRAW_CONTEXT pcontext,
     pcontext->theme = GetNCCaptionTheme(hWnd, pcontext->wi.dwStyle);
     pcontext->DarkMode = GetPropW(hWnd, immersive_dark_mode_propW) != NULL &&
                          ThemeCaptionIsLight(pcontext->theme);
+    ThemeMarkDarkFrame(hWnd, pcontext->DarkMode || !ThemeCaptionIsLight(pcontext->theme));
     pcontext->scrolltheme = GetNCScrollbarTheme(hWnd, pcontext->wi.dwStyle);
 
     pcontext->CaptionHeight = pcontext->wi.cyWindowBorders;
@@ -638,6 +651,36 @@ ThemeCaptionButtonIsLeft(INT OffsetType, const RECT *ButtonRect, const RECT *Win
     }
 }
 
+static LONG g_ThemeLiber = -1;
+
+static LONG
+ThemeReadLiber(void)
+{
+    DWORD value = 0, size = sizeof(value);
+
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Shell\\Design", L"Experience", RRF_RT_REG_DWORD,
+                        NULL, &value, &size) == ERROR_SUCCESS && value == 1;
+}
+
+static BOOL
+ThemeIsLiber(void)
+{
+    if (g_ThemeLiber < 0)
+        InterlockedCompareExchange(&g_ThemeLiber, ThemeReadLiber(), -1);
+    ASSERT(g_ThemeLiber == 0 || g_ThemeLiber == 1);
+    return g_ThemeLiber == 1;
+}
+
+BOOL
+ThemeReloadLiber(void)
+{
+    LONG read = ThemeReadLiber();
+    LONG previous = InterlockedExchange(&g_ThemeLiber, read);
+
+    ASSERT(read == 0 || read == 1);
+    return previous >= 0 && previous != read;
+}
+
 static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME htheme, INT buttonHeight)
 {
     PWND_DATA pwndData;
@@ -692,6 +735,24 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
     topOverhang = ThemeGetMaximizedTopOverhang(wi);
     hasMinMax = (style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) && !(wi->dwExStyle & WS_EX_TOOLWINDOW);
     hasHelp = (wi->dwExStyle & WS_EX_CONTEXTHELP) && !hasMinMax && !(wi->dwExStyle & WS_EX_TOOLWINDOW);
+    if (composited && ThemeIsLiber() && !(wi->dwExStyle & WS_EX_TOOLWINDOW))
+    {
+        ULONG index = 0;
+        for (i = CLOSEBUTTON; i <= HELPBUTTON; i++)
+        {
+            if (((i == MAXBUTTON || i == MINBUTTON) && !hasMinMax) || (i == HELPBUTTON && !hasHelp))
+            {
+                SetRectEmpty(&pwndData->rcCaptionButtons[i]);
+                pwndData->CaptionButtonLeft[i] = FALSE;
+                continue;
+            }
+            DwmLiberCaptionButtonRect(rcCurrent.right, captionBtnHeight, dpi, index++, &pwndData->rcCaptionButtons[i]);
+            if (pwndData->rcCaptionButtons[i].top < topOverhang)
+                OffsetRect(&pwndData->rcCaptionButtons[i], 0, topOverhang - pwndData->rcCaptionButtons[i].top);
+            pwndData->CaptionButtonLeft[i] = FALSE;
+        }
+        return;
+    }
 
     for (i = CLOSEBUTTON; i <= HELPBUTTON; i++)
     {
@@ -872,7 +933,21 @@ ThemeDrawCaptionGlyphButton(PDRAW_CONTEXT pcontext,
         fill = TRUE;
     }
 
-    if (fill)
+    if (fill && ThemeIsLiber() && !fillNormal)
+    {
+        HBRUSH brush = CreateSolidBrush(background);
+        INT corner = MulDiv(2 * DWM_LIBER_CAPTION_BUTTON_R, dpi ? dpi : 96, 96);
+        if (brush)
+        {
+            HGDIOBJ oldFill = SelectObject(pcontext->hDC, brush);
+            HGDIOBJ oldEdge = SelectObject(pcontext->hDC, GetStockObject(NULL_PEN));
+            RoundRect(pcontext->hDC, rect->left, rect->top, rect->right + 1, rect->bottom + 1, corner, corner);
+            SelectObject(pcontext->hDC, oldEdge);
+            SelectObject(pcontext->hDC, oldFill);
+            DeleteObject(brush);
+        }
+    }
+    else if (fill)
         ThemeFillSolidRect(pcontext->hDC, rect, background);
 
     if (iStateId == BUTTON_DISABLED || iStateId == BUTTON_INACTIVE_DISABLED)
@@ -1103,7 +1178,11 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
     if (pcontext->DarkMode)
         ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
                                     &pwndData->rcCaptionButtons[buttonId],
-                                    ThemeDarkCaptionColor(pcontext), TRUE, ThemeCaptionDpi(pcontext));
+                                    ThemeDarkCaptionColor(pcontext), !ThemeIsLiber(), ThemeCaptionDpi(pcontext));
+    else if (ThemeIsLiber() && !(pcontext->wi.dwExStyle & WS_EX_TOOLWINDOW))
+        ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
+                                    &pwndData->rcCaptionButtons[buttonId],
+                                    RGB(243, 243, 243), FALSE, ThemeCaptionDpi(pcontext));
     else if (ThemeUseCaptionGlyphs(pcontext->theme, iPartId, iStateId, &background))
         ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
                                     &pwndData->rcCaptionButtons[buttonId], background, FALSE,

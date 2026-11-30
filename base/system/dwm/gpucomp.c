@@ -113,7 +113,7 @@ DwmGpuComposeNeedsSurfacePixels(const DWM_WIN *Window)
 }
 
 BOOL
-DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
+DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPixels,
                    BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount)
 {
     DPT_SCOPE Trace;
@@ -122,7 +122,7 @@ DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
     if (!DwmD3dIsActive())
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_BEGIN);
-    Result = DwmD3dBegin(BackdropColor, BackdropPixels, RefreshBackdrop, Damage, DamageCount);
+    Result = DwmD3dBegin(BackdropColor, BackdropPixels, MicaPixels, RefreshBackdrop, Damage, DamageCount);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
 }
@@ -158,7 +158,7 @@ DwmGpuComposeBlurRect(const RECT *Rect, ULONG Radius)
 
 BOOL
 DwmGpuComposeBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
-                        LONG OriginX, LONG OriginY, ULONG Radius)
+                        LONG OriginX, LONG OriginY, ULONG Radius, FLOAT Saturation)
 {
     DPT_SCOPE Trace;
     BOOL Result;
@@ -166,16 +166,15 @@ DwmGpuComposeBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
     if (!DwmD3dIsActive())
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_BLUR);
-    Result = DwmD3dBlurWindow(Window, Rectangles, OriginX, OriginY, Radius);
+    Result = DwmD3dBlurWindow(Window, Rectangles, OriginX, OriginY, Radius, Saturation);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
 }
 
 BOOL
 DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
-                    LONG Width, LONG Height, LONG Offset, LONG WideExtent,
-                    LONG Radius, BOOL Active, ULONG WideOpacity, ULONG TightOpacity,
-                    ULONG WindowAlpha)
+                    LONG Width, LONG Height, const DWM_GPU_SHADOW *Shadow,
+                    LONG Radius, ULONG WindowAlpha)
 {
     DPT_SCOPE Trace;
     BOOL Result;
@@ -183,10 +182,45 @@ DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
     if (!DwmD3dIsActive())
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_SHADOW);
-    Result = DwmD3dShadow(Bounds, X, Y, Width, Height, Offset, WideExtent,
-                          Radius, Active, WideOpacity, TightOpacity, WindowAlpha);
+    Result = DwmD3dShadow(Bounds, X, Y, Width, Height, Shadow, Radius, WindowAlpha);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
+}
+
+static BOOL
+DwmGpuComposeFrameEdgePart(LONGLONG X, LONGLONG Y, LONG Width, LONG Height, LONG Radius, ULONG Color,
+                           BOOL Bevel, ULONG WindowAlpha, LONGLONG Left, LONGLONG Top, LONGLONG Right,
+                           LONGLONG Bottom)
+{
+    RECT Part;
+
+    if (Right <= Left || Bottom <= Top || Left < LONG_MIN || Top < LONG_MIN || Right > LONG_MAX || Bottom > LONG_MAX)
+        return TRUE;
+    SetRect(&Part, (LONG)Left, (LONG)Top, (LONG)Right, (LONG)Bottom);
+    return DwmD3dFrameEdge(&Part, X, Y, Width, Height, Radius, Color, Bevel, WindowAlpha);
+}
+
+BOOL
+DwmGpuComposeFrameEdge(LONGLONG X, LONGLONG Y, LONG Width, LONG Height, LONG Radius,
+                       ULONG Outline, ULONG Bevel, ULONG WindowAlpha)
+{
+    LONG Outset = DWM_LIBER_FRAME_OUTSET, BottomBand;
+
+    if (!DwmD3dIsActive())
+        return FALSE;
+    if (Width <= 0 || Height <= 0 || Radius < 0 || Radius > min(Width, Height) / 2 || WindowAlpha > 255)
+        return FALSE;
+    BottomBand = max(Height - Radius - Outset, Radius + Outset);
+    return DwmGpuComposeFrameEdgePart(X, Y, Width, Height, Radius, Outline, FALSE, WindowAlpha,
+                                      X - Outset, Y - Outset, X + Width + Outset, Y + Radius + Outset) &&
+           DwmGpuComposeFrameEdgePart(X, Y, Width, Height, Radius, Outline, FALSE, WindowAlpha,
+                                      X - Outset, Y + BottomBand, X + Width + Outset, Y + Height + Outset) &&
+           DwmGpuComposeFrameEdgePart(X, Y, Width, Height, Radius, Outline, FALSE, WindowAlpha,
+                                      X - Outset, Y + Radius + Outset, X, Y + BottomBand) &&
+           DwmGpuComposeFrameEdgePart(X, Y, Width, Height, Radius, Outline, FALSE, WindowAlpha,
+                                      X + Width, Y + Radius + Outset, X + Width + Outset, Y + BottomBand) &&
+           DwmGpuComposeFrameEdgePart(X, Y, Width, Height, Radius, Bevel, TRUE, WindowAlpha,
+                                      X, Y, X + Width, Y + Radius + Outset);
 }
 
 BOOL
@@ -214,9 +248,9 @@ DwmGpuComposeSetPointerImage(LONG Width, LONG Height, const ULONG *Image, const 
 }
 
 BOOL
-DwmGpuComposeMirror(HDC Screen)
+DwmGpuComposeMirror(HDC Screen, ULONG ReadRequest)
 {
-    return DwmD3dMirrorCanvas(Screen);
+    return DwmD3dMirrorCanvas(Screen, ReadRequest);
 }
 
 BOOL

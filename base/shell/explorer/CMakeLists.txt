@@ -6,9 +6,24 @@ endif()
 
 list(APPEND SOURCE
     appbar.cpp
+    audiodev.cpp
+    brightness.cpp
+    calstore.cpp
     desktop.cpp
+    dockmodel.cpp
+    experience.cpp
     explorer.cpp
+    libercalendar.cpp
+    libercontrol.cpp
+    liberdock.cpp
+    libermenu.cpp
+    liberoverflow.cpp
+    liberpreview.cpp
+    libershell.cpp
+    liberstart.cpp
+    liberwidgets.cpp
     notifyiconscust.cpp
+    powermode.cpp
     rshell.cpp
     settings.cpp
     shellservice.cpp
@@ -16,6 +31,7 @@ list(APPEND SOURCE
     startctxmnu.cpp
     startmnu.cpp
     startmnu2.cpp
+    startmodel.cpp
     startmnucust.cpp
     startmnusite.cpp
     startup.cpp
@@ -31,6 +47,7 @@ list(APPEND SOURCE
     trayprop.cpp
     traywnd.cpp
     util.cpp
+    widgetmodel.cpp
     precomp.h)
 
 file(GLOB explorer_rc_deps res/*.*)
@@ -51,8 +68,9 @@ add_rc_deps(explorer.rc ${explorer_rc_deps}
     ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/speaker_3.ico
     ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/speaker_mute.ico)
 add_executable(explorer ${SOURCE} explorer.rc)
-target_link_libraries(explorer shellframe uuid wine cpprt atl_classes)
+target_link_libraries(explorer liberui shellframe uuid wine cpprt atl_classes)
 set_module_type(explorer win32gui UNICODE)
 add_importlibs(explorer setupapi advapi32 gdi32 gdiplus user32 comctl32 ole32 oleaut32 shell32 explorerframe shlwapi shdocvw version uxtheme winmm iphlpapi powrprof msvcrt kernel32 ntdll)
+add_dependencies(explorer liber_tokens)
 add_pch(explorer precomp.h SOURCE)
 add_cd_file(TARGET explorer DESTINATION reactos FOR all)

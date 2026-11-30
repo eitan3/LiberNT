@@ -43,6 +43,7 @@ enum class PageId
     Power,
     Storage,
     Multitasking,
+    RemoteDesktop,
     About,
     Environment,
     Recovery,
@@ -65,6 +66,7 @@ enum class PageId
     Colors,
     LockScreen,
     Fonts,
+    LiberDesign,
     Apps,
     InstalledApps,
     DefaultApps,
@@ -295,7 +297,8 @@ public:
     PageBuilder(SettingsHost *host, const std::wstring &param, bool indexing) :
         Host(host),
         Param(param),
-        Indexing(indexing)
+        Indexing(indexing),
+        Entering(false)
     {
     }
 
@@ -321,11 +324,13 @@ public:
     SettingsHost *Host;
     std::wstring Param;
     bool Indexing;
+    bool Entering;
     std::wstring Title;
     std::vector<SettingGroup> Groups;
 };
 
 typedef void (*PAGE_BUILD)(PageBuilder &page);
+typedef bool (*PAGE_AVAILABLE)();
 
 struct PageInfo
 {
@@ -335,9 +340,11 @@ struct PageInfo
     PageId Parent;
     PAGE_BUILD Build;
     LPCWSTR Uri;
+    PAGE_AVAILABLE Available;
 };
 
 const PageInfo *FindPage(PageId id);
+bool PageAvailable(const PageInfo *info);
 const PageInfo *PageTable(UINT *count);
 
 std::wstring Str(UINT id);
@@ -383,6 +390,8 @@ void BuildSound(PageBuilder &page);
 void BuildPower(PageBuilder &page);
 void BuildStorage(PageBuilder &page);
 void BuildMultitasking(PageBuilder &page);
+void BuildRemoteDesktop(PageBuilder &page);
+bool RemoteDesktopAvailable();
 void BuildAbout(PageBuilder &page);
 void BuildEnvironment(PageBuilder &page);
 void BuildRecovery(PageBuilder &page);
@@ -406,6 +415,7 @@ void BuildTaskbar(PageBuilder &page);
 void BuildColors(PageBuilder &page);
 void BuildLockScreen(PageBuilder &page);
 void BuildFonts(PageBuilder &page);
+void BuildLiberDesign(PageBuilder &page);
 void BuildApps(PageBuilder &page);
 void BuildInstalledApps(PageBuilder &page);
 void BuildDefaultApps(PageBuilder &page);

@@ -126,6 +126,7 @@ extern "C" {
 #define LN_MESSAGE_BEEP       0x9
 #define LN_START_SCREENSAVE   0xA
 #define LN_LOGOFF_CANCELED    0xB
+#define LN_CONSOLE_KEY        0x100
 
 //
 // Undocumented flags for ExitWindowsEx
@@ -189,6 +190,9 @@ extern "C" {
 
 // co_IntUnloadKeyboardLayoutEx undocumented flags
 #define UKL_NOACTIVATENEXT 0x80000000
+
+// LiberNT-private SystemParametersInfo actions
+#define SPI_LIBER_SETEXPERIENCE 0x80000005
 
 BOOL WINAPI UpdatePerUserSystemParameters(DWORD dwReserved, BOOL bEnable);
 BOOL WINAPI SetLogonNotifyWindow(HWND Wnd);

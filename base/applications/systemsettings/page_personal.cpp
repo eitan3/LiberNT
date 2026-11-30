@@ -12,7 +12,10 @@ extern "C"
 }
 #include <commdlg.h>
 #include <shobjidl.h>
+#include <undocuser.h>
+#include <assert.h>
 #include <algorithm>
+#include "liberdesign.h"
 
 #define PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 #define EXPLORER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
@@ -50,6 +53,256 @@ SetEffect(DWORD effect, bool on)
     NotifyCompositor();
 }
 
+static LIBER_DESIGN g_LiberBase, g_LiberPending;
+static bool g_LiberStaged;
+
+static void
+LoadLiberDesign(LIBER_DESIGN *design)
+{
+    HKEY key = NULL;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        key = NULL;
+    LiberDesign_Load(key, design);
+    if (key)
+        RegCloseKey(key);
+}
+
+static void
+SendLiberSetting(LPCWSTR area)
+{
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)area, SMTO_ABORTIFHUNG, 2000, NULL);
+}
+
+static void
+NotifyLiberDesign(UINT notify)
+{
+    assert(notify != 0);
+    if (notify & LIBER_DESIGN_NOTIFY_EXPERIENCE)
+        SendLiberSetting(L"LiberExperience");
+    if (notify & LIBER_DESIGN_NOTIFY_COLORS)
+        SendLiberSetting(L"ImmersiveColorSet");
+    if (notify & LIBER_DESIGN_NOTIFY_TASKBAR)
+        SendLiberSetting(L"LiberTaskbar");
+    if (notify & LIBER_DESIGN_NOTIFY_WIDGETS)
+        SendLiberSetting(L"LiberWidgets");
+    if (notify & LIBER_DESIGN_NOTIFY_START)
+        SendLiberSetting(L"LiberStart");
+    if (notify & LIBER_DESIGN_NOTIFY_COMPOSITOR)
+        NotifyCompositor();
+}
+
+static void
+ApplyLiberDesign(SettingsHost *host)
+{
+    LIBER_DESIGN stored;
+    UINT changes, notify;
+    HKEY key;
+    LONG error;
+
+    assert(g_LiberStaged);
+    LoadLiberDesign(&stored);
+    changes = LiberDesign_Changes(&stored, &g_LiberPending);
+    if (!changes)
+        return;
+    error = RegCreateKeyExW(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
+    if (error == ERROR_SUCCESS)
+    {
+        error = LiberDesign_Store(key, &g_LiberPending, changes);
+        RegCloseKey(key);
+    }
+    if (error != ERROR_SUCCESS)
+    {
+        ShowError(host->Window(), (DWORD)error);
+        return;
+    }
+    if (changes & LIBER_DESIGN_CHANGE_EXPERIENCE)
+        SystemParametersInfoW(SPI_LIBER_SETEXPERIENCE, g_LiberPending.Experience, NULL, 0);
+    g_LiberBase = g_LiberPending;
+    notify = LiberDesign_Notifications(changes);
+    host->RunJob([notify]() { NotifyLiberDesign(notify); }, [host]() { host->Refresh(); });
+}
+
+static int CALLBACK
+LiberFontProc(const LOGFONTW *font, const TEXTMETRICW *metrics, DWORD type, LPARAM parameter)
+{
+    std::vector<std::wstring> *families = (std::vector<std::wstring> *)parameter;
+
+    UNREFERENCED_PARAMETER(metrics);
+    if (font->lfFaceName[0] == L'@' || !(type & TRUETYPE_FONTTYPE))
+        return 1;
+    for (size_t i = 0; i < families->size(); i++)
+    {
+        if (!lstrcmpiW((*families)[i].c_str(), font->lfFaceName))
+            return 1;
+    }
+    families->push_back(font->lfFaceName);
+    return 1;
+}
+
+void
+BuildLiberDesign(PageBuilder &page)
+{
+    SettingsHost *host = page.Host;
+    std::vector<std::wstring> styles, tints, fonts, names;
+    LIBER_DESIGN stored;
+    int selected = 0;
+
+    LoadLiberDesign(&stored);
+    if (!page.Indexing)
+    {
+        if (page.Entering || !g_LiberStaged)
+        {
+            g_LiberPending = stored;
+            g_LiberStaged = true;
+        }
+        else
+        {
+            LiberDesign_Rebase(&g_LiberBase, &stored, &g_LiberPending);
+        }
+        g_LiberBase = stored;
+    }
+    const LIBER_DESIGN &design = page.Indexing ? stored : g_LiberPending;
+
+    styles.push_back(Str(IDS_LIBER_CLASSIC));
+    styles.push_back(Str(IDS_LIBER_LIBER));
+    tints.push_back(Str(IDS_LIBER_TINT_OFF));
+    tints.push_back(Str(IDS_LIBER_TINT_SOFT));
+    tints.push_back(Str(IDS_LIBER_TINT_VIVID));
+
+    page.Group(Str(IDS_LIBER_GROUP));
+    page.Choice(Str(IDS_LIBER_EXPERIENCE), Str(IDS_LIBER_EXPERIENCE_DESC), L"panel_bottom_20_regular", styles,
+                (int)design.Experience, [](int index) { g_LiberPending.Experience = index == 1 ? 1 : 0; });
+    page.Choice(Str(IDS_LIBER_TINT), Str(IDS_LIBER_TINT_DESC), L"color_20_regular", tints, (int)design.SurfaceTint,
+                [](int index) { g_LiberPending.SurfaceTint = index >= 0 && index <= 2 ? (DWORD)index : 1; });
+
+    std::vector<std::wstring> accents;
+    for (UINT id = IDS_LIBER_ACCENT_FOLLOW; id <= IDS_LIBER_ACCENT_GRAPHITE; id++)
+        accents.push_back(Str(id));
+    assert(accents.size() == LIBER_DESIGN_ACCENT_PRESETS + 1);
+    page.Choice(Str(IDS_LIBER_ACCENT), Str(IDS_LIBER_ACCENT_DESC), L"paint_brush_20_regular", accents,
+                design.Accent < LIBER_DESIGN_ACCENT_PRESETS ? (int)design.Accent + 1 : 0,
+                [](int index)
+                {
+                    g_LiberPending.Accent = index > 0 && index <= LIBER_DESIGN_ACCENT_PRESETS ? (DWORD)(index - 1) :
+                                            LIBER_DESIGN_ACCENT_FOLLOW;
+                });
+
+    std::vector<std::wstring> shapes, aligns;
+    shapes.push_back(Str(IDS_LIBER_TASKBAR_CAPSULE));
+    shapes.push_back(Str(IDS_LIBER_TASKBAR_ROUNDED));
+    shapes.push_back(Str(IDS_LIBER_TASKBAR_CLASSIC));
+    page.Choice(Str(IDS_LIBER_TASKBAR), Str(IDS_LIBER_TASKBAR_DESC), L"panel_bottom_20_regular", shapes,
+                (int)design.TaskbarStyle,
+                [](int index) { g_LiberPending.TaskbarStyle = index >= 0 && index <= 2 ? (DWORD)index : 0; });
+    aligns.push_back(Str(IDS_LIBER_ALIGN_CENTER));
+    aligns.push_back(Str(IDS_LIBER_ALIGN_CORNER));
+    page.Choice(Str(IDS_LIBER_ALIGN), Str(IDS_LIBER_ALIGN_DESC), L"panel_bottom_20_regular", aligns,
+                (int)design.TaskbarAlignment,
+                [](int index) { g_LiberPending.TaskbarAlignment = index == 1 ? 1 : 0; });
+    std::vector<std::wstring> directions, trays;
+    directions.push_back(Str(IDS_LIBER_DIRECTION_LTR));
+    directions.push_back(Str(IDS_LIBER_DIRECTION_RTL));
+    page.Choice(Str(IDS_LIBER_DIRECTION), Str(IDS_LIBER_DIRECTION_DESC), L"local_language_20_regular", directions,
+                (int)design.Direction, [](int index) { g_LiberPending.Direction = index == 1 ? 1 : 0; });
+    trays.push_back(Str(IDS_LIBER_TRAY_CORNER));
+    trays.push_back(Str(IDS_LIBER_TRAY_START));
+    page.Choice(Str(IDS_LIBER_TRAY), Str(IDS_LIBER_TRAY_DESC), L"panel_bottom_20_regular", trays,
+                (int)design.TrayPosition, [](int index) { g_LiberPending.TrayPosition = index == 1 ? 1 : 0; });
+
+    std::vector<std::wstring> starts, columns, rows;
+    starts.push_back(Str(IDS_LIBER_START_STYLE_LIBER));
+    starts.push_back(Str(IDS_LIBER_START_STYLE_CLASSIC));
+    page.Choice(Str(IDS_LIBER_START_STYLE), Str(IDS_LIBER_START_STYLE_DESC), L"apps_list_20_regular", starts,
+                (int)design.StartStyle,
+                [](int index)
+                {
+                    g_LiberPending.StartStyle = index == 1 ? LIBER_DESIGN_START_CLASSIC : LIBER_DESIGN_START_LIBER;
+                });
+    for (DWORD count = LIBER_DESIGN_START_COLUMNS_MIN; count <= LIBER_DESIGN_START_COLUMNS_MAX; count++)
+        columns.push_back(Printf(L"%lu", count));
+    for (DWORD count = LIBER_DESIGN_START_ROWS_MIN; count <= LIBER_DESIGN_START_ROWS_MAX; count++)
+        rows.push_back(Printf(L"%lu", count));
+    SettingRow &columnRow = page.Choice(
+        Str(IDS_LIBER_START_COLUMNS), Str(IDS_LIBER_START_COLUMNS_DESC), L"apps_20_regular", columns,
+        (int)(design.StartColumns - LIBER_DESIGN_START_COLUMNS_MIN),
+        [](int index)
+        {
+            if (index >= 0 && index <= LIBER_DESIGN_START_COLUMNS_MAX - LIBER_DESIGN_START_COLUMNS_MIN)
+                g_LiberPending.StartColumns = LIBER_DESIGN_START_COLUMNS_MIN + (DWORD)index;
+        });
+    columnRow.Enabled = design.StartStyle == LIBER_DESIGN_START_LIBER;
+    SettingRow &rowRow = page.Choice(
+        Str(IDS_LIBER_START_ROWS), Str(IDS_LIBER_START_ROWS_DESC), L"apps_20_regular", rows,
+        (int)(design.StartRows - LIBER_DESIGN_START_ROWS_MIN),
+        [](int index)
+        {
+            if (index >= 0 && index <= LIBER_DESIGN_START_ROWS_MAX - LIBER_DESIGN_START_ROWS_MIN)
+                g_LiberPending.StartRows = LIBER_DESIGN_START_ROWS_MIN + (DWORD)index;
+        });
+    rowRow.Enabled = design.StartStyle == LIBER_DESIGN_START_LIBER;
+
+    std::vector<std::wstring> dims;
+    dims.push_back(Str(IDS_LIBER_DIM_NEUTRAL));
+    dims.push_back(Str(IDS_LIBER_DIM_TINTED));
+    page.Choice(Str(IDS_LIBER_DIM), Str(IDS_LIBER_DIM_DESC), L"weather_moon_20_regular", dims,
+                (int)design.WallpaperDim, [](int index) { g_LiberPending.WallpaperDim = index == 1 ? 1 : 0; });
+
+    page.Toggle(Str(IDS_LIBER_WIDGETS), Str(IDS_LIBER_WIDGETS_DESC), L"data_pie_20_regular", design.Widgets != 0,
+                [](int on) { g_LiberPending.Widgets = on ? 1 : 0; });
+
+    fonts.push_back(Str(IDS_LIBER_FONT_DEFAULT));
+    names.push_back(std::wstring());
+    if (!page.Indexing)
+    {
+        std::vector<std::wstring> families;
+        LOGFONTW query = { };
+        HDC dc = GetDC(NULL);
+
+        query.lfCharSet = DEFAULT_CHARSET;
+        EnumFontFamiliesExW(dc, &query, LiberFontProc, (LPARAM)&families, 0);
+        ReleaseDC(NULL, dc);
+        std::sort(families.begin(), families.end(),
+                  [](const std::wstring &a, const std::wstring &b) { return lstrcmpiW(a.c_str(), b.c_str()) < 0; });
+        for (size_t i = 0; i < families.size(); i++)
+        {
+            if (!lstrcmpiW(families[i].c_str(), L"Selawik"))
+                continue;
+            if (design.UiFont[0] && !lstrcmpiW(families[i].c_str(), design.UiFont))
+                selected = (int)fonts.size();
+            fonts.push_back(families[i]);
+            names.push_back(families[i]);
+        }
+    }
+    page.Choice(Str(IDS_LIBER_FONT), Str(IDS_LIBER_FONT_DESC), L"text_font_20_regular", fonts, selected,
+                [names](int index)
+                {
+                    if (index >= 0 && (size_t)index < names.size())
+                        StringCchCopyW(g_LiberPending.UiFont, _countof(g_LiberPending.UiFont), names[index].c_str());
+                });
+
+    if (page.Indexing)
+        return;
+    UINT changes = LiberDesign_Changes(&stored, &g_LiberPending);
+    page.Group();
+    SettingRow &apply = page.Button(Str(IDS_LIBER_CHANGES),
+                                    Str(changes ? IDS_LIBER_CHANGES_PENDING : IDS_LIBER_CHANGES_NONE),
+                                    L"checkmark_circle_20_regular", Str(IDS_LIBER_APPLY),
+                                    [host](int action)
+                                    {
+                                        if (action == 0)
+                                        {
+                                            ApplyLiberDesign(host);
+                                            return;
+                                        }
+                                        LoadLiberDesign(&g_LiberPending);
+                                        g_LiberBase = g_LiberPending;
+                                    });
+    apply.Actions.push_back(Str(IDS_CANCEL));
+    apply.Accent = true;
+    apply.Enabled = changes != 0;
+}
+
 void
 BuildPersonalization(PageBuilder &page)
 {
@@ -80,6 +333,7 @@ BuildPersonalization(PageBuilder &page)
         .Keywords = Str(IDS_BACKGROUND_KEYWORDS);
     page.Navigate(Str(IDS_PAGE_COLORS), Str(IDS_COLORS_DESC), L"color_20_regular", PageId::Colors)
         .Keywords = Str(IDS_COLORS_KEYWORDS);
+    page.Navigate(Str(IDS_PAGE_LIBER), Str(IDS_LIBER_PAGE_DESC), L"paint_brush_20_regular", PageId::LiberDesign);
     page.Navigate(Str(IDS_PAGE_LOCKSCREEN), Str(IDS_LOCKSCREEN_DESC), L"lock_closed_20_regular", PageId::LockScreen)
         .Keywords = Str(IDS_LOCKSCREEN_KEYWORDS);
     page.Navigate(Str(IDS_PAGE_TASKBAR), Str(IDS_TASKBAR_DESC), L"panel_bottom_20_regular", PageId::Taskbar);

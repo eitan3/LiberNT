@@ -573,6 +573,7 @@ static __inline VOID KiArm64WriteTimerCompare(ULONGLONG Value)
         ARM64_WRITE_SYSREG(CNTV_CVAL_EL0, Value);
     else
         ARM64_WRITE_SYSREG(CNTP_CVAL_EL0, Value);
+    ARM64_ISB();
 }
 
 static __inline VOID KiArm64WriteCntpCtl(ULONG v)
@@ -1544,7 +1545,7 @@ KeReenableTimerInterrupt(VOID)
     KiArm64StartLocalTimer();
     ASSERT(KeGetCurrentProcessorNumber() == 0);
     if (InterlockedExchange(&KiArm64DynamicTickEnabled, 1) == 0)
-        DPRINT1("[clock] Dynamic tick enabled: idle processors stop their clock interrupt, the clock owner sleeps up to %I64u ms\n",
+        DPRINT("[clock] Dynamic tick enabled: idle processors stop their clock interrupt, the clock owner sleeps up to %I64u ms\n",
                 KI_ARM64_MAXIMUM_IDLE_CLOCK_INTERVAL / 10000);
 }
 
