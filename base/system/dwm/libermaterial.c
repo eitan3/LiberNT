@@ -231,11 +231,12 @@ VOID
 DwmLiberWindowShadow(
     _In_ BOOLEAN Dark,
     _In_ BOOLEAN Active,
+    _In_ BOOLEAN Compact,
     _In_ ULONG Dpi,
     _Out_ PDWM_LIBER_SHADOW Shadow)
 {
-    const LIBER_SHADOW *Token = &(Dark ? LiberShadowsDark : LiberShadowsLight)[Active ? LIBER_ELEVATION_E64
-                                                                                       : LIBER_ELEVATION_WINDOW_INACTIVE];
+    const LIBER_SHADOW *Token = &(Dark ? LiberShadowsDark : LiberShadowsLight)[
+        !Active ? LIBER_ELEVATION_WINDOW_INACTIVE : Compact ? LIBER_ELEVATION_E32 : LIBER_ELEVATION_E64];
 
     assert(Shadow != NULL);
     DwmLiberShadowLayer(&Token->Ambient, Dpi, &Shadow->Ambient);
@@ -244,6 +245,7 @@ DwmLiberWindowShadow(
 
 VOID
 DwmLiberShadowMargins(
+    _In_ BOOLEAN Compact,
     _In_ ULONG Dpi,
     _Out_ RECT *Margins)
 {
@@ -257,7 +259,7 @@ DwmLiberShadowMargins(
         const DWM_LIBER_SHADOW_LAYER *Layers[2];
         UINT Layer;
 
-        DwmLiberWindowShadow((Index & 1) != 0, (Index & 2) != 0, Dpi, &Shadow);
+        DwmLiberWindowShadow((Index & 1) != 0, (Index & 2) != 0, Compact, Dpi, &Shadow);
         Layers[0] = &Shadow.Ambient;
         Layers[1] = &Shadow.Contact;
         for (Layer = 0; Layer < 2; ++Layer)

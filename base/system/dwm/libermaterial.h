@@ -106,11 +106,13 @@ VOID
 DwmLiberWindowShadow(
     _In_ BOOLEAN Dark,
     _In_ BOOLEAN Active,
+    _In_ BOOLEAN Compact,
     _In_ ULONG Dpi,
     _Out_ PDWM_LIBER_SHADOW Shadow);
 
 VOID
 DwmLiberShadowMargins(
+    _In_ BOOLEAN Compact,
     _In_ ULONG Dpi,
     _Out_ RECT *Margins);
 

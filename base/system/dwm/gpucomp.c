@@ -72,6 +72,12 @@ DwmGpuComposeIsActive(void)
     return DwmD3dIsActive();
 }
 
+BOOL
+DwmGpuComposeIsSoftware(void)
+{
+    return DwmD3dIsSoftware();
+}
+
 void
 DwmGpuComposeScene(const DWM_WIN *Windows, ULONG Count,
                    const RECTL *BlurRects, ULONG BlurRectCount,

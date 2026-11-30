@@ -218,7 +218,7 @@ static void TestFrameShadow(void)
     RECT Margins;
     UINT Index;
 
-    DwmLiberWindowShadow(FALSE, TRUE, 96, &Shadow);
+    DwmLiberWindowShadow(FALSE, TRUE, FALSE, 96, &Shadow);
     ok(Shadow.Ambient.Offset == 36 && Shadow.Ambient.Sigma == 45.0 && Shadow.Ambient.Support == 113 &&
        Shadow.Ambient.Opacity == 302,
        "the active light ambient layer is shadow-64 0 36 90 #0000004d: %ld %g %ld %lu\n", Shadow.Ambient.Offset,
@@ -227,25 +227,25 @@ static void TestFrameShadow(void)
        Shadow.Contact.Opacity == 141,
        "the active light contact layer is 0 10 26 #00000024: %ld %g %ld %lu\n", Shadow.Contact.Offset,
        Shadow.Contact.Sigma, Shadow.Contact.Support, Shadow.Contact.Opacity);
-    DwmLiberWindowShadow(TRUE, TRUE, 96, &Shadow);
+    DwmLiberWindowShadow(TRUE, TRUE, FALSE, 96, &Shadow);
     ok(Shadow.Ambient.Opacity == 600 && Shadow.Contact.Opacity == 322 && Shadow.Ambient.Offset == 36 &&
        Shadow.Ambient.Support == 113,
        "dark doubles the opacity and keeps the geometry: %lu %lu\n", Shadow.Ambient.Opacity, Shadow.Contact.Opacity);
-    DwmLiberWindowShadow(FALSE, FALSE, 96, &Shadow);
+    DwmLiberWindowShadow(FALSE, FALSE, FALSE, 96, &Shadow);
     ok(Shadow.Ambient.Offset == 14 && Shadow.Ambient.Sigma == 18.0 && Shadow.Ambient.Opacity == 161 &&
        Shadow.Contact.Offset == 3 && Shadow.Contact.Sigma == 4.0 && Shadow.Contact.Opacity == 78,
        "an inactive window uses the lighter windowInactive elevation: %ld %g %lu, %ld %g %lu\n",
        Shadow.Ambient.Offset, Shadow.Ambient.Sigma, Shadow.Ambient.Opacity, Shadow.Contact.Offset,
        Shadow.Contact.Sigma, Shadow.Contact.Opacity);
-    DwmLiberWindowShadow(TRUE, FALSE, 96, &Shadow);
+    DwmLiberWindowShadow(TRUE, FALSE, FALSE, 96, &Shadow);
     ok(Shadow.Ambient.Opacity == 341 && Shadow.Contact.Opacity == 200, "dark inactive: %lu %lu\n",
        Shadow.Ambient.Opacity, Shadow.Contact.Opacity);
-    DwmLiberWindowShadow(FALSE, TRUE, 144, &Shadow);
+    DwmLiberWindowShadow(FALSE, TRUE, FALSE, 144, &Shadow);
     ok(Shadow.Ambient.Offset == 54 && Shadow.Ambient.Sigma == 67.5 && Shadow.Ambient.Support == 169 &&
        Shadow.Contact.Offset == 15 && Shadow.Ambient.Opacity == 302,
        "offsets and blur scale with DPI, opacity does not: %ld %g %ld\n", Shadow.Ambient.Offset,
        Shadow.Ambient.Sigma, Shadow.Ambient.Support);
-    DwmLiberWindowShadow(FALSE, TRUE, 0, &Shadow);
+    DwmLiberWindowShadow(FALSE, TRUE, FALSE, 0, &Shadow);
     ok(Shadow.Ambient.Offset == 36 && Shadow.Ambient.Sigma == 45.0, "DPI 0 uses 96\n");
 
     for (Index = 0; Index < LIBER_ELEVATION_COUNT; ++Index)
@@ -260,13 +260,29 @@ static void TestFrameShadow(void)
            Layer.Support, Layer.Opacity);
     }
 
-    DwmLiberShadowMargins(96, &Margins);
+    DwmLiberShadowMargins(FALSE, 96, &Margins);
     ok(Margins.left == 113 && Margins.right == 113 && Margins.top == 77 && Margins.bottom == 149,
        "the margins hold 2.5 sigma of the 90 px blur around its 36 px drop: %ld %ld %ld %ld\n", Margins.left,
        Margins.top, Margins.right, Margins.bottom);
-    DwmLiberShadowMargins(192, &Margins);
+    DwmLiberShadowMargins(FALSE, 192, &Margins);
     ok(Margins.left == 225 && Margins.top == 153 && Margins.bottom == 297, "margins at 192 DPI: %ld %ld %ld\n",
        Margins.left, Margins.top, Margins.bottom);
+
+    DwmLiberWindowShadow(FALSE, TRUE, TRUE, 96, &Shadow);
+    ok(Shadow.Ambient.Offset == 18 && Shadow.Ambient.Sigma == 24.0 && Shadow.Ambient.Support == 60 &&
+       Shadow.Ambient.Opacity == 200 && Shadow.Contact.Offset == 4 && Shadow.Contact.Sigma == 6.0 &&
+       Shadow.Contact.Support == 15 && Shadow.Contact.Opacity == 102,
+       "a compact active shadow is shadow-32 0 18 48 #00000033, 0 4 12 #0000001a: %ld %g %ld %lu, %ld %g %ld %lu\n",
+       Shadow.Ambient.Offset, Shadow.Ambient.Sigma, Shadow.Ambient.Support, Shadow.Ambient.Opacity,
+       Shadow.Contact.Offset, Shadow.Contact.Sigma, Shadow.Contact.Support, Shadow.Contact.Opacity);
+    DwmLiberWindowShadow(FALSE, FALSE, TRUE, 96, &Shadow);
+    ok(Shadow.Ambient.Offset == 14 && Shadow.Ambient.Sigma == 18.0 && Shadow.Contact.Sigma == 4.0,
+       "a compact inactive shadow keeps windowInactive: %ld %g %g\n", Shadow.Ambient.Offset, Shadow.Ambient.Sigma,
+       Shadow.Contact.Sigma);
+    DwmLiberShadowMargins(TRUE, 96, &Margins);
+    ok(Margins.left == 60 && Margins.right == 60 && Margins.top == 42 && Margins.bottom == 78,
+       "compact margins hold 2.5 sigma of the 48 px blur around its 18 px drop: %ld %ld %ld %ld\n", Margins.left,
+       Margins.top, Margins.right, Margins.bottom);
 }
 
 static void TestFrameEdge(void)

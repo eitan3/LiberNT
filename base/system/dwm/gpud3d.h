@@ -17,6 +17,7 @@ extern "C" {
 
 BOOL DwmD3dInitialize(LONG Width, LONG Height);
 BOOL DwmD3dIsActive(void);
+BOOL DwmD3dIsSoftware(void);
 const char *DwmD3dRendererName(void);
 void DwmD3dShutdown(void);
 BOOL DwmD3dResize(LONG Width, LONG Height);

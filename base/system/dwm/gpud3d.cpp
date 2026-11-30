@@ -1944,6 +1944,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
 }
 
 BOOL DwmD3dIsActive(void) { return State.Active; }
+BOOL DwmD3dIsSoftware(void) { return State.Active && State.Software; }
 const char *DwmD3dRendererName(void) { return State.Active ? State.Renderer : NULL; }
 
 void

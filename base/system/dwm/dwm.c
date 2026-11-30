@@ -223,6 +223,7 @@ static LONG g_shadowActiveOffset;
 static LONG g_shadowInactiveOffset;
 static LONG g_shadowWideExtent;
 static BOOL g_shadowLiber;
+static BOOL g_shadowCompact;
 static DWM_SHADOW_KERNEL g_shadowWide;
 static DWM_SHADOW_KERNEL g_shadowActiveTight;
 static DWM_SHADOW_KERNEL g_shadowInactiveTight;
@@ -345,7 +346,7 @@ DwmShadowSetMargins(void)
     g_shadowMarginBottom = max(g_shadowWideExtent, MulDiv(DWM_SHADOW_BOTTOM_MARGIN_96, dpi, 96));
     if (!g_shadowLiber)
         return;
-    DwmLiberShadowMargins((ULONG)dpi, &Liber);
+    DwmLiberShadowMargins(g_shadowCompact != FALSE, (ULONG)dpi, &Liber);
     g_shadowMarginLeft = max(g_shadowMarginLeft, Liber.left);
     g_shadowMarginTop = max(g_shadowMarginTop, Liber.top);
     g_shadowMarginRight = max(g_shadowMarginRight, Liber.right);
@@ -374,7 +375,7 @@ DwmShadowBuildLiberKernels(LONG dpi, DWM_SHADOW_KERNEL Kernels[2][2])
     {
         DWM_LIBER_SHADOW Shadow;
 
-        DwmLiberWindowShadow(FALSE, Active != 0, (ULONG)dpi, &Shadow);
+        DwmLiberWindowShadow(FALSE, Active != 0, g_shadowCompact != FALSE, (ULONG)dpi, &Shadow);
         if (!DwmShadowBuildKernel(&Kernels[Active][0], Shadow.Ambient.Support, Shadow.Ambient.Sigma) ||
             !DwmShadowBuildKernel(&Kernels[Active][1], Shadow.Contact.Support, Shadow.Contact.Sigma))
         {
@@ -383,6 +384,19 @@ DwmShadowBuildLiberKernels(LONG dpi, DWM_SHADOW_KERNEL Kernels[2][2])
         }
     }
     return TRUE;
+}
+
+static void
+DwmShadowSetCompact(BOOL Compact)
+{
+    DWM_SHADOW_KERNEL Liber[2][2];
+
+    assert(g_shadowDpi > 0);
+    g_shadowCompact = Compact;
+    DwmShadowFreeLiberKernels(g_shadowLiberKernels);
+    if (DwmShadowBuildLiberKernels(g_shadowDpi, Liber))
+        memcpy(g_shadowLiberKernels, Liber, sizeof(g_shadowLiberKernels));
+    DwmShadowSetMargins();
 }
 
 static BOOL
@@ -2811,7 +2825,7 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
     {
         DWM_LIBER_SHADOW Liber;
 
-        DwmLiberWindowShadow(dark, active, (ULONG)g_shadowDpi, &Liber);
+        DwmLiberWindowShadow(dark, active, g_shadowCompact != FALSE, (ULONG)g_shadowDpi, &Liber);
         wideKernel = &g_shadowLiberKernels[active ? 1 : 0][0];
         tightKernel = &g_shadowLiberKernels[active ? 1 : 0][1];
         if (!g_shadowLiber || wideKernel->Prefix == NULL || tightKernel->Prefix == NULL)
@@ -5092,6 +5106,11 @@ DwmComposeLoop(HANDLE hStopEvent)
             {
                 g_shadowLiber = Liber;
                 DwmShadowSetMargins();
+                forceFull = TRUE;
+            }
+            if (DwmGpuComposeIsSoftware() != g_shadowCompact && g_shadowDpi > 0)
+            {
+                DwmShadowSetCompact(DwmGpuComposeIsSoftware());
                 forceFull = TRUE;
             }
         }
