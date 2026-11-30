@@ -905,6 +905,7 @@ HalpFdtQueryRequirements(
     return STATUS_SUCCESS;
 }
 
+#ifndef UNIT_TEST
 NTSTATUS
 NTAPI
 HalpFdtRegisterSerialConnection(
@@ -984,6 +985,7 @@ HalpFdtRegisterSerialConnection(
     ObDereferenceObject(FileObject);
     return Status;
 }
+#endif
 
 static
 VOID

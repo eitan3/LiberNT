@@ -14,6 +14,7 @@
 #include <libernt/fdtlib.h>
 
 #define UNIT_TEST
+#define NTHALAPI
 
 typedef enum _BUS_QUERY_ID_TYPE
 {
