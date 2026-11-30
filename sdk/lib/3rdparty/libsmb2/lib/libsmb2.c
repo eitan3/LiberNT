@@ -1529,6 +1529,7 @@ smb2_connect_share_async(struct smb2_context *smb2,
                 free_c_data(smb2, c_data);
                 return err;
         }
+        smb2->connect_data_owned = 1;
 
         return 0;
 }
@@ -5706,6 +5707,7 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
                                         smb2->session_id = server->session_counter++;
                                 }
                                 smb2->connect_data = c_data;
+                                smb2->connect_data_owned = 1;
                                 smb2->next_pdu = smb2_allocate_pdu(smb2, SMB2_SESSION_SETUP,
                                                smb2_session_setup_request_cb, cb_data);
                                 more_processing_needed = 1;
@@ -5764,6 +5766,7 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
                                 return;
                         }
                         smb2->connect_data = c_data;
+                        smb2->connect_data_owned = 1;
 
                         /* alloc a pdu for next request */
                         smb2->next_pdu = smb2_allocate_pdu(smb2, SMB2_SESSION_SETUP,
@@ -5829,6 +5832,7 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
                                 return;
                         }
                         smb2->connect_data = c_data;
+                        smb2->connect_data_owned = 1;
                         if  (!smb2->session_id) {
                                 smb2->session_id = server->session_counter++;
                         }
@@ -6359,6 +6363,7 @@ int smb2_serve_port(struct smb2_server *server, const int max_connections, smb2_
                                         }
                                         c_data->server_context = server;
                                         smb2->connect_data = c_data;
+                                        smb2->connect_data_owned = 1;
 
                                         /* alloc a pdu for first server request */
                                         smb2->pdu = smb2_allocate_pdu(smb2, SMB2_NEGOTIATE, smb2_negotiate_request_cb, c_data);
