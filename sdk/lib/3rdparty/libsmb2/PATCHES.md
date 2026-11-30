@@ -80,6 +80,10 @@ header.
    `smb3_encrypt_pdu()` sets an error, frees the sealed buffer and returns -1, which
    `smb2_queue_pdu()` already treats as a rejected PDU. On a platform with the `random()`
    fallback this also means no context is created when every strong source fails there.
+5. `lib/libsmb2.c`, `smb2_connect_share_async()`: the `smb2->user == NULL` error path returned without
+   freeing the `struct connect_data` the function had just allocated; it now calls `free_c_data()`, as
+   the error paths around it do. clang's static analyzer reported the leak. The branch is not reached in
+   practice, because `smb2_init_context()` always sets a user.
 
 Nothing else in an imported file differs from the revision above.
 
