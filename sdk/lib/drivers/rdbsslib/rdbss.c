@@ -7220,13 +7220,43 @@ RxLogEventWithAnnotation(
     UNIMPLEMENTED;
 }
 
+/*
+ * @implemented
+ */
 NTSTATUS
 NTAPI
 RxLowIoCompletion(
     PRX_CONTEXT RxContext)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    DPRINT("RxLowIoCompletion(%p)\n", RxContext);
+
+    /* The mini-rdr calls this from the thread that finished a LOWIO operation it
+     * left pending, with IoStatusBlock holding the result. A synchronous submitter
+     * is in RxWaitSync inside RxLowIoSubmit's loop (rxce.c:5585-5590) and picks the
+     * status up from there once the sync event is signalled; an asynchronous one
+     * returned STATUS_PENDING to the I/O manager (rxce.c:5560-5565) after taking a
+     * context reference and marking the IRP pending, so the request is finished
+     * here: the completion routine releases what the submitter acquired
+     * (RxLowIoReadShellCompletion, below), then the IRP is completed and the
+     * reference dropped (RxCompleteRequest, nfs41_driver.c:1953 is the caller).
+     */
+    if (!BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
+    {
+        RxSignalSynchronousWaiter(RxContext);
+        return STATUS_SUCCESS;
+    }
+
+    Status = RxLowIoCompletionTail(RxContext);
+    if (Status == STATUS_MORE_PROCESSING_REQUIRED || Status == STATUS_RETRY)
+    {
+        return Status;
+    }
+
+    return RxCompleteRequest(RxContext, Status);
 }
 
 /*
