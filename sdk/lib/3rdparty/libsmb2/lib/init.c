@@ -82,6 +82,11 @@
 
 #include "compat.h"
 
+#if defined(_WIN32) && !defined(_XBOX)
+#include <windows.h>
+#include <bcrypt.h>
+#endif
+
 #include "smb2.h"
 #include "libsmb2.h"
 #include "libsmb2-private.h"
@@ -338,6 +343,9 @@ void smb2_destroy_url(struct smb2_url *url)
  * sequence rather than failing. Returns 0 when the bytes came from a
  * strong source and -1 when the fallback was used.
  *
+ * Windows is the exception: there BCryptGenRandom is the only source,
+ * so when it fails the caller gets -1 and must not use the buffer.
+ *
  * On Linux, getrandom() with flags 0 blocks until the CRNG is seeded,
  * and glibc arc4random_buf() calls it that way. smb2_init_context()
  * would then hang at early boot, and the /dev/urandom fallback below
@@ -349,7 +357,13 @@ smb2_random_bytes(void *buf, size_t len)
 {
         uint8_t *p = buf;
 
-#if defined(HAVE_ARC4RANDOM_BUF) && \
+#if defined(_WIN32) && !defined(_XBOX)
+        if (BCryptGenRandom(NULL, p, (ULONG)len,
+                            BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) {
+                return -1;
+        }
+        return 0;
+#elif defined(HAVE_ARC4RANDOM_BUF) && \
         !(defined(__linux__) && (defined(HAVE_GETRANDOM) || \
                                  defined(HAVE_DEV_URANDOM)))
         arc4random_buf(p, len);
