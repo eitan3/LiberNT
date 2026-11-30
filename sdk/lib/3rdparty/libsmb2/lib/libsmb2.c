@@ -1497,6 +1497,7 @@ smb2_connect_share_async(struct smb2_context *smb2,
                 return -ENOMEM;
         }
         if (smb2->user == NULL) {
+                free_c_data(smb2, c_data);
                 smb2_set_error(smb2, "smb2->user is NULL");
                 return -ENOMEM;
         }
