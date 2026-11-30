@@ -67,6 +67,19 @@ header.
    the server's paths and `smb2_connect_share_async()` to 1, `smb2_connect_async()` to 0.
    `smb2_destroy_context()` frees only when it is set, so a public caller's callback data is
    never freed.
+4. `lib/init.c`, `smb2_init_context()`; `lib/ntlmssp.c`, `encode_ntlm_challenge()`;
+   `lib/smb3-seal.c`, `smb3_encrypt_pdu()`: the callers of `smb2_random_bytes()` ignored its
+   result. `smb2_init_context()` handed out a context whose challenge, salt or GUID had not
+   been filled when the fill failed (the zeros of the `calloc`), and the server's NTLMSSP
+   challenge and the AES-CCM/GCM nonce were used with the same failure unreported. Reason: a
+   value that has to be unpredictable is worse than useless when it is known, and the function
+   already reports a failed fill instead of hiding it on Windows. How: `smb2_init_context()`
+   fills the three values first and returns `NULL` when any fill fails (nothing else is
+   allocated in the context at that point); `encode_ntlm_challenge()` leaves through its
+   `finished` label with -1, which its caller already reports as "can not encode challenge";
+   `smb3_encrypt_pdu()` sets an error, frees the sealed buffer and returns -1, which
+   `smb2_queue_pdu()` already treats as a rejected PDU. On a platform with the `random()`
+   fallback this also means no context is created when every strong source fails there.
 
 Nothing else in an imported file differs from the revision above.
 
