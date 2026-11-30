@@ -598,7 +598,7 @@ void smb2_destroy_context(struct smb2_context *smb2)
                 smb2->cred_handle = NULL;
         }
 #endif
-        if (smb2->connect_data) {
+        if (smb2->connect_data && smb2->connect_data_owned) {
             free_c_data(smb2, smb2->connect_data);  /* sets smb2->connect_data to NULL */
         }
 
