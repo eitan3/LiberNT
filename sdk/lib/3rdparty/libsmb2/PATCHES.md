@@ -37,6 +37,19 @@ header.
    around `_vscprintf_so` is replaced by `#if 1`. Reason: the fallback `vasprintf`
    below it calls `_vscprintf_so` on every non-Xbox build, and the LiberNT CRT has
    neither `vasprintf` nor `_vscprintf`, so with the guard the name is undeclared.
+2. `lib/init.c`, `smb2_random_bytes()`: a Windows branch (`_WIN32` without `_XBOX`)
+   at the top of the function fills the buffer with
+   `BCryptGenRandom(NULL, p, len, BCRYPT_USE_SYSTEM_PREFERRED_RNG)` and returns 0, or
+   -1 when the call fails. `<windows.h>` and `<bcrypt.h>` are included for it after
+   `compat.h`. Every other platform takes the unchanged chain (`#elif`). Reason: none of
+   the function's strong sources (`HAVE_ARC4RANDOM_BUF`, `HAVE_GETRANDOM`,
+   `HAVE_DEV_URANDOM`) exists on Windows, so it always ended in the `random()` fallback,
+   which `lib/compat.c` maps to the CRT's `rand()`. The values it produces, the NTLMv2
+   client challenge, the SMB 3.1.1 preauth salt and the AES-CCM nonces, must be
+   unpredictable: a repeated or predicted CCM nonce under a given key breaks both the
+   confidentiality and the integrity of the sealed traffic. Windows therefore gets no
+   weak fallback: a failed call is reported as -1 instead of silently yielding bytes
+   from `rand()`.
 
 Nothing else in an imported file differs from the revision above.
 
@@ -76,13 +89,5 @@ HAVE_LINGER NEED_GETLOGIN_R NEED_GETPID NEED_RANDOM NEED_SRANDOM`
 | `-Wno-error=incompatible-function-pointer-types` | the tree compiles with `-Werror`; `lib/smb2-share-enum.c` passes a callback with another arity. No other warning is silenced: the library builds with the tree's `-Wall -Werror` |
 | `_U_=` (MSVC) | MSVC has no `__attribute__`; same as upstream |
 
-The DLL imports `ws2_32`, `msvcrt` and `kernel32`. It needs no feed and no download.
-
-## Known limitation carried from upstream
-
-`smb2_random_bytes()` in `lib/init.c` has no strong source on Windows: none of
-`HAVE_ARC4RANDOM_BUF`, `HAVE_GETRANDOM` and `HAVE_DEV_URANDOM` is defined, so the
-NTLMv2 client challenge, the SMB 3.1.1 preauth salt and the AES-CCM nonces come
-from the `random()` fallback, which `lib/compat.c` maps to the CRT's `rand()`.
-Until a Windows branch (for example `BCryptGenRandom`) is added there, these
-values are not unpredictable.
+The DLL imports `bcrypt`, `ws2_32`, `msvcrt` and `kernel32`. It needs no feed and no
+download.
