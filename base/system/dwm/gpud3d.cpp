@@ -1719,7 +1719,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     }
     if (Image == NULL)
         return FALSE;
-    BOOL Glass = !State.Software && Window->BackdropType == DWM_BACKDROP_TRANSIENT && Window->BackdropRegion != 0 &&
+    BOOL Glass = Window->BackdropType == DWM_BACKDROP_TRANSIENT && Window->BackdropRegion != 0 &&
         Window->BackdropOpacity < 255 && (!Client || Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW);
     DWM_LIBER_MICA MicaInfo = {};
     BOOL Mica = State.MicaValid && (!Client || Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW) &&
@@ -2165,10 +2165,7 @@ DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
         State.Scene.Valid = FALSE;
         return;
     }
-    RECT ZeroMargins = {};
-    DWM_GPU_SCENE_SPACE Space = {OriginX, OriginY, State.Width, State.Height,
-                                 State.Software ? 0 : BlurRadius,
-                                 State.Software ? ZeroMargins : *ShadowMargins};
+    DWM_GPU_SCENE_SPACE Space = {OriginX, OriginY, State.Width, State.Height, BlurRadius, *ShadowMargins};
     DwmGpuCacheScene(&State.Scene, Windows, Count, BlurRects, BlurRectCount, &Space, RefreshBackdrop, State.LowerUnchanged);
     State.SceneCurrent = TRUE;
     PruneClientSources(Windows, Count);
@@ -2590,8 +2587,6 @@ DwmD3dBlurRect(const RECT *Rect, ULONG Radius)
 {
     if (!State.Active || Rect == NULL || Radius > 64)
         return FALSE;
-    if (State.Software)
-        return TRUE;
     RECT Capture;
     if (!DwmGpuDamageBounds(&Capture, State.Width, State.Height, Rect->left, Rect->top, Rect->right, Rect->bottom) ||
         !DrawIntersects(Capture))
@@ -2623,7 +2618,7 @@ BOOL
 DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles, LONG OriginX, LONG OriginY, ULONG Radius,
                  FLOAT Saturation)
 {
-    if (!(Window->BlurFlags & DWM_BLUR_ENABLE) || State.Software)
+    if (!(Window->BlurFlags & DWM_BLUR_ENABLE))
         return TRUE;
     if (Radius > 64 || (Window->BlurRectCount != 0 && Rectangles == NULL))
         return FALSE;
@@ -2685,7 +2680,7 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
     if (!State.Active || Bounds == NULL || Params == NULL || Width <= 0 || Height <= 0 ||
         !(Params->WideSigma > 0.0f) || !(Params->TightSigma > 0.0f))
         return FALSE;
-    if (State.Software || WindowAlpha == 0 || !DrawIntersects(*Bounds))
+    if (WindowAlpha == 0 || !DrawIntersects(*Bounds))
         return TRUE;
     Constants Data = {};
     SetRectangle(Data, Bounds->left, Bounds->top, Bounds->right, Bounds->bottom);
