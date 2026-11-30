@@ -461,7 +461,7 @@ private:
     ThemeTokens m_Tokens;
     Surface m_DockSurface;
     Surface m_TraySurface;
-    Surface m_Bands[LIBER_BLUR_BAND_LAYERS];
+    Surface m_Band;
     Surface m_PlateSurface;
     CLiberPanel *m_PlateRoot;
     LIBER_DOCK_METRICS m_Metrics;
@@ -792,18 +792,16 @@ void CLiberDock::PlaceBands(const RECT *prcMonitor)
 {
     BOOL glass = LiberShell_GlassEnabled() && m_Metrics.Style != LIBER_TASKBAR_STYLE_CLASSIC && !m_Metrics.Touched;
 
-    for (UINT i = 0; i < LIBER_BLUR_BAND_LAYERS; i++)
-    {
-        RECT band;
-        if (!m_Bands[i].Window())
-            continue;
-        LiberDock_BlurBand(prcMonitor, m_Dpi, &m_Metrics, i, &band);
-        m_Bands[i].SetPosition(band.left, band.top, MulDiv(band.right - band.left, 96, (int)m_Dpi),
-                               MulDiv(band.bottom - band.top, 96, (int)m_Dpi));
-        m_Bands[i].SetMaterial(glass ? (int)i : -1, 0, 0, 0.0f);
-        m_Bands[i].Render(AnimationClock::Now());
-        ShowWindow(m_Bands[i].Window(), glass ? SW_SHOWNOACTIVATE : SW_HIDE);
-    }
+    RECT band;
+
+    if (!m_Band.Window())
+        return;
+    LiberDock_BlurBand(prcMonitor, m_Dpi, &m_Metrics, &band);
+    m_Band.SetPosition(band.left, band.top, MulDiv(band.right - band.left, 96, (int)m_Dpi),
+                       MulDiv(band.bottom - band.top, 96, (int)m_Dpi));
+    m_Band.SetMaterial(glass ? LIBER_MATERIAL_THICK : -1, 0, 0, 0.0f);
+    m_Band.Render(AnimationClock::Now());
+    ShowWindow(m_Band.Window(), glass ? SW_SHOWNOACTIVATE : SW_HIDE);
 }
 
 void CLiberDock::PlacePlate(const RECT *prcMonitor, BOOL show)
@@ -1554,13 +1552,10 @@ HRESULT CLiberDock::Start(ITrayWindow *tray)
         return HRESULT_FROM_WIN32(GetLastError());
 
     DWORD exStyle = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-    for (UINT i = 0; i < LIBER_BLUR_BAND_LAYERS; i++)
+    if (m_Band.Create(NULL, L"Liber Scrim", exStyle | WS_EX_LAYERED | WS_EX_TRANSPARENT))
     {
-        if (m_Bands[i].Create(NULL, L"Liber Scrim", exStyle | WS_EX_LAYERED | WS_EX_TRANSPARENT))
-        {
-            m_Bands[i].SetDpi(m_Dpi);
-            m_Bands[i].SetMaterialFade(TRUE);
-        }
+        m_Band.SetDpi(m_Dpi);
+        m_Band.SetMaterialFade(TRUE);
     }
     if (!m_DockSurface.Create(NULL, L"Liber Dock", exStyle) || !m_TraySurface.Create(NULL, L"Liber Tray", exStyle))
         return E_FAIL;
@@ -1658,8 +1653,7 @@ void CLiberDock::Stop()
     m_TraySurface.SetRoot(NULL);
     m_DockSurface.Destroy();
     m_TraySurface.Destroy();
-    for (UINT i = 0; i < LIBER_BLUR_BAND_LAYERS; i++)
-        m_Bands[i].Destroy();
+    m_Band.Destroy();
     m_PlateSurface.SetRoot(NULL);
     m_PlateSurface.Destroy();
     delete m_PlateRoot;

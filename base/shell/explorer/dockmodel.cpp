@@ -218,13 +218,11 @@ VOID LiberDock_CellRect(const RECT *prcDock, UINT dpi, const LIBER_DOCK_METRICS 
     prcCell->bottom = prcDock->top + ScaleToDpi(pMetrics->PadY + pMetrics->Cell, dpi);
 }
 
-VOID LiberDock_BlurBand(const RECT *prcMonitor, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, UINT layer,
-                        RECT *prcBand)
+VOID LiberDock_BlurBand(const RECT *prcMonitor, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, RECT *prcBand)
 {
-    ATLASSERT(prcMonitor && prcBand && pMetrics && dpi != 0 && layer < LIBER_BLUR_BAND_LAYERS);
-    int height = ScaleToDpi(pMetrics->Reserve, dpi);
+    ATLASSERT(prcMonitor && prcBand && pMetrics && dpi != 0);
     *prcBand = *prcMonitor;
-    prcBand->top = prcMonitor->bottom - height * (int)(LIBER_BLUR_BAND_LAYERS - layer) / LIBER_BLUR_BAND_LAYERS;
+    prcBand->top = prcMonitor->bottom - ScaleToDpi(pMetrics->Reserve, dpi);
 }
 
 int LiberDock_StackOffset(const LIBER_DOCK_METRICS *pMetrics)

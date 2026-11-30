@@ -85,9 +85,7 @@ int LiberDock_TrayBlock(const LIBER_DOCK_METRICS *pMetrics, UINT cells, int tray
 VOID LiberDock_CellRect(const RECT *prcDock, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, int cellsLeftDip,
                         int trayBlockDip, UINT cells, UINT cell, RECT *prcCell);
 int LiberDock_StackOffset(const LIBER_DOCK_METRICS *pMetrics);
-#define LIBER_BLUR_BAND_LAYERS 4
-VOID LiberDock_BlurBand(const RECT *prcMonitor, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, UINT layer,
-                        RECT *prcBand);
+VOID LiberDock_BlurBand(const RECT *prcMonitor, UINT dpi, const LIBER_DOCK_METRICS *pMetrics, RECT *prcBand);
 
 struct ITrayWindow;
 HRESULT LiberDock_Start(ITrayWindow *Tray);
