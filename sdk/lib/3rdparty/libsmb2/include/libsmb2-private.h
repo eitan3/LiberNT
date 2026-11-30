@@ -220,6 +220,11 @@ struct smb2_context {
         smb2_error_cb error_cb;
         smb2_command_cb connect_cb;
         void *connect_data;
+        /* connect_data is a struct connect_data this library allocated, which
+         * smb2_destroy_context() frees (a server's context, or the one
+         * smb2_connect_share_async() made); the callback data a caller of the
+         * public smb2_connect_async() passes is never owned by the context */
+        int connect_data_owned;
         struct sync_cb_data connect_cb_data;
 
         int credits;

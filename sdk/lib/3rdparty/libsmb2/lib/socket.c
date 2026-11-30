@@ -1992,6 +1992,7 @@ smb2_connect_async(struct smb2_context *smb2, const char *server,
         if (err == 0) {
                 smb2->connect_cb   = cb;
                 smb2->connect_data = private_data;
+                smb2->connect_data_owned = 0;
         } else {
                 free(smb2->connecting_fds);
                 smb2->connecting_fds = NULL;
