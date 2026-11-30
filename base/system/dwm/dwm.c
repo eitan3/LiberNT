@@ -26,11 +26,14 @@
 #include "presenttrace.h"
 #include "settings.h"
 #include "libermaterial.h"
+#include <dpfilter.h>
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
-static void DwmLog(const char *s) { OutputDebugStringA(s); }
+ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
 
 static BOOL g_frameStats;
+/* Requested statistics bypass the default debug filter, which drops DbgPrint output from user mode. */
+static void DwmLog(const char *s) { if (g_frameStats) DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", s); else OutputDebugStringA(s); }
 static ULONGLONG g_statBlurDownTicks, g_statBlurFilterTicks, g_statBlurUpTicks;
 static void DwmStatCounter(LARGE_INTEGER *Counter);
 
@@ -4503,7 +4506,7 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   (PresentTicks * 1000000ull) / g_qpcPerSecond,
                   Pixels);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
 
         ++g_statFirstFrames;
     }
@@ -4522,7 +4525,7 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   g_statGpuDrawUser100ns / (10 * Frames),
                   g_statGpuDrawKernel100ns / (10 * Frames), Frames);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
 
         _snprintf(Message, sizeof(Message) - 1,
                   "DWM: preparation avg fetch %llu us, backdrop/metadata %llu us, "
@@ -4531,7 +4534,7 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   (g_statPrepareTicks * Us) / (g_qpcPerSecond * Frames),
                   (AllTicks * Us) / (g_qpcPerSecond * Frames), Frames);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
 
         _snprintf(Message, sizeof(Message) - 1,
                   "DWM: frame avg %llu us (backdrop %llu, compose %llu, "
@@ -4546,7 +4549,7 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   g_statPixels ? (AllTicks * 1000000000ull) /
                                      (g_qpcPerSecond * g_statPixels) : 0);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
 
         if (DwmGpuComposeIsActive())
         {
@@ -4556,7 +4559,7 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                       "DWM: GPU blur filtered %llu, reused %llu over %llu frames\n",
                       Filtered, Reused, Frames);
             Message[sizeof(Message) - 1] = '\0';
-            OutputDebugStringA(Message);
+            DwmLog(Message);
         }
 
         _snprintf(Message, sizeof(Message) - 1,
@@ -4569,14 +4572,14 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   (g_statAnimTicks * Us) / (g_qpcPerSecond * Frames),
                   (unsigned long)g_statWindows, g_statGlassPixels, g_statBlitPixels);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
 
         _snprintf(Message, sizeof(Message) - 1,
                   "DWM: glass constant %llu px, full-weight %llu px of %llu fast px\n",
                   g_statConstantGlassPixels, g_statFullWeightGlassPixels,
                   g_statGlassPixels);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
     }
     {
         char Message[192];
@@ -4589,7 +4592,7 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   g_statBackdropCacheHits, g_statBackdropCachePartials,
                   g_statBackdropCacheMisses, g_statBackdropMetadataHits);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
     }
     g_statBlurDownTicks = g_statBlurFilterTicks = g_statBlurUpTicks = 0;
     g_statBackdropCacheHits = g_statBackdropCachePartials = 0;
