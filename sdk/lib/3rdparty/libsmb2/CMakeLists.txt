@@ -9,7 +9,9 @@ add_definitions(
     -DNEED_RANDOM
     -DNEED_SRANDOM
     -DHAVE_TIME_H
-    -DHAVE_FCNTL_H)
+    -DHAVE_FCNTL_H
+    -DHAVE_STDLIB_H
+    -DHAVE_STRING_H)
 
 include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
