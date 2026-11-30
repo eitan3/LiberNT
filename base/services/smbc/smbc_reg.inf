@@ -6,4 +6,4 @@ HKLM,"SYSTEM\CurrentControlSet\Services\smbc","ImagePath",0x00020000,"%SystemRoo
 HKLM,"SYSTEM\CurrentControlSet\Services\smbc","ObjectName",0x00000000,"LocalSystem"
 HKLM,"SYSTEM\CurrentControlSet\Services\smbc","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\smbc","Type",0x00010001,0x00000010
-HKLM,"SYSTEM\CurrentControlSet\Services\smbc","DependOnService",0x00010000,"mrxsmb\0"
+HKLM,"SYSTEM\CurrentControlSet\Services\smbc","DependOnService",0x00010000,"mrxsmb"
