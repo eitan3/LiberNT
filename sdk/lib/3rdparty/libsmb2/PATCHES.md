@@ -1,0 +1,87 @@
+# libsmb2 in LiberNT: changes against upstream
+
+Upstream: https://github.com/sahlberg/libsmb2, version 7.0.0, git commit
+`62a861a043fadb69ee375464efb17e94099f8f76`.
+
+The client library, which is everything imported here, is LGPL-2.1-or-later
+(`COPYING`, `LICENCE-LGPL-2.1.txt`). It is built as the user-mode DLL `smb2.dll`
+so that a user can replace the library without relinking the programs that load it
+(LGPL 2.1 section 6). Every imported file keeps its upstream text and licence
+header.
+
+## What is imported
+
+- `lib/*.c`, `lib/*.h` and `lib/libsmb2.syms`, except `lib/krb5-wrapper.c`: it needs
+  libkrb5, which the tree does not have, and upstream leaves it out of the library
+  without `ENABLE_LIBKRB5` too. `lib/krb5-wrapper.h` stays because `lib/libsmb2.c`
+  includes it.
+- `include/asprintf.h`, `include/libsmb2-private.h`, `include/slist.h`,
+  `include/portable-endian.h` and `include/smb2/*.h`.
+- `COPYING` and `LICENCE-LGPL-2.1.txt`.
+
+## What is left out
+
+- `libdcerpc/` (BSD-2-Clause, its own library): nothing in `lib/` or `include/`
+  includes its headers; the srvsvc `NetrShareEnum` that share enumeration needs is
+  encoded inside `lib/smb2-share-enum.c`. It comes back if a later milestone needs
+  the other RPC interfaces it offers (lsa, samr, winreg, netlogon).
+- Upstream's build systems (`lib/CMakeLists.txt`, `lib/Makefile.*`, `cmake/`,
+  `bootstrap`, `configure.ac`, `Makefile.*`), the platform `config.h` files under
+  `include/`, `lib/dreamcast/`, `lib/ps2/`, `Xbox*/`, `examples/`, `utils/`, `tests/`
+  and `packaging/`. `HAVE_CONFIG_H` is never defined, so no file asks for a
+  `config.h`.
+
+## Changes to imported files
+
+1. `include/asprintf.h`, line 16: the guard `#if !defined(_XBOX) && !defined(__MINGW32__)`
+   around `_vscprintf_so` is replaced by `#if 1`. Reason: the fallback `vasprintf`
+   below it calls `_vscprintf_so` on every non-Xbox build, and the LiberNT CRT has
+   neither `vasprintf` nor `_vscprintf`, so with the guard the name is undeclared.
+
+Nothing else in an imported file differs from the revision above.
+
+## Files added
+
+- `CMakeLists.txt`: builds `smb2.dll` from the sources above and the import library
+  `libsmb2` that programs link against, and puts the DLL into the image.
+- `smb2.spec`: one `@ cdecl <name>()` line per name of `lib/libsmb2.syms`, in the
+  same order, which is the form the tree's `spec2def` reads. All the exports are
+  cdecl functions. The `.syms` file names `smb2_get_user` twice (lines 113 and 175);
+  the spec keeps the first, so it has 197 lines. Regenerate it from the `.syms` file
+  when importing a newer revision.
+- `port/smb2_uio.c`: `readv` and `writev` over `WSARecv` and `WSASend`. LiberNT's
+  CRT has neither function, and libsmb2's `lib/compat.h` provides them for Winsock
+  only as C99 `inline` definitions, which give an unoptimized build no external
+  definition to call. Upstream's `NEED_READV`/`NEED_WRITEV` fallbacks in
+  `lib/compat.c` are no alternative: they go through `read()` and `write()`, which
+  on a Winsock socket are the wrong kind of handle. The shim copies up to
+  `SMB2_MAX_VECTORS` (256) vectors into `WSABUF` arrays and fails instead of
+  truncating beyond that. It sets `errno` for the write path, which `socket.c`
+  checks, and leaves the Winsock last error alone for the read path, which
+  `socket.c` checks with `WSAGetLastError()`.
+
+## Build settings in `CMakeLists.txt`
+
+Upstream's own Windows build adds `WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
+HAVE_LINGER NEED_GETLOGIN_R NEED_GETPID NEED_RANDOM NEED_SRANDOM`
+(upstream `CMakeLists.txt`, the MSVC branch) and, for non-MSVC compilers,
+`_U_=__attribute__((unused))` (upstream `lib/Makefile.am`). The tree's build adds:
+
+| Setting | Reason |
+|---|---|
+| `_WINDOWS` | selects the Winsock2 branch of `lib/compat.h` (`t_socket` is `SOCKET`, `poll` is `WSAPoll`) |
+| `WIN32` | `lib/socket.c` switches the socket to non-blocking with `ioctlsocket` only under `WIN32`. The tree's command line ends in `-UWIN32`, so it is passed as a target option, after that |
+| `HAVE_TIME_H`, `HAVE_FCNTL_H` | upstream gets them from `configure`; without them `<time.h>` is never included and `O_CREAT`, `O_EXCL`, `O_TRUNC` are undeclared |
+| `-Wno-error=incompatible-function-pointer-types` | the tree compiles with `-Werror`; `lib/smb2-share-enum.c` passes a callback with another arity. No other warning is silenced: the library builds with the tree's `-Wall -Werror` |
+| `_U_=` (MSVC) | MSVC has no `__attribute__`; same as upstream |
+
+The DLL imports `ws2_32`, `msvcrt` and `kernel32`. It needs no feed and no download.
+
+## Known limitation carried from upstream
+
+`smb2_random_bytes()` in `lib/init.c` has no strong source on Windows: none of
+`HAVE_ARC4RANDOM_BUF`, `HAVE_GETRANDOM` and `HAVE_DEV_URANDOM` is defined, so the
+NTLMv2 client challenge, the SMB 3.1.1 preauth salt and the AES-CCM nonces come
+from the `random()` fallback, which `lib/compat.c` maps to the CRT's `rand()`.
+Until a Windows branch (for example `BCryptGenRandom`) is added there, these
+values are not unpredictable.
