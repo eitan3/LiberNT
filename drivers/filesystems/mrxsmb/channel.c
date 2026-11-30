@@ -14,11 +14,10 @@
 #include <rx.h>
 #include <windef.h>
 #include <winerror.h>
+#include <debug.h>
 
 #define MRXSMB_KERNEL
 #include "mrxsmb.h"
-
-#define SMB2_POOL_TAG 0x32626D73UL /* 'smb2' */
 
 static LARGE_INTEGER
 Smb2RelativeTimeout(ULONG Milliseconds)
@@ -337,7 +336,7 @@ Smb2ChannelComplete(PSMB2_CHANNEL Channel, ULONGLONG Xid, NTSTATUS Status, ULONG
 }
 
 /* the caller's logon LUID, as nfs41 gets it (nfs41_driver.c:2972-2992) */
-static NTSTATUS
+NTSTATUS
 Smb2GetLogonId(PLUID LogonId)
 {
     SECURITY_SUBJECT_CONTEXT SubjectContext;
@@ -370,7 +369,9 @@ Smb2ChannelEcho(PSMB2_CHANNEL Channel, PVOID SystemBuffer, ULONG InputLength,
         return STATUS_INVALID_PARAMETER;
     TimeoutMs = Request->TimeoutMs == 0 ? SMB2_RDR_BUDGET_MS : Request->TimeoutMs;
 
-    Entry = Smb2AllocateEntry(sizeof(SMB2_UPCALL_HEADER), PayloadLength);
+    /* the reply may be longer than the payload: `smbc --status` asks with a short payload
+     * and receives the ring of the last upcalls (service.c) */
+    Entry = Smb2AllocateEntry(sizeof(SMB2_UPCALL_HEADER), SMB2_RDR_MAX_ECHO_PAYLOAD);
     if (Entry == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     Header = Entry->Buffer;
@@ -409,6 +410,122 @@ Smb2ChannelEcho(PSMB2_CHANNEL Channel, PVOID SystemBuffer, ULONG InputLength,
     return STATUS_SUCCESS;
 }
 
+/* copy one UTF-16 string region after the parameters; an absent string is an empty region */
+static VOID
+Smb2PutStringRegion(PSMB2_REGION Region, PCUNICODE_STRING String, PUCHAR Base, PUCHAR *Cursor,
+                    ULONG EmptyOffset)
+{
+    if (String != NULL && String->Length != 0)
+    {
+        Region->Offset = (ULONG)(*Cursor - Base);
+        Region->Length = String->Length;
+        RtlCopyMemory(*Cursor, String->Buffer, String->Length);
+        *Cursor += String->Length;
+    }
+    else
+    {
+        Region->Offset = EmptyOffset;
+        Region->Length = 0;
+    }
+}
+
+/*
+ * Raise one upcall for a mini-redirector callback and wait for its completion
+ * (design section 6): the record is header, the opcode's parameters, the
+ * UTF-16 strings, then the data section the completion fills. Returns the
+ * completion's status and copies min(completion data, OutputSize) to Output.
+ * The wait is the bounded one of Smb2ChannelWait, so the caller must be at
+ * PASSIVE_LEVEL.
+ */
+NTSTATUS
+Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
+                  PVOID Output, ULONG OutputSize, PULONG OutputLength)
+{
+    PSMB2_UPCALL_HEADER Header;
+    PSMB2_UPCALL_PARAMS Params;
+    PSMB2_UPCALL_ENTRY Entry;
+    PUCHAR Cursor, Base;
+    ULONG StringsLength, DataOffset, TimeoutMs, Copied;
+    NTSTATUS status;
+
+    /* the IOCTL path and this wait assume PASSIVE_LEVEL: checked in debug builds */
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    *OutputLength = 0;
+    if (Request->DataLength > Request->DataCapacity ||
+        Request->ParamsLength > sizeof(SMB2_UPCALL_PARAMS) ||
+        Request->Opcode == SMB2_OP_ECHO || Request->Opcode == SMB2_OP_CANCEL)
+        return STATUS_INVALID_PARAMETER;
+
+    ExAcquireFastMutex(&Channel->Lock);
+    if (Channel->Stopping)
+    {
+        /* the engine left through STOP and nothing fetches records until the next
+         * START: answer as the drain answers (A5.5) instead of waiting the budget */
+        DPRINT1("mrxsmb: %lu refused: the engine left (STOP)\n", Request->Opcode);
+        ExReleaseFastMutex(&Channel->Lock);
+        return STATUS_CONNECTION_DISCONNECTED;
+    }
+    ExReleaseFastMutex(&Channel->Lock);
+
+    StringsLength = 0;
+    if (Request->Server != NULL)
+        StringsLength += Request->Server->Length;
+    if (Request->Share != NULL)
+        StringsLength += Request->Share->Length;
+    if (Request->Path != NULL)
+        StringsLength += Request->Path->Length;
+    DataOffset = sizeof(SMB2_UPCALL_HEADER) + sizeof(SMB2_UPCALL_PARAMS) + StringsLength;
+
+    Entry = Smb2AllocateEntry(DataOffset, Request->DataCapacity);
+    if (Entry == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Header = Entry->Buffer;
+    Base = Entry->Buffer;
+    Params = (PSMB2_UPCALL_PARAMS)(Header + 1);
+    Cursor = (PUCHAR)(Params + 1);
+
+    if (Request->LogonId != NULL)
+        Header->LogonId = *Request->LogonId;
+    else if (!NT_SUCCESS(status = Smb2GetLogonId(&Header->LogonId)))
+    {
+        Smb2FreeEntry(Entry);
+        return status;
+    }
+    Header->Session = Request->Session;
+    Header->Handle = Request->Handle;
+    Header->Flags = 0;
+    Header->Params.Offset = sizeof(SMB2_UPCALL_HEADER);
+    Header->Params.Length = sizeof(SMB2_UPCALL_PARAMS);
+    RtlZeroMemory(Params, sizeof(SMB2_UPCALL_PARAMS));
+    if (Request->ParamsLength != 0)
+        RtlCopyMemory(Params, Request->Params, Request->ParamsLength);
+    Smb2PutStringRegion(&Header->Server, Request->Server, Base, &Cursor, DataOffset);
+    Smb2PutStringRegion(&Header->Share, Request->Share, Base, &Cursor, DataOffset);
+    Smb2PutStringRegion(&Header->Path, Request->Path, Base, &Cursor, DataOffset);
+    if (Request->DataLength != 0)
+        RtlCopyMemory(Cursor, Request->Data, Request->DataLength);
+
+    TimeoutMs = Request->TimeoutMs == 0 ? SMB2_RDR_BUDGET_MS : Request->TimeoutMs;
+    Smb2SetRecord(Entry, Request->Opcode, Request->DataLength, TimeoutMs);
+    Smb2ChannelSubmit(Channel, Entry);
+
+    status = Smb2ChannelWait(Channel, Entry, TimeoutMs);
+    if (status != STATUS_SUCCESS)
+    {
+        Smb2FreeEntry(Entry);
+        return status;
+    }
+
+    Copied = Entry->DataLength;
+    if (Copied > OutputSize)
+        Copied = OutputSize;
+    if (Copied != 0 && Output != NULL)
+        RtlCopyMemory(Output, Base + Entry->DataOffset, Copied);
+    *OutputLength = Copied;
+    Smb2FreeEntry(Entry);
+    return status;
+}
+
 NTSTATUS NTAPI
 MrxsmbDeviceControl(PRX_CONTEXT RxContext)
 {
@@ -422,6 +539,9 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
     PSMB2_CHANNEL Channel = &DevExt->Channel;
     NTSTATUS status;
 
+    /* RDBSS calls this at PASSIVE_LEVEL (rdbss.c:9631, the FSP or the caller's thread):
+     * the waits in READ and ECHO need it; checked in debug builds */
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     RxContext->InformationToReturn = 0;
 
     switch (Code)
