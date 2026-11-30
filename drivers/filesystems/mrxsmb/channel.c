@@ -505,7 +505,7 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
         return status;
     case IOCTL_SMB2_READ:
     {
-        ULONG Returned;
+        ULONG Returned = 0;
 
         if (OutputLength == 0)
             return STATUS_INVALID_PARAMETER;
@@ -543,7 +543,7 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
     }
     case IOCTL_SMB2_ECHO:
     {
-        ULONG Returned;
+        ULONG Returned = 0;
 
         status = Smb2ChannelEcho(Channel, Input, InputLength, OutputLength, &Returned);
         RxContext->InformationToReturn = Returned;
