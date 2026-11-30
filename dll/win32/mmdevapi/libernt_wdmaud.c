@@ -487,8 +487,14 @@ static void find_path_nodes(const KSMULTIPLE_ITEM *nodes, const KSMULTIPLE_ITEM 
     }
 }
 
-static BOOL node_property(const struct reactos_endpoint_volume_state *state, ULONG node, ULONG id, ULONG flags,
-                          LONG channel, void *data, ULONG size, ULONG *returned)
+static HANDLE open_volume_filter(const struct reactos_endpoint_volume_state *state)
+{
+    assert(state->path);
+    return CreateFileW(state->path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+}
+
+static BOOL node_property(HANDLE filter, ULONG node, ULONG id, ULONG flags, LONG channel, void *data, ULONG size,
+                          ULONG *returned)
 {
     KSNODEPROPERTY_AUDIO_CHANNEL request;
 
@@ -498,10 +504,10 @@ static BOOL node_property(const struct reactos_endpoint_volume_state *state, ULO
     request.NodeProperty.Property.Flags = flags | KSPROPERTY_TYPE_TOPOLOGY;
     request.NodeProperty.NodeId = node;
     request.Channel = channel;
-    return topology_property(state->filter, &request, sizeof(request), data, size, returned);
+    return topology_property(filter, &request, sizeof(request), data, size, returned);
 }
 
-static HRESULT query_volume_range(struct reactos_endpoint_volume_state *state)
+static HRESULT query_volume_range(HANDLE filter, struct reactos_endpoint_volume_state *state)
 {
     BYTE buffer[sizeof(KSPROPERTY_DESCRIPTION) + sizeof(KSPROPERTY_MEMBERSHEADER) + 8 * sizeof(KSPROPERTY_STEPPING_LONG)];
     KSPROPERTY_DESCRIPTION *desc = (KSPROPERTY_DESCRIPTION *)buffer;
@@ -509,7 +515,7 @@ static HRESULT query_volume_range(struct reactos_endpoint_volume_state *state)
     KSPROPERTY_STEPPING_LONG *range = (KSPROPERTY_STEPPING_LONG *)(members + 1);
     ULONG returned = 0;
 
-    if (!node_property(state, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_BASICSUPPORT, 0,
+    if (!node_property(filter, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_BASICSUPPORT, 0,
                        buffer, sizeof(buffer), &returned))
         return wdmaud_error_hresult();
     if (returned < sizeof(*desc) + sizeof(*members) + sizeof(*range) || !desc->MembersListCount ||
@@ -530,7 +536,7 @@ HRESULT reactos_endpoint_volume_initialize(
 {
     KSMULTIPLE_ITEM *nodes = NULL, *connections = NULL;
     EDataFlow flow;
-    WCHAR *path;
+    HANDLE filter;
     char *device;
     ULONG pin;
     HRESULT hr;
@@ -539,21 +545,24 @@ HRESULT reactos_endpoint_volume_initialize(
         return E_POINTER;
 
     ZeroMemory(state, sizeof(*state));
-    state->filter = INVALID_HANDLE_VALUE;
     if (!get_device_name_from_guid(guid, &device, &flow))
         return AUDCLNT_E_DEVICE_INVALIDATED;
     free(device);
-    if (FAILED(hr = reactos_wave_connector(guid, &path, &pin)))
+    if (FAILED(hr = reactos_wave_connector(guid, &state->path, &pin)))
         return hr == E_NOTFOUND ? E_NOINTERFACE : hr;
-    if (path[0] == '\\' && path[1] == '?' && path[2] == '?' && path[3] == '\\')
-        path[1] = '\\';
-    state->filter = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    free(path);
-    if (state->filter == INVALID_HANDLE_VALUE)
-        return wdmaud_error_hresult();
+    if (state->path[0] == '\\' && state->path[1] == '?' && state->path[2] == '?' && state->path[3] == '\\')
+        state->path[1] = '\\';
+    /* No handle stays open on the filter: one would keep its device from being removed */
+    filter = open_volume_filter(state);
+    if (filter == INVALID_HANDLE_VALUE)
+    {
+        hr = wdmaud_error_hresult();
+        reactos_endpoint_volume_release(state);
+        return hr;
+    }
 
-    nodes = topology_list(state->filter, KSPROPERTY_TOPOLOGY_NODES, sizeof(GUID));
-    connections = topology_list(state->filter, KSPROPERTY_TOPOLOGY_CONNECTIONS, sizeof(KSTOPOLOGY_CONNECTION));
+    nodes = topology_list(filter, KSPROPERTY_TOPOLOGY_NODES, sizeof(GUID));
+    connections = topology_list(filter, KSPROPERTY_TOPOLOGY_CONNECTIONS, sizeof(KSTOPOLOGY_CONNECTION));
     if (nodes && connections)
         find_path_nodes(nodes, connections, flow, pin, &state->volume_node, &state->mute_node);
     free(nodes);
@@ -563,7 +572,8 @@ HRESULT reactos_endpoint_volume_initialize(
     else if (state->volume_node == ~0u)
         hr = E_NOINTERFACE;
     else
-        hr = query_volume_range(state);
+        hr = query_volume_range(filter, state);
+    CloseHandle(filter);
     if (FAILED(hr))
     {
         reactos_endpoint_volume_release(state);
@@ -581,9 +591,8 @@ HRESULT reactos_endpoint_volume_initialize(
 
 void reactos_endpoint_volume_release(struct reactos_endpoint_volume_state *state)
 {
-    if (state->filter != INVALID_HANDLE_VALUE)
-        CloseHandle(state->filter);
-    state->filter = INVALID_HANDLE_VALUE;
+    free(state->path);
+    state->path = NULL;
     free(state->levels);
     state->levels = NULL;
 }
@@ -592,6 +601,8 @@ HRESULT reactos_endpoint_volume_get(
     const struct reactos_endpoint_volume_state *state, float *levels,
     UINT count)
 {
+    HRESULT hr = S_OK;
+    HANDLE filter;
     LONG level;
     UINT i;
 
@@ -600,21 +611,29 @@ HRESULT reactos_endpoint_volume_get(
     if (count != state->channel_count)
         return E_INVALIDARG;
 
+    if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
+        return wdmaud_error_hresult();
     for (i = 0; i < count; ++i)
     {
-        if (!node_property(state, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_GET, i,
+        if (!node_property(filter, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_GET, i,
                            &level, sizeof(level), NULL))
-            return wdmaud_error_hresult();
+        {
+            hr = wdmaud_error_hresult();
+            break;
+        }
         /* the node holds 16.16 dB: keep the caller's own float while the node still has it */
         levels[i] = level == (LONG)(state->levels[i] * 65536.0f) ? state->levels[i] : level / 65536.0f;
     }
-    return S_OK;
+    CloseHandle(filter);
+    return hr;
 }
 
 HRESULT reactos_endpoint_volume_set(
     struct reactos_endpoint_volume_state *state, const float *levels,
     UINT count)
 {
+    HRESULT hr = S_OK;
+    HANDLE filter;
     LONG level;
     UINT i;
 
@@ -628,46 +647,63 @@ HRESULT reactos_endpoint_volume_set(
         if (levels[i] < state->min_db || levels[i] > state->max_db)
             return E_INVALIDARG;
     }
+    if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
+        return wdmaud_error_hresult();
     for (i = 0; i < count; ++i)
     {
         level = (LONG)(levels[i] * 65536.0f);
-        if (!node_property(state, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_SET, i,
+        if (!node_property(filter, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_SET, i,
                            &level, sizeof(level), NULL))
-            return wdmaud_error_hresult();
+        {
+            hr = wdmaud_error_hresult();
+            break;
+        }
         state->levels[i] = levels[i];
     }
-    return S_OK;
+    CloseHandle(filter);
+    return hr;
 }
 
 HRESULT reactos_endpoint_mute_get(
     const struct reactos_endpoint_volume_state *state, BOOL *mute)
 {
     BOOL value = FALSE;
+    HRESULT hr = S_OK;
+    HANDLE filter;
 
     if (!state || !mute)
         return E_POINTER;
     if (!state->mute_supported)
         return E_NOTIMPL;
-    if (!node_property(state, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0,
-                       &value, sizeof(value), NULL))
+    if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return wdmaud_error_hresult();
-    *mute = value ? TRUE : FALSE;
-    return S_OK;
+    if (node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0,
+                      &value, sizeof(value), NULL))
+        *mute = value ? TRUE : FALSE;
+    else
+        hr = wdmaud_error_hresult();
+    CloseHandle(filter);
+    return hr;
 }
 
 HRESULT reactos_endpoint_mute_set(
     const struct reactos_endpoint_volume_state *state, BOOL mute)
 {
     BOOL value = mute ? TRUE : FALSE;
+    HRESULT hr = S_OK;
+    HANDLE filter;
 
     if (!state)
         return E_POINTER;
     if (!state->mute_supported)
         return E_NOTIMPL;
-    if (!node_property(state, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, -1,
-                       &value, sizeof(value), NULL))
+    if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return wdmaud_error_hresult();
-    return S_OK;
+    if (!node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, -1,
+                       &value, sizeof(value), NULL))
+        hr = wdmaud_error_hresult();
+    CloseHandle(filter);
+    return hr;
 }
 
 static void format_device_name(EDataFlow flow, DWORD index, char *buffer, size_t size)
@@ -934,6 +970,39 @@ static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
     if (buffer[0] == '\\' && buffer[1] == '?' && buffer[2] == '?' && buffer[3] == '\\')
         buffer[1] = '\\';
     return buffer;
+}
+
+static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
+{
+    static const PROPERTYKEY deviceinterface_key = {
+        {0x233164c8, 0x1b2c, 0x4c7d, {0xbc, 0x68, 0xb6, 0x71, 0x68, 0x7a, 0x25, 0x67}}, 1
+    };
+    static const WCHAR prefix[] = L"{2}.";
+    EDataFlow flow;
+    DWORD index;
+    WCHAR *path;
+    unsigned int size;
+
+    assert(params && params->prop && params->value && params->buffer_size);
+    if (!IsEqualGUID(&params->prop->fmtid, &deviceinterface_key.fmtid) || params->prop->pid != deviceinterface_key.pid ||
+        !parse_device_name(params->device, &flow, &index) || is_loopback_device_name(params->device) ||
+        flow != params->flow)
+        return E_NOTIMPL;
+    if (!(path = wave_filter_path(flow, index)))
+        return E_NOTIMPL;
+
+    size = (unsigned int)((ARRAY_SIZE(prefix) - 1 + wcslen(path) + 1) * sizeof(WCHAR));
+    if (!params->buffer || *params->buffer_size < size)
+    {
+        *params->buffer_size = size;
+        free(path);
+        return E_NOT_SUFFICIENT_BUFFER;
+    }
+    swprintf(params->buffer, size / sizeof(WCHAR), L"%ls%ls", prefix, path);
+    free(path);
+    params->value->vt = VT_LPWSTR;
+    params->value->pwszVal = params->buffer;
+    return S_OK;
 }
 
 static BOOL query_packet_constraints(EDataFlow flow, DWORD index, KSAUDIO_PACKETSIZE_CONSTRAINTS *constraints)
@@ -4912,7 +4981,7 @@ NTSTATUS reactos_mmdevapi_call(unsigned int code, void *args)
         case get_prop_value:
         {
             struct get_prop_value_params *params = args;
-            params->result = E_NOTIMPL;
+            params->result = reactos_get_prop_value(params);
             return STATUS_SUCCESS;
         }
 

@@ -45,6 +45,7 @@ list(APPEND SOURCE
     ProcessAddressSpaceIsolation.c
     ConsoleCommandHistory.c
     ConsoleCP.c
+    ConsoleCtrlCRead.c
     ConsoleFontInfo.c
     ConsoleInputSignal.c
     ConsoleRequestStress.c
@@ -214,6 +215,7 @@ list(APPEND SOURCE
     SynchronizationBarrier.c
     SystemFirmware.c
     SystemFirmwareAcpi.c
+    AcpiRegistryTables.c
     ProcessTokenSession.c
     LimitedProcessQueries.c
     SystemFileCacheSize.c

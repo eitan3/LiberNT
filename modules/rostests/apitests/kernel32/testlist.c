@@ -26,6 +26,7 @@ extern void func_BaseSetLastNTError(void);
 extern void func_BaseThreadInitThunk(void);
 extern void func_BackupReadWrite(void);
 extern void func_CalendarDateTime(void);
+extern void func_GregorianUtcConversion(void);
 extern void func_CallbackCallingConventions(void);
 extern void func_CallbackMayRunLong(void);
 extern void func_CheckElevationEnabled(void);
@@ -51,6 +52,7 @@ extern void func_ConsoleRequestStress(void);
 extern void func_ConsoleDbcsCells(void);
 extern void func_ConsoleEchoWide(void);
 extern void func_ConsoleInsertMode(void);
+extern void func_ConsoleCtrlCRead(void);
 extern void func_ConsoleProcessInheritance(void);
 extern void func_ConsoleReadSharedInput(void);
 extern void func_ConsoleVirtualTerminal(void);
@@ -208,6 +210,7 @@ extern void func_SuspendThread(void);
 extern void func_SynchronizationBarrier(void);
 extern void func_SystemFirmware(void);
 extern void func_SystemFirmwareAcpi(void);
+extern void func_AcpiRegistryTables(void);
 extern void func_ProcessTokenSession(void);
 extern void func_LimitedProcessQueries(void);
 extern void func_SystemFileCacheSize(void);
@@ -283,6 +286,7 @@ const struct test winetest_testlist[] =
     { "BaseThreadInitThunk",         func_BaseThreadInitThunk },
     { "BackupReadWrite",             func_BackupReadWrite },
     { "CalendarDateTime",            func_CalendarDateTime },
+    { "GregorianUtcConversion",     func_GregorianUtcConversion },
     { "CallbackCallingConventions", func_CallbackCallingConventions },
     { "CallbackMayRunLong",          func_CallbackMayRunLong },
     { "CheckElevationEnabled",       func_CheckElevationEnabled },
@@ -308,6 +312,7 @@ const struct test winetest_testlist[] =
     { "ConsoleDbcsCells",            func_ConsoleDbcsCells },
     { "ConsoleEchoWide",             func_ConsoleEchoWide },
     { "ConsoleInsertMode",           func_ConsoleInsertMode },
+    { "ConsoleCtrlCRead",            func_ConsoleCtrlCRead },
     { "ConsoleProcessInheritance",   func_ConsoleProcessInheritance },
     { "ConsoleReadSharedInput",      func_ConsoleReadSharedInput },
     { "ConsoleVirtualTerminal",      func_ConsoleVirtualTerminal },
@@ -462,6 +467,7 @@ const struct test winetest_testlist[] =
     { "SynchronizationBarrier",      func_SynchronizationBarrier },
     { "SystemFirmware",              func_SystemFirmware },
     { "SystemFirmwareAcpi",          func_SystemFirmwareAcpi },
+    { "AcpiRegistryTables",          func_AcpiRegistryTables },
     { "ProcessTokenSession",         func_ProcessTokenSession },
     { "LimitedProcessQueries",       func_LimitedProcessQueries },
     { "SystemFileCacheSize",         func_SystemFileCacheSize },

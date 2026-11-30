@@ -14,9 +14,11 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <sddl.h>
+#include <iphlpapi.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <assert.h>
 #include <mmsystem.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/peer.h>
@@ -35,7 +37,15 @@
 #include <openssl/x509v3.h>
 #include <freerdp/channels/wtsvc.h>
 #include <freerdp/channels/channels.h>
+#include <freerdp/server/disp.h>
 #include <ntsecapi.h>
+#include <swdevice.h>
+#include <cfgmgr32.h>
+#include <initguid.h>
+#include <ntddvdeo.h>
+#include <d3dkmthk.h>
+#include <drivers/directx/rdpvdd.h>
+#include <remoteconsole.h>
 #include "transfer.h"
 
 typedef ULONG (__cdecl *DEBUG_PRINT)(const char *, ...);
@@ -49,32 +59,71 @@ static SERVICE_STATUS ServiceState;
 static HANDLE ServiceStopEvent, SessionStopEvent;
 static char ServiceConfig[MAX_PATH];
 static DWORD FrameInterval;
+static CRITICAL_SECTION RemoteDisplayLock;
+static volatile LONG ConsoleTakeover, ConnectionNumber;
+static HSWDEVICE RemoteDisplay;
+static LONG RemoteDisplayUsers;
+static HANDLE RemoteDisplayReady;
+static WCHAR RemoteDisplayInstance[MAX_DEVICE_ID_LEN];
+static BOOL RemoteDisplayShown;
+static HANDLE RemoteConsole;
+static BOOL ControllerMode;
+static volatile LONG ControllerConnected;
+static char BindAddress[64], AllowedPeer[64], Username[128], Password[256];
+#define MAX_INTERFACE_MACS 8
+static BYTE InterfaceMac[MAX_INTERFACE_MACS][6];
+static unsigned InterfaceMacCount;
+static BOOL ConfigureAddress;
+static IPMask InterfaceMask;
+static ULONG AddressContext;
+static BOOL AddressAdded;
 
 #define SERVICE_NAME "LiberNTRDPServer"
 #define SERVICE_STOP_EVENT "Global\\LiberNT-RDPServer-Stop"
 #define TERMINAL_SERVER_KEY "SYSTEM\\CurrentControlSet\\Control\\Terminal Server"
 #define WINSTATIONS_KEY TERMINAL_SERVER_KEY "\\WinStations"
 #define CERTIFICATE_DAYS 183
+#define TILE_WIDTH 64
+#define TILE_HEIGHT 32
+#define TILE_BYTES (TILE_WIDTH * TILE_HEIGHT * 4 + 2)
 
 typedef struct DESKTOP_CONTEXT
 {
     rdpContext rdp;
-    BOOL Authorized, Active, Suppressed, Refresh, NlaLogon;
+    BOOL Authorized, Active, Suppressed, Refresh, NlaLogon, RemoteDisplay;
     LONG Generation;
-    int Width, Height;
+    int Width, Height, ClientWidth, ClientHeight, TileColumns, TileRows;
     HDC ScreenDC, MemoryDC;
     HBITMAP Bitmap;
     HGDIOBJ OldBitmap;
     HDESK Desktop, HomeDesktop;
-    BYTE *Pixels, *Previous;
-    BYTE Tile[64 * 32 * 4 + 2];
+    BYTE *Pixels, *Previous, *Frame, *TileMask;
+    D3DKMT_HANDLE FrameAdapter;
+    HANDLE FrameEvent;
+    BOOL FramePending;
+    int FrameWidth, FrameHeight;
+    HCURSOR Pointer;
+    BOOL PointerSent, PointerCached;
+    UINT32 PointerSteps, PointerStep;
+    DWORD PointerStepTick, PointerStepTime;
+    UINT32 PointerPixels[RDPVDD_POINTER_MAX * RDPVDD_POINTER_MAX];
+    BYTE PointerTransparent[RDPVDD_POINTER_MAX * RDPVDD_POINTER_MAX];
+    BYTE PointerMask[RDPVDD_POINTER_MAX * 2 * (RDPVDD_POINTER_MAX / 8)];
+    BYTE PointerXor[RDPVDD_POINTER_MAX * RDPVDD_POINTER_MAX * 4];
+    BYTE PointerAnd[RDPVDD_POINTER_MAX * RDPVDD_POINTER_MAX / 8];
+    BYTE Tile[TILE_BYTES];
     BITMAP_PLANAR_CONTEXT *Planar;
     BOOL Keys[512];
     DWORD MouseButtons;
     ULONGLONG Frames, Updates, Inputs;
     HANDLE Vcm;
     RDP_TRANSFER *Transfer;
+    DispServerContext *Disp;
+    UINT32 DispChannelId;
+    volatile LONG RequestedSize;
 } DESKTOP_CONTEXT;
+
+HCURSOR WINAPI GetCursorFrameInfo(HCURSOR, DWORD, DWORD, PINT, PDWORD);
 
 static void Log(const char *fmt, ...)
 {
@@ -183,18 +232,70 @@ static void FreeDesktopCapture(DESKTOP_CONTEXT *ctx)
     if (ctx->MemoryDC) DeleteDC(ctx->MemoryDC);
     if (ctx->ScreenDC) ReleaseDC(NULL, ctx->ScreenDC);
     free(ctx->Previous);
+    free(ctx->Frame);
+    free(ctx->TileMask);
     ctx->OldBitmap = NULL; ctx->Bitmap = NULL;
     ctx->MemoryDC = ctx->ScreenDC = NULL;
-    ctx->Previous = ctx->Pixels = NULL;
+    ctx->Previous = ctx->Pixels = ctx->Frame = ctx->TileMask = NULL;
+}
+
+static NTSTATUS FrameEscape(D3DKMT_HANDLE adapter, RDPVDD_FRAME_ESCAPE *request)
+{
+    D3DKMT_ESCAPE escape = {0};
+    escape.hAdapter = adapter;
+    escape.Type = D3DKMT_ESCAPE_DRIVERPRIVATE;
+    escape.pPrivateDriverData = request;
+    escape.PrivateDriverDataSize = sizeof(*request);
+    return D3DKMTEscape(&escape);
+}
+
+static void CloseRemoteFrames(DESKTOP_CONTEXT *ctx)
+{
+    D3DKMT_CLOSEADAPTER close = {0};
+    if (!ctx->FrameAdapter) return;
+    close.hAdapter = ctx->FrameAdapter;
+    D3DKMTCloseAdapter(&close);
+    if (ctx->FrameEvent) CloseHandle(ctx->FrameEvent);
+    ctx->FrameAdapter = 0;
+    ctx->FrameEvent = NULL;
+    ctx->FramePending = FALSE;
+    free(ctx->Frame);
+    ctx->Frame = NULL;
+}
+
+static BOOL SyncRemoteFrames(DESKTOP_CONTEXT *ctx)
+{
+    RDPVDD_FRAME_ESCAPE request = {0};
+    NTSTATUS status;
+    request.Code = RDPVDD_ESCAPE_OPEN_FRAME;
+    request.Event = (ULONG64)(ULONG_PTR)ctx->FrameEvent;
+    status = FrameEscape(ctx->FrameAdapter, &request);
+    if (!NT_SUCCESS(status))
+    {
+        Log("Cannot read the remote display: 0x%08lx", status);
+        CloseRemoteFrames(ctx);
+        return FALSE;
+    }
+    ctx->FramePending = TRUE;
+    return TRUE;
 }
 
 static BOOL AllocateCapture(DESKTOP_CONTEXT *ctx)
 {
     BITMAPINFO info = {0};
     FreeDesktopCapture(ctx);
-    ctx->Width = GetSystemMetrics(SM_CXSCREEN);
-    ctx->Height = GetSystemMetrics(SM_CYSCREEN);
+    ctx->Width = ctx->FrameAdapter ? ctx->FrameWidth : GetSystemMetrics(SM_CXSCREEN);
+    ctx->Height = ctx->FrameAdapter ? ctx->FrameHeight : GetSystemMetrics(SM_CYSCREEN);
     if (ctx->Width < 2 || ctx->Height < 2 || ctx->Width > 8192 || ctx->Height > 8192) return FALSE;
+    ctx->TileColumns = (ctx->Width + TILE_WIDTH - 1) / TILE_WIDTH;
+    ctx->TileRows = (ctx->Height + TILE_HEIGHT - 1) / TILE_HEIGHT;
+    ctx->TileMask = calloc((size_t)ctx->TileColumns * ctx->TileRows, 1);
+    if (!ctx->TileMask) return FALSE;
+    if (ctx->FrameAdapter)
+    {
+        ctx->Frame = calloc((size_t)ctx->Width * ctx->Height, 4);
+        if (!ctx->Frame) return FALSE;
+    }
     ctx->ScreenDC = GetDC(NULL);
     if (!ctx->ScreenDC) return FALSE;
     ctx->MemoryDC = CreateCompatibleDC(ctx->ScreenDC);
@@ -212,8 +313,9 @@ static BOOL AllocateCapture(DESKTOP_CONTEXT *ctx)
     if (!ctx->OldBitmap || ctx->OldBitmap == HGDI_ERROR) { ctx->OldBitmap = NULL; return FALSE; }
     ctx->Previous = calloc((size_t)ctx->Width * ctx->Height, 4);
     ctx->Refresh = TRUE;
-    ctx->Refresh = TRUE;
-    return ctx->Previous != NULL;
+    if (!ctx->Previous) return FALSE;
+    if (ctx->FrameAdapter) SyncRemoteFrames(ctx);
+    return TRUE;
 }
 
 /* Winlogon owns input before logon and while locked; follow the input desktop. */
@@ -247,6 +349,12 @@ static BOOL FollowInputDesktop(DESKTOP_CONTEXT *ctx)
 
 static BOOL Capabilities(freerdp_peer *peer)
 {
+    DESKTOP_CONTEXT *ctx = (DESKTOP_CONTEXT *)peer->context;
+    if (ctx->Authorized) return TRUE;
+    ctx->ClientWidth = (int)freerdp_settings_get_uint32(peer->context->settings, FreeRDP_DesktopWidth);
+    ctx->ClientHeight = (int)freerdp_settings_get_uint32(peer->context->settings, FreeRDP_DesktopHeight);
+    if (ctx->ClientWidth >= RDPVDD_MIN_WIDTH && ctx->ClientWidth <= RDPVDD_MAX_WIDTH &&
+        ctx->ClientHeight >= RDPVDD_MIN_HEIGHT && ctx->ClientHeight <= RDPVDD_MAX_HEIGHT) return TRUE;
     return freerdp_settings_set_uint32(peer->context->settings, FreeRDP_DesktopWidth,
                                        GetSystemMetrics(SM_CXSCREEN)) &&
            freerdp_settings_set_uint32(peer->context->settings, FreeRDP_DesktopHeight,
@@ -327,9 +435,359 @@ static BOOL Logon(freerdp_peer *peer, const SEC_WINNT_AUTH_IDENTITY *identity, B
     return ctx->NlaLogon;
 }
 
+static VOID WINAPI RemoteDisplayCreated(HSWDEVICE device, HRESULT result, PVOID context, PCWSTR instance)
+{
+    (void)device; (void)context;
+    Log("Remote display adapter %ls: 0x%08lx", instance ? instance : L"", result);
+    if (SUCCEEDED(result) && instance)
+    {
+        lstrcpynW(RemoteDisplayInstance, instance, ARRAYSIZE(RemoteDisplayInstance));
+        SetEvent(RemoteDisplayReady);
+    }
+}
+
+static BOOL FindRemoteDisplay(WCHAR *name)
+{
+    DISPLAY_DEVICEW device;
+    DWORD index;
+    for (index = 0;; ++index)
+    {
+        device.cb = sizeof(device);
+        if (!EnumDisplayDevicesW(NULL, index, &device, 0)) return FALSE;
+        if (!lstrcmpiW(device.DeviceID, L"RdpVdd_RemoteDisplay"))
+        {
+            lstrcpynW(name, device.DeviceName, ARRAYSIZE(device.DeviceName));
+            return TRUE;
+        }
+    }
+}
+
+static BOOL RemoteDisplayListsMode(int width, int height)
+{
+    WCHAR name[ARRAYSIZE(((DISPLAY_DEVICEW *)0)->DeviceName)];
+    DEVMODEW mode;
+    DWORD index;
+    if (!FindRemoteDisplay(name)) return FALSE;
+    if (!width) return TRUE;
+    for (index = 0;; ++index)
+    {
+        ZeroMemory(&mode, sizeof(mode));
+        mode.dmSize = sizeof(mode);
+        if (!EnumDisplaySettingsW(name, index, &mode)) return FALSE;
+        if ((int)mode.dmPelsWidth == width && (int)mode.dmPelsHeight == height) return TRUE;
+    }
+}
+
+static BOOL WaitForRemoteDisplay(int width, int height)
+{
+    DWORD start = GetTickCount();
+    while (!RemoteDisplayListsMode(width, height))
+    {
+        if (GetTickCount() - start > 15000) return FALSE;
+        Sleep(100);
+    }
+    return TRUE;
+}
+
+static BOOL WaitForRemoteDisplayMode(int width, int height)
+{
+    WCHAR name[ARRAYSIZE(((DISPLAY_DEVICEW *)0)->DeviceName)];
+    DEVMODEW mode;
+    DWORD start = GetTickCount();
+    for (;;)
+    {
+        ZeroMemory(&mode, sizeof(mode));
+        mode.dmSize = sizeof(mode);
+        if (FindRemoteDisplay(name) && EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mode) &&
+            (int)mode.dmPelsWidth == width && (int)mode.dmPelsHeight == height) return TRUE;
+        if (GetTickCount() - start > 5000) return FALSE;
+        Sleep(50);
+    }
+}
+
+static BOOL OpenRemoteAdapter(D3DKMT_HANDLE *adapter)
+{
+    WCHAR interfaces[512];
+    D3DKMT_OPENADAPTERFROMDEVICENAME open = {0};
+    CONFIGRET cr;
+    NTSTATUS status;
+    cr = CM_Get_Device_Interface_ListW((LPGUID)&GUID_DISPLAY_DEVICE_ARRIVAL, RemoteDisplayInstance, interfaces,
+                                       ARRAYSIZE(interfaces), CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+    if (cr != CR_SUCCESS || !interfaces[0])
+    {
+        Log("No display interface for %ls: %lu", RemoteDisplayInstance, cr);
+        return FALSE;
+    }
+    open.pDeviceName = interfaces;
+    status = D3DKMTOpenAdapterFromDeviceName(&open);
+    if (!NT_SUCCESS(status))
+    {
+        Log("Cannot open the remote display adapter: 0x%08lx", status);
+        return FALSE;
+    }
+    *adapter = open.hAdapter;
+    return TRUE;
+}
+
+static BOOL SetRemoteDisplayMode(int width, int height)
+{
+    D3DKMT_HANDLE adapter;
+    D3DKMT_CLOSEADAPTER close = {0};
+    D3DKMT_ESCAPE escape = {0};
+    RDPVDD_ESCAPE request = {0};
+    NTSTATUS status;
+    if (width < RDPVDD_MIN_WIDTH || width > RDPVDD_MAX_WIDTH ||
+        height < RDPVDD_MIN_HEIGHT || height > RDPVDD_MAX_HEIGHT || !OpenRemoteAdapter(&adapter)) return FALSE;
+    request.Code = RDPVDD_ESCAPE_SET_MODE;
+    request.Width = width;
+    request.Height = height;
+    escape.hAdapter = adapter;
+    escape.Type = D3DKMT_ESCAPE_DRIVERPRIVATE;
+    escape.pPrivateDriverData = &request;
+    escape.PrivateDriverDataSize = sizeof(request);
+    status = D3DKMTEscape(&escape);
+    Log("Remote display mode %dx%d: 0x%08lx", width, height, status);
+    close.hAdapter = adapter;
+    D3DKMTCloseAdapter(&close);
+    return NT_SUCCESS(status);
+}
+
+static BOOL CallRemoteConsole(REMOTE_CONSOLE_MESSAGE *message)
+{
+    REMOTE_CONSOLE_MESSAGE reply;
+    DWORD bytes;
+    while (ReadFile(RemoteConsole, &reply, sizeof(reply), &bytes, NULL) && bytes == sizeof(reply))
+    {
+        if (reply.Code == REMOTE_CONSOLE_TAKEOVER)
+        {
+            InterlockedExchange(&ConsoleTakeover, TRUE);
+            continue;
+        }
+        *message = reply;
+        return reply.Code == message->Code;
+    }
+    return FALSE;
+}
+
+static BOOL ConnectRemoteConsole(DESKTOP_CONTEXT *ctx)
+{
+    REMOTE_CONSOLE_MESSAGE message = {0};
+    WCHAR pipe[64];
+    DWORD session = 0, bytes, mode = PIPE_READMODE_MESSAGE;
+    const char *user = freerdp_settings_get_string(ctx->rdp.settings, FreeRDP_Username);
+    const char *domain = freerdp_settings_get_string(ctx->rdp.settings, FreeRDP_Domain);
+    const char *password = freerdp_settings_get_string(ctx->rdp.settings, FreeRDP_Password);
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    _snwprintf(pipe, ARRAYSIZE(pipe), REMOTE_CONSOLE_PIPE_FORMAT, session);
+    pipe[ARRAYSIZE(pipe) - 1] = 0;
+    RemoteConsole = CreateFileW(pipe, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (RemoteConsole == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeW(pipe, 10000))
+        RemoteConsole = CreateFileW(pipe, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (RemoteConsole == INVALID_HANDLE_VALUE)
+    {
+        Log("Cannot reach Winlogon: %lu", GetLastError());
+        RemoteConsole = NULL;
+        return FALSE;
+    }
+    SetNamedPipeHandleState(RemoteConsole, &mode, NULL, NULL);
+    message.Code = REMOTE_CONSOLE_CONNECT;
+    message.Connection = (ULONG)InterlockedIncrement(&ConnectionNumber) - 1;
+    if (user) MultiByteToWideChar(CP_UTF8, 0, user, -1, message.UserName, ARRAYSIZE(message.UserName) - 1);
+    if (domain) MultiByteToWideChar(CP_UTF8, 0, domain, -1, message.Domain, ARRAYSIZE(message.Domain) - 1);
+    if (password) MultiByteToWideChar(CP_UTF8, 0, password, -1, message.Password, ARRAYSIZE(message.Password) - 1);
+    if (!WriteFile(RemoteConsole, &message, sizeof(message), &bytes, NULL) || !CallRemoteConsole(&message))
+        message.Status = ERROR_BROKEN_PIPE;
+    SecureZeroMemory(message.Password, sizeof(message.Password));
+    Log("Session handed to RDP-Tcp#%lu: %lu", message.Connection, message.Status);
+    if (message.Status == ERROR_SUCCESS) return TRUE;
+    CloseHandle(RemoteConsole);
+    RemoteConsole = NULL;
+    return FALSE;
+}
+
+static void DisconnectRemoteConsole(BOOL takenOver)
+{
+    REMOTE_CONSOLE_MESSAGE message = {0};
+    DWORD bytes;
+    if (!RemoteConsole) return;
+    message.Code = REMOTE_CONSOLE_DISCONNECT;
+    message.TakenOver = takenOver;
+    if (!WriteFile(RemoteConsole, &message, sizeof(message), &bytes, NULL) || !CallRemoteConsole(&message))
+        message.Status = ERROR_BROKEN_PIPE;
+    Log("Session back on the console display%s: %lu", takenOver ? " after a console sign-in" : "", message.Status);
+    CloseHandle(RemoteConsole);
+    RemoteConsole = NULL;
+}
+
+static BOOL ConsoleSignedIn(void)
+{
+    REMOTE_CONSOLE_MESSAGE message;
+    DWORD bytes, available = 0;
+    if (InterlockedCompareExchange(&ConsoleTakeover, 0, 0)) return TRUE;
+    EnterCriticalSection(&RemoteDisplayLock);
+    if (RemoteConsole && PeekNamedPipe(RemoteConsole, NULL, 0, NULL, &available, NULL) && available &&
+        ReadFile(RemoteConsole, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message) &&
+        message.Code == REMOTE_CONSOLE_TAKEOVER)
+    {
+        InterlockedExchange(&ConsoleTakeover, TRUE);
+    }
+    LeaveCriticalSection(&RemoteDisplayLock);
+    return InterlockedCompareExchange(&ConsoleTakeover, 0, 0) != 0;
+}
+
+static UINT32 AcquireRemoteDisplay(DESKTOP_CONTEXT *ctx)
+{
+    static const WCHAR hardwareIds[] = L"RdpVdd_RemoteDisplay\0";
+    SW_DEVICE_CREATE_INFO info = {0};
+    WCHAR instance[64];
+    DWORD session = 0;
+    int width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
+    UINT32 error = ERRINFO_SUCCESS;
+    HRESULT hr;
+
+    EnterCriticalSection(&RemoteDisplayLock);
+    if (!RemoteDisplayUsers)
+    {
+        ProcessIdToSessionId(GetCurrentProcessId(), &session);
+        _snwprintf(instance, ARRAYSIZE(instance), L"RdpVdd_RemoteDisplay&SessionId_%04lu", session);
+        instance[ARRAYSIZE(instance) - 1] = 0;
+        info.cbSize = sizeof(info);
+        info.pszInstanceId = instance;
+        info.pszzHardwareIds = hardwareIds;
+        info.pszzCompatibleIds = hardwareIds;
+        info.CapabilityFlags = SWDeviceCapabilitiesRemovable | SWDeviceCapabilitiesSilentInstall |
+                               SWDeviceCapabilitiesDriverRequired;
+        info.pszDeviceDescription = L"LiberNT Remote Display Adapter";
+        ResetEvent(RemoteDisplayReady);
+        InterlockedExchange(&ConsoleTakeover, FALSE);
+        hr = SwDeviceCreate(L"RemoteDisplayEnum", L"HTREE\\ROOT\\0", &info, 0, NULL,
+                            RemoteDisplayCreated, NULL, &RemoteDisplay);
+        if (FAILED(hr))
+        {
+            Log("Cannot create the remote display adapter: 0x%08lx", hr);
+            RemoteDisplay = NULL;
+            error = ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE;
+        }
+        else if (WaitForSingleObject(RemoteDisplayReady, 15000) == WAIT_OBJECT_0 && WaitForRemoteDisplay(0, 0))
+        {
+            if (!RemoteDisplayListsMode(width, height) && SetRemoteDisplayMode(width, height) &&
+                !WaitForRemoteDisplay(width, height))
+                Log("The remote display does not list %dx%d", width, height);
+            RemoteDisplayShown = ConnectRemoteConsole(ctx);
+            if (!RemoteDisplayShown)
+                error = ERRINFO_SERVER_DENIED_CONNECTION;
+            else if (SetRemoteDisplayMode(ctx->ClientWidth, ctx->ClientHeight) &&
+                     !WaitForRemoteDisplayMode(ctx->ClientWidth, ctx->ClientHeight))
+                Log("The desktop did not take the %dx%d mode", ctx->ClientWidth, ctx->ClientHeight);
+        }
+        else
+        {
+            Log("The remote display adapter did not start");
+            error = ERRINFO_CLOSE_STACK_ON_DRIVER_NOT_READY;
+        }
+        if (error && RemoteDisplay)
+        {
+            SwDeviceClose(RemoteDisplay);
+            RemoteDisplay = NULL;
+            Log("Remote display adapter closed");
+        }
+    }
+    else if (RemoteDisplayShown)
+    {
+        SetRemoteDisplayMode(ctx->ClientWidth, ctx->ClientHeight);
+    }
+    if (!error)
+    {
+        RemoteDisplayUsers++;
+        ctx->RemoteDisplay = TRUE;
+    }
+    LeaveCriticalSection(&RemoteDisplayLock);
+    return error;
+}
+
+static BOOL OpenRemoteFrames(DESKTOP_CONTEXT *ctx)
+{
+    RDPVDD_FRAME_ESCAPE request = {0};
+    NTSTATUS status = STATUS_UNSUCCESSFUL;
+    EnterCriticalSection(&RemoteDisplayLock);
+    if (RemoteDisplayShown && OpenRemoteAdapter(&ctx->FrameAdapter))
+    {
+        ctx->FrameEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+        request.Code = RDPVDD_ESCAPE_READ_FRAME;
+        status = ctx->FrameEvent ? FrameEscape(ctx->FrameAdapter, &request) : STATUS_NO_MEMORY;
+        if (!NT_SUCCESS(status))
+        {
+            CloseRemoteFrames(ctx);
+        }
+        else if (!request.Width || !request.Height)
+        {
+            Log("The remote display has no frame yet");
+            ctx->FrameWidth = ctx->ClientWidth;
+            ctx->FrameHeight = ctx->ClientHeight;
+        }
+        else
+        {
+            ctx->FrameWidth = (int)request.Width;
+            ctx->FrameHeight = (int)request.Height;
+        }
+    }
+    LeaveCriticalSection(&RemoteDisplayLock);
+    if (!ctx->FrameAdapter)
+    {
+        Log("Cannot read the remote display: 0x%08lx", status);
+        return FALSE;
+    }
+    Log("Sending the remote display");
+    return TRUE;
+}
+
+static void ReleaseRemoteDisplay(DESKTOP_CONTEXT *ctx)
+{
+    if (!ctx->RemoteDisplay) return;
+    ctx->RemoteDisplay = FALSE;
+    EnterCriticalSection(&RemoteDisplayLock);
+    if (!--RemoteDisplayUsers)
+    {
+        RemoteDisplayShown = FALSE;
+        DisconnectRemoteConsole(InterlockedExchange(&ConsoleTakeover, FALSE) != 0);
+        SwDeviceClose(RemoteDisplay);
+        RemoteDisplay = NULL;
+        Log("Remote display adapter closed");
+    }
+    LeaveCriticalSection(&RemoteDisplayLock);
+}
+
+static BOOL StartTransfer(DESKTOP_CONTEXT *ctx)
+{
+    if (!*TransferRoot || !WTSVirtualChannelManagerIsChannelJoined(ctx->Vcm, "rdpdr")) return TRUE;
+    ctx->Transfer = TransferStart(ctx->Vcm, &ctx->rdp, TransferRoot, Log);
+    if (!ctx->Transfer) Log("File transfer channel failed to start");
+    return ctx->Transfer != NULL;
+}
+
+static BOOL ControllerPostConnect(freerdp_peer *peer)
+{
+    DESKTOP_CONTEXT *ctx = (DESKTOP_CONTEXT *)peer->context;
+    rdpSettings *settings = ctx->rdp.settings;
+    const char *user = freerdp_settings_get_string(settings, FreeRDP_Username);
+    const char *password = freerdp_settings_get_string(settings, FreeRDP_Password);
+    assert(ControllerMode && !ctx->RemoteDisplay);
+    if (!user || !password || strcmp(user, Username) || strcmp(password, Password))
+    {
+        Log("Authentication rejected for peer %s", peer->hostname);
+        return FALSE;
+    }
+    ctx->Authorized = TRUE;
+    if (!FollowInputDesktop(ctx) || !StartTransfer(ctx)) return FALSE;
+    Log("Authenticated peer %s; desktop %dx%d", peer->hostname, ctx->Width, ctx->Height);
+    return TRUE;
+}
+
 static BOOL PostConnect(freerdp_peer *peer)
 {
     DESKTOP_CONTEXT *ctx = (DESKTOP_CONTEXT *)peer->context;
+    UINT32 error;
+    if (ControllerMode) return ControllerPostConnect(peer);
     if (!ctx->NlaLogon)
     {
         Log("Authentication rejected for peer %s", peer->hostname);
@@ -337,20 +795,23 @@ static BOOL PostConnect(freerdp_peer *peer)
     }
     ctx->Generation = InterlockedIncrement(&ClientGeneration);
     ctx->Authorized = TRUE;
-    if (!FollowInputDesktop(ctx)) return FALSE;
-    if (*TransferRoot && WTSVirtualChannelManagerIsChannelJoined(ctx->Vcm, "rdpdr"))
+    error = AcquireRemoteDisplay(ctx);
+    if (!error && !OpenRemoteFrames(ctx)) error = ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE;
+    if (error)
     {
-        ctx->Transfer = TransferStart(ctx->Vcm, &ctx->rdp, TransferRoot, Log);
-        if (!ctx->Transfer) { Log("File transfer channel failed to start"); return FALSE; }
+        Log("Peer %s refused: the session has no remote display", peer->hostname);
+        freerdp_set_error_info(ctx->rdp.rdp, error);
+        if (!freerdp_send_error_info(ctx->rdp.rdp)) Log("Cannot tell peer %s why it is disconnected", peer->hostname);
+        return FALSE;
     }
-    Log("Authenticated peer %s; console desktop %dx%d", peer->hostname, ctx->Width, ctx->Height);
+    if (!FollowInputDesktop(ctx) || !StartTransfer(ctx)) return FALSE;
+    Log("Authenticated peer %s; desktop %dx%d", peer->hostname, ctx->Width, ctx->Height);
     return TRUE;
 }
 
 static BOOL Activate(freerdp_peer *peer)
 {
     DESKTOP_CONTEXT *ctx = (DESKTOP_CONTEXT *)peer->context;
-    POINTER_SYSTEM_UPDATE pointer = {0};
     if (!ctx->Authorized) return FALSE;
     if (!freerdp_settings_set_bool(ctx->rdp.settings, FreeRDP_NoBitmapCompressionHeader, FALSE)) return FALSE;
     if (!ctx->Planar)
@@ -360,8 +821,14 @@ static BOOL Activate(freerdp_peer *peer)
     }
     ctx->Active = TRUE;
     ctx->Refresh = TRUE;
-    pointer.type = SYSPTR_NULL;
-    return ctx->rdp.update->pointer->PointerSystem(&ctx->rdp, &pointer);
+    ctx->PointerSent = FALSE;
+    if (ControllerMode)
+    {
+        POINTER_SYSTEM_UPDATE pointer = {0};
+        pointer.type = SYSPTR_NULL;
+        return ctx->rdp.update->pointer->PointerSystem(&ctx->rdp, &pointer);
+    }
+    return TRUE;
 }
 
 static BOOL Refresh(rdpContext *rdp, BYTE count, const RECTANGLE_16 *rects)
@@ -379,19 +846,281 @@ static BOOL Suppress(rdpContext *rdp, BYTE allow, const RECTANGLE_16 *area)
     return TRUE;
 }
 
-static BOOL Capture(DESKTOP_CONTEXT *ctx)
+static UINT MonitorLayout(DispServerContext *disp, const DISPLAY_CONTROL_MONITOR_LAYOUT_PDU *pdu)
 {
-    int x, y, row;
+    DESKTOP_CONTEXT *ctx = disp->custom;
+    const DISPLAY_CONTROL_MONITOR_LAYOUT *monitor;
+    UINT32 i;
+    if (!pdu->NumMonitors) return CHANNEL_RC_OK;
+    monitor = &pdu->Monitors[0];
+    for (i = 0; i < pdu->NumMonitors; ++i)
+        if (pdu->Monitors[i].Flags & DISPLAY_CONTROL_MONITOR_PRIMARY) monitor = &pdu->Monitors[i];
+    Log("Client requested a %lux%lu desktop", (ULONG)monitor->Width, (ULONG)monitor->Height);
+    InterlockedExchange(&ctx->RequestedSize, (LONG)MAKELONG(monitor->Height, monitor->Width));
+    return CHANNEL_RC_OK;
+}
+
+static BOOL DispChannelIdAssigned(DispServerContext *disp, UINT32 channelId)
+{
+    ((DESKTOP_CONTEXT *)disp->custom)->DispChannelId = channelId;
+    return TRUE;
+}
+
+static BOOL DvcCreated(void *userdata, UINT32 channelId, INT32 status)
+{
+    DESKTOP_CONTEXT *ctx = userdata;
+    if (!ctx->Disp || channelId != ctx->DispChannelId) return TRUE;
+    if (status < 0) { Log("Client declined the display control channel status=%ld", (long)status); return TRUE; }
+    return ctx->Disp->DisplayControlCaps(ctx->Disp) == CHANNEL_RC_OK;
+}
+
+static void OpenDisplayControl(DESKTOP_CONTEXT *ctx)
+{
+    ctx->Disp = disp_server_context_new(ctx->Vcm);
+    if (!ctx->Disp) return;
+    ctx->Disp->custom = ctx;
+    ctx->Disp->rdpcontext = &ctx->rdp;
+    ctx->Disp->MaxNumMonitors = 1;
+    ctx->Disp->MaxMonitorAreaFactorA = DISPLAY_CONTROL_MAX_MONITOR_WIDTH;
+    ctx->Disp->MaxMonitorAreaFactorB = DISPLAY_CONTROL_MAX_MONITOR_HEIGHT;
+    ctx->Disp->DispMonitorLayout = MonitorLayout;
+    ctx->Disp->ChannelIdAssigned = DispChannelIdAssigned;
+    WTSVirtualChannelManagerSetDVCCreationCallback(ctx->Vcm, DvcCreated, ctx);
+    if (ctx->Disp->Open(ctx->Disp) != CHANNEL_RC_OK) Log("Cannot open the display control channel");
+}
+
+static void ApplyRequestedMode(DESKTOP_CONTEXT *ctx)
+{
+    LONG size = InterlockedExchange(&ctx->RequestedSize, 0);
+    if (!size || !ctx->FrameAdapter) return;
+    EnterCriticalSection(&RemoteDisplayLock);
+    SetRemoteDisplayMode(HIWORD(size), LOWORD(size));
+    LeaveCriticalSection(&RemoteDisplayLock);
+}
+
+static void MarkTiles(DESKTOP_CONTEXT *ctx, const RECT *rect)
+{
+    int x, y, left = max(rect->left, 0), top = max(rect->top, 0);
+    int right = min(rect->right, ctx->Width), bottom = min(rect->bottom, ctx->Height);
+    if (left >= right || top >= bottom) return;
+    for (y = top / TILE_HEIGHT; y <= (bottom - 1) / TILE_HEIGHT; ++y)
+        for (x = left / TILE_WIDTH; x <= (right - 1) / TILE_WIDTH; ++x)
+            ctx->TileMask[y * ctx->TileColumns + x] = 1;
+}
+
+static void CopyFrameRect(DESKTOP_CONTEXT *ctx, const RECT *rect)
+{
+    int y, left = max(rect->left, 0), top = max(rect->top, 0);
+    int right = min(rect->right, ctx->Width), bottom = min(rect->bottom, ctx->Height);
+    if (left >= right || top >= bottom) return;
+    for (y = top; y < bottom; ++y)
+    {
+        size_t offset = ((size_t)y * ctx->Width + left) * 4;
+        memcpy(ctx->Pixels + offset, ctx->Frame + offset, (size_t)(right - left) * 4);
+    }
+    MarkTiles(ctx, rect);
+}
+
+static BOOL MaskBit(const BYTE *rows, int width, int x, int y)
+{
+    return (rows[(size_t)y * ((width + 31) / 32 * 4) + x / 8] & (0x80 >> (x % 8))) != 0;
+}
+
+static BOOL ReadPointer(DESKTOP_CONTEXT *ctx, HCURSOR handle, UINT16 cacheIndex, POINTER_LARGE_UPDATE *update)
+{
+    struct { BITMAPINFOHEADER Header; RGBQUAD Colors[2]; } info = {0};
+    UINT32 flags = freerdp_settings_get_uint32(ctx->rdp.settings, FreeRDP_LargePointerFlag);
+    int limit = (flags & LARGE_POINTER_FLAG_384x384) ? RDPVDD_POINTER_MAX : (flags & LARGE_POINTER_FLAG_96x96) ? 96 : 32;
+    ICONINFO icon = {0};
+    BITMAP bitmap = {0};
+    BOOL ok = FALSE, alpha = FALSE;
+    int width, height, targetWidth, targetHeight, stride, x, y;
+    HDC dc;
+    if (!GetIconInfo(handle, &icon)) return FALSE;
+    dc = GetDC(NULL);
+    GetObjectW(icon.hbmMask, sizeof(bitmap), &bitmap);
+    width = bitmap.bmWidth;
+    height = icon.hbmColor ? bitmap.bmHeight : bitmap.bmHeight / 2;
+    info.Header.biSize = sizeof(info.Header);
+    info.Header.biWidth = width;
+    info.Header.biHeight = bitmap.bmHeight;
+    info.Header.biPlanes = 1;
+    info.Header.biBitCount = 1;
+    if (dc && width > 0 && height > 0 && width <= RDPVDD_POINTER_MAX && height <= RDPVDD_POINTER_MAX &&
+        GetDIBits(dc, icon.hbmMask, 0, bitmap.bmHeight, ctx->PointerMask, (BITMAPINFO *)&info, DIB_RGB_COLORS) == bitmap.bmHeight)
+    {
+        if (icon.hbmColor)
+        {
+            info.Header.biHeight = height;
+            info.Header.biBitCount = 32;
+            ok = GetDIBits(dc, icon.hbmColor, 0, height, ctx->PointerPixels, (BITMAPINFO *)&info, DIB_RGB_COLORS) == height;
+            for (x = 0; ok && x < width * height; ++x) alpha |= (ctx->PointerPixels[x] >> 24) != 0;
+            for (y = 0; ok && y < height; ++y)
+                for (x = 0; x < width; ++x)
+                {
+                    UINT32 *pixel = &ctx->PointerPixels[y * width + x];
+                    BOOL transparent = MaskBit(ctx->PointerMask, width, x, y);
+                    if (alpha) ctx->PointerTransparent[y * width + x] = FALSE;
+                    else
+                    {
+                        ctx->PointerTransparent[y * width + x] = transparent;
+                        *pixel = transparent ? *pixel & 0xFFFFFF : *pixel | 0xFF000000;
+                    }
+                }
+        }
+        else
+        {
+            for (y = 0; y < height; ++y)
+                for (x = 0; x < width; ++x)
+                {
+                    BOOL transparent = MaskBit(ctx->PointerMask, width, x, y + height);
+                    BOOL white = MaskBit(ctx->PointerMask, width, x, y);
+                    ctx->PointerTransparent[y * width + x] = transparent;
+                    ctx->PointerPixels[y * width + x] = white ? 0xFFFFFFFF : transparent ? 0 : 0xFF000000;
+                }
+            ok = TRUE;
+        }
+    }
+    if (ok)
+    {
+        targetWidth = width;
+        targetHeight = height;
+        if (max(width, height) > limit)
+        {
+            targetWidth = max(1, width * limit / max(width, height));
+            targetHeight = max(1, height * limit / max(width, height));
+        }
+        stride = (targetWidth + 15) / 16 * 2;
+        ZeroMemory(ctx->PointerAnd, (size_t)stride * targetHeight);
+        for (y = 0; y < targetHeight; ++y)
+            for (x = 0; x < targetWidth; ++x)
+            {
+                int source = (y * height / targetHeight) * width + x * width / targetWidth;
+                memcpy(ctx->PointerXor + ((size_t)y * targetWidth + x) * 4, &ctx->PointerPixels[source], 4);
+                if (ctx->PointerTransparent[source]) ctx->PointerAnd[y * stride + x / 8] |= 0x80 >> (x % 8);
+            }
+        update->xorBpp = 32;
+        update->cacheIndex = cacheIndex;
+        update->hotSpotX = (UINT16)(icon.xHotspot * targetWidth / width);
+        update->hotSpotY = (UINT16)(icon.yHotspot * targetHeight / height);
+        update->width = (UINT16)targetWidth;
+        update->height = (UINT16)targetHeight;
+        update->lengthAndMask = (UINT32)(stride * targetHeight);
+        update->lengthXorMask = (UINT32)(targetWidth * 4 * targetHeight);
+        update->andMaskData = ctx->PointerAnd;
+        update->xorMaskData = ctx->PointerXor;
+    }
+    if (dc) ReleaseDC(NULL, dc);
+    if (icon.hbmColor) DeleteObject(icon.hbmColor);
+    if (icon.hbmMask) DeleteObject(icon.hbmMask);
+    return ok;
+}
+
+static BOOL SendPointer(DESKTOP_CONTEXT *ctx, const POINTER_LARGE_UPDATE *pointer)
+{
+    POINTER_NEW_UPDATE update = {0};
+    if (pointer->width > 96 || pointer->height > 96) return ctx->rdp.update->pointer->PointerLarge(&ctx->rdp, pointer);
+    update.xorBpp = pointer->xorBpp;
+    update.colorPtrAttr.cacheIndex = pointer->cacheIndex;
+    update.colorPtrAttr.hotSpotX = pointer->hotSpotX;
+    update.colorPtrAttr.hotSpotY = pointer->hotSpotY;
+    update.colorPtrAttr.width = pointer->width;
+    update.colorPtrAttr.height = pointer->height;
+    update.colorPtrAttr.lengthAndMask = (UINT16)pointer->lengthAndMask;
+    update.colorPtrAttr.lengthXorMask = (UINT16)pointer->lengthXorMask;
+    update.colorPtrAttr.andMaskData = pointer->andMaskData;
+    update.colorPtrAttr.xorMaskData = pointer->xorMaskData;
+    return ctx->rdp.update->pointer->PointerNew(&ctx->rdp, &update);
+}
+
+static BOOL ShowPointerStep(DESKTOP_CONTEXT *ctx, UINT32 step)
+{
+    POINTER_CACHED_UPDATE cached = {0};
+    POINTER_LARGE_UPDATE update = {0};
+    INT rate = 0;
+    DWORD steps = 0;
+    HCURSOR frame = GetCursorFrameInfo(ctx->Pointer, 0, step, &rate, &steps);
+    ctx->PointerStep = step;
+    ctx->PointerStepTick = GetTickCount();
+    ctx->PointerStepTime = rate > 0 ? (DWORD)rate * 1000 / 60 : 1000 / 60;
+    if (ctx->PointerCached)
+    {
+        cached.cacheIndex = step;
+        return ctx->rdp.update->pointer->PointerCached(&ctx->rdp, &cached);
+    }
+    return !frame || !ReadPointer(ctx, frame, 0, &update) || SendPointer(ctx, &update);
+}
+
+static BOOL UpdatePointer(DESKTOP_CONTEXT *ctx)
+{
+    POINTER_SYSTEM_UPDATE hidden = {0};
+    POINTER_LARGE_UPDATE update = {0};
+    CURSORINFO cursor = {0};
+    UINT32 cacheSize = freerdp_settings_get_uint32(ctx->rdp.settings, FreeRDP_PointerCacheSize);
+    INT rate = 0;
+    DWORD steps = 0, step;
+    cursor.cbSize = sizeof(cursor);
+    if (!GetCursorInfo(&cursor) || !(cursor.flags & CURSOR_SHOWING)) cursor.hCursor = NULL;
+    if (ctx->PointerSent && cursor.hCursor == ctx->Pointer)
+    {
+        if (ctx->PointerSteps > 1 && GetTickCount() - ctx->PointerStepTick >= ctx->PointerStepTime)
+            return ShowPointerStep(ctx, (ctx->PointerStep + 1) % ctx->PointerSteps);
+        return TRUE;
+    }
+    ctx->Pointer = cursor.hCursor;
+    ctx->PointerSent = TRUE;
+    ctx->PointerSteps = 0;
+    ctx->PointerCached = FALSE;
+    if (cursor.hCursor && !GetCursorFrameInfo(cursor.hCursor, 0, 0, &rate, &steps)) steps = 1;
+    if (steps > 1 && steps <= cacheSize)
+    {
+        for (step = 0; step < steps; ++step)
+        {
+            HCURSOR frame = GetCursorFrameInfo(cursor.hCursor, 0, step, &rate, &steps);
+            if (!frame || !ReadPointer(ctx, frame, (UINT16)step, &update)) break;
+            if (!SendPointer(ctx, &update)) return FALSE;
+        }
+        ctx->PointerCached = step == steps;
+    }
+    if (steps > 1 && (ctx->PointerCached || steps > cacheSize))
+    {
+        ctx->PointerSteps = steps;
+        return ShowPointerStep(ctx, 0);
+    }
+    if (cursor.hCursor && ReadPointer(ctx, cursor.hCursor, 0, &update)) return SendPointer(ctx, &update);
+    hidden.type = SYSPTR_NULL;
+    return ctx->rdp.update->pointer->PointerSystem(&ctx->rdp, &hidden);
+}
+
+static BOOL ReadRemoteFrame(DESKTOP_CONTEXT *ctx, RDPVDD_FRAME_ESCAPE *frame)
+{
+    NTSTATUS status;
+    memset(frame, 0, sizeof(*frame));
+    frame->Code = RDPVDD_ESCAPE_READ_FRAME;
+    frame->Buffer = (ULONG64)(ULONG_PTR)ctx->Frame;
+    frame->BufferWidth = ctx->Frame ? ctx->Width : 0;
+    frame->BufferHeight = ctx->Frame ? ctx->Height : 0;
+    status = FrameEscape(ctx->FrameAdapter, frame);
+    if (NT_SUCCESS(status)) return TRUE;
+    Log("The remote display is gone: 0x%08lx", status);
+    CloseRemoteFrames(ctx);
+    return FALSE;
+}
+
+static BOOL CaptureConsole(DESKTOP_CONTEXT *ctx)
+{
+    int x, y, row, width, height;
     CURSORINFO cursor = {0};
     BITMAP_DATA rectangle = {0};
     BITMAP_UPDATE update = {0};
-    if (!ctx->Authorized || !ctx->Active || ctx->Suppressed) return TRUE;
+    assert(ControllerMode && !ctx->RemoteDisplay && !ctx->FrameAdapter);
     if (!FollowInputDesktop(ctx)) return FALSE;
     if (ctx->Width != GetSystemMetrics(SM_CXSCREEN) || ctx->Height != GetSystemMetrics(SM_CYSCREEN))
     {
         if (!AllocateCapture(ctx) ||
             !freerdp_settings_set_uint32(ctx->rdp.settings, FreeRDP_DesktopWidth, ctx->Width) ||
             !freerdp_settings_set_uint32(ctx->rdp.settings, FreeRDP_DesktopHeight, ctx->Height)) return FALSE;
+        Log("Desktop resized to %dx%d", ctx->Width, ctx->Height);
         ctx->Active = FALSE;
         return ctx->rdp.update->DesktopResize(&ctx->rdp);
     }
@@ -415,11 +1144,12 @@ static BOOL Capture(DESKTOP_CONTEXT *ctx)
     GdiFlush();
     update.number = 1; update.rectangles = &rectangle; update.skipCompression = TRUE;
     rectangle.bitsPerPixel = 32; rectangle.compressed = TRUE;
-    for (y = 0; y < ctx->Height; y += 32)
-        for (x = 0; x < ctx->Width; x += 64)
+    for (y = 0; y < ctx->Height; y += TILE_HEIGHT)
+        for (x = 0; x < ctx->Width; x += TILE_WIDTH)
         {
-            int width = min(64, ctx->Width - x), height = min(32, ctx->Height - y);
             BOOL changed = ctx->Refresh;
+            width = min(TILE_WIDTH, ctx->Width - x);
+            height = min(TILE_HEIGHT, ctx->Height - y);
             for (row = 0; !changed && row < height; ++row)
             {
                 size_t offset = ((size_t)(y + row) * ctx->Width + x) * 4;
@@ -446,6 +1176,84 @@ static BOOL Capture(DESKTOP_CONTEXT *ctx)
     return TRUE;
 }
 
+static BOOL Capture(DESKTOP_CONTEXT *ctx)
+{
+    int x, y, row, width, height;
+    UINT32 i;
+    RDPVDD_FRAME_ESCAPE frame = {0};
+    BITMAP_DATA rectangle = {0};
+    BITMAP_UPDATE update = {0};
+    if (!ctx->Authorized || !ctx->Active || ctx->Suppressed) return TRUE;
+    if (ControllerMode) return CaptureConsole(ctx);
+    if (!FollowInputDesktop(ctx) || !ctx->FrameAdapter) return FALSE;
+    ApplyRequestedMode(ctx);
+    if (WaitForSingleObject(ctx->FrameEvent, 0) == WAIT_OBJECT_0) ctx->FramePending = TRUE;
+    frame.Width = ctx->Width;
+    frame.Height = ctx->Height;
+    if (ctx->FramePending)
+    {
+        ctx->FramePending = FALSE;
+        if (!ReadRemoteFrame(ctx, &frame)) return FALSE;
+    }
+    if (!frame.Width)
+    {
+        ctx->FramePending = TRUE;
+        return TRUE;
+    }
+    ctx->FrameWidth = width = (int)frame.Width;
+    ctx->FrameHeight = height = (int)frame.Height;
+    if (ctx->Width != width || ctx->Height != height)
+    {
+        if (!AllocateCapture(ctx) ||
+            !freerdp_settings_set_uint32(ctx->rdp.settings, FreeRDP_DesktopWidth, ctx->Width) ||
+            !freerdp_settings_set_uint32(ctx->rdp.settings, FreeRDP_DesktopHeight, ctx->Height)) return FALSE;
+        Log("Desktop resized to %dx%d", ctx->Width, ctx->Height);
+        ctx->Active = FALSE;
+        return ctx->rdp.update->DesktopResize(&ctx->rdp);
+    }
+    if (!UpdatePointer(ctx)) return FALSE;
+    if (!frame.RectCount && !ctx->Refresh) return TRUE;
+    for (i = 0; i < frame.RectCount; ++i) CopyFrameRect(ctx, &frame.Rects[i]);
+    update.number = 1; update.rectangles = &rectangle; update.skipCompression = TRUE;
+    rectangle.bitsPerPixel = 32; rectangle.compressed = TRUE;
+    for (y = 0; y < ctx->Height; y += TILE_HEIGHT)
+        for (x = 0; x < ctx->Width; x += TILE_WIDTH)
+        {
+            int tileWidth = min(TILE_WIDTH, ctx->Width - x), tileHeight = min(TILE_HEIGHT, ctx->Height - y);
+            BYTE *mask = &ctx->TileMask[(y / TILE_HEIGHT) * ctx->TileColumns + x / TILE_WIDTH];
+            BOOL changed = ctx->Refresh;
+            if (!changed && !*mask) continue;
+            *mask = 0;
+            for (row = 0; !changed && row < tileHeight; ++row)
+            {
+                size_t offset = ((size_t)(y + row) * ctx->Width + x) * 4;
+                changed = memcmp(ctx->Pixels + offset, ctx->Previous + offset, tileWidth * 4) != 0;
+            }
+            if (!changed) continue;
+            rectangle.bitmapLength = 0;
+            rectangle.bitmapDataStream = freerdp_bitmap_compress_planar(ctx->Planar,
+                ctx->Pixels + ((size_t)y * ctx->Width + x) * 4, PIXEL_FORMAT_BGRX32, tileWidth, tileHeight,
+                ctx->Width * 4, ctx->Tile, &rectangle.bitmapLength);
+            if (!rectangle.bitmapDataStream) return FALSE;
+            rectangle.destLeft = x; rectangle.destTop = y;
+            rectangle.destRight = x + tileWidth - 1; rectangle.destBottom = y + tileHeight - 1;
+            rectangle.width = tileWidth; rectangle.height = tileHeight;
+            rectangle.cbScanWidth = tileWidth * 4;
+            rectangle.cbUncompressedSize = tileWidth * tileHeight * 4;
+            rectangle.cbCompMainBodySize = rectangle.bitmapLength;
+            if (!ctx->rdp.update->BitmapUpdate(&ctx->rdp, &update)) return FALSE;
+            ++ctx->Updates;
+            for (row = 0; row < tileHeight; ++row)
+            {
+                size_t offset = ((size_t)(y + row) * ctx->Width + x) * 4;
+                memcpy(ctx->Previous + offset, ctx->Pixels + offset, tileWidth * 4);
+            }
+        }
+    ctx->Refresh = FALSE;
+    if (++ctx->Frames == 1) Log("First desktop frame sent, bitmap updates=%llu", ctx->Updates);
+    return TRUE;
+}
+
 static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
 {
     DESKTOP_CONTEXT *ctx = (DESKTOP_CONTEXT *)rdp;
@@ -453,6 +1261,7 @@ static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
     INPUT event = {0};
     (void)peer;
     TransferStop(ctx->Transfer);
+    disp_server_context_free(ctx->Disp);
     freerdp_bitmap_planar_context_free(ctx->Planar);
     if (ctx->Vcm) WTSCloseServer(ctx->Vcm);
     /* A disconnected controller must not leave Ctrl/Alt or mouse buttons held. */
@@ -472,8 +1281,10 @@ static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
     if (ctx->MouseButtons & PTR_FLAGS_BUTTON3) event.mi.dwFlags |= MOUSEEVENTF_MIDDLEUP;
     if (event.mi.dwFlags) SendInput(1, &event, sizeof(event));
     Log("Session closed: frames=%llu updates=%llu input events=%llu", ctx->Frames, ctx->Updates, ctx->Inputs);
+    CloseRemoteFrames(ctx);
     FreeDesktopCapture(ctx);
     if (ctx->Desktop && SetThreadDesktop(ctx->HomeDesktop)) CloseDesktop(ctx->Desktop);
+    ReleaseRemoteDisplay(ctx);
 }
 
 static DWORD WINAPI ClientThread(void *arg)
@@ -482,7 +1293,7 @@ static DWORD WINAPI ClientThread(void *arg)
     rdpSettings *settings;
     rdpPrivateKey *key;
     rdpCertificate *cert;
-    DWORD count, status, started = GetTickCount(), wait;
+    DWORD count, status, started = GetTickCount(), wait, frameIndex;
     ULONGLONG lastFrame = 0, elapsed;
     HANDLE events[32];
     DESKTOP_CONTEXT *ctx;
@@ -501,8 +1312,8 @@ static DWORD WINAPI ClientThread(void *arg)
     if (!freerdp_settings_set_pointer_len(settings, FreeRDP_RdpServerCertificate, cert, 1))
     { freerdp_certificate_free(cert); goto cleanup; }
     if (!freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, FALSE) ||
-        !freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, FALSE) ||
-        !freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, TRUE) ||
+        !freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, ControllerMode) ||
+        !freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, !ControllerMode) ||
         /* TODO: HYBRID_EX, which needs the Early User Authorization Result PDU from the FreeRDP server */
         !freerdp_settings_set_bool(settings, FreeRDP_ExtSecurity, FALSE) ||
         !freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, FALSE) ||
@@ -511,7 +1322,8 @@ static DWORD WINAPI ClientThread(void *arg)
         !freerdp_settings_set_bool(settings, FreeRDP_SuppressOutput, TRUE) ||
         !freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32)) goto cleanup;
     peer->Capabilities = Capabilities;
-    peer->Logon = Logon; peer->PostConnect = PostConnect; peer->Activate = Activate;
+    if (!ControllerMode) peer->Logon = Logon;
+    peer->PostConnect = PostConnect; peer->Activate = Activate;
     ctx->rdp.input->SynchronizeEvent = Synchronize;
     ctx->rdp.input->KeyboardEvent = Keyboard;
     ctx->rdp.input->UnicodeKeyboardEvent = UnicodeKeyboard;
@@ -526,6 +1338,8 @@ static DWORD WINAPI ClientThread(void *arg)
         count = peer->GetEventHandles(peer, events + 1, 30);
         if (!count) break;
         events[++count] = WTSVirtualChannelManagerGetEventHandle(ctx->Vcm);
+        frameIndex = 0;
+        if (ctx->FrameEvent) events[frameIndex = ++count] = ctx->FrameEvent;
         wait = 100;
         if (ctx->Active && peer->activated)
         {
@@ -534,9 +1348,19 @@ static DWORD WINAPI ClientThread(void *arg)
         }
         status = WaitForMultipleObjects(count + 1, events, FALSE, wait);
         if (status == WAIT_OBJECT_0 || status == WAIT_FAILED) break;
+        if (frameIndex && status == WAIT_OBJECT_0 + frameIndex) ctx->FramePending = TRUE;
         if (!peer->CheckFileDescriptor(peer)) break;
-        if (!WTSVirtualChannelManagerCheckFileDescriptor(ctx->Vcm)) break;
+        if (!WTSVirtualChannelManagerCheckFileDescriptorEx(ctx->Vcm, peer->activated)) break;
+        if (!ControllerMode && ctx->Authorized && !ctx->Disp &&
+            WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenDisplayControl(ctx);
         if (!ctx->Authorized && GetTickCount() - started > 30000) break;
+        if (ctx->RemoteDisplay && ConsoleSignedIn())
+        {
+            Log("Peer %s disconnected by a sign-in at the console", peer->hostname);
+            freerdp_set_error_info(ctx->rdp.rdp, ERRINFO_DISCONNECTED_BY_OTHER_CONNECTION);
+            if (!freerdp_send_error_info(ctx->rdp.rdp)) Log("Cannot tell peer %s why it is disconnected", peer->hostname);
+            break;
+        }
         if (Superseded(ctx))
         {
             Log("Peer %s replaced by a newer connection", peer->hostname);
@@ -556,6 +1380,7 @@ cleanup:
     freerdp_peer_context_free(peer);
 done:
     freerdp_peer_free(peer);
+    if (ControllerMode) InterlockedExchange(&ControllerConnected, 0);
     InterlockedDecrement(&ClientCount);
     return 0;
 }
@@ -563,10 +1388,23 @@ done:
 static BOOL Accepted(freerdp_listener *listener, freerdp_peer *peer)
 {
     HANDLE thread;
+    struct sockaddr_in address;
+    int length = sizeof(address);
     (void)listener;
+    if (ControllerMode)
+    {
+        if (getpeername((SOCKET)peer->sockfd, (struct sockaddr *)&address, &length) ||
+            address.sin_family != AF_INET || address.sin_addr.s_addr != inet_addr(AllowedPeer)) return FALSE;
+        if (InterlockedCompareExchange(&ControllerConnected, 1, 0)) return FALSE;
+    }
     InterlockedIncrement(&ClientCount);
     thread = CreateThread(NULL, 0, ClientThread, peer, 0, NULL);
-    if (!thread) { InterlockedDecrement(&ClientCount); return FALSE; }
+    if (!thread)
+    {
+        InterlockedDecrement(&ClientCount);
+        if (ControllerMode) InterlockedExchange(&ControllerConnected, 0);
+        return FALSE;
+    }
     CloseHandle(thread);
     return TRUE;
 }
@@ -664,6 +1502,108 @@ static BOOL EnsureCertificate(void)
     X509_free(x509);
     BIO_free(data);
     return valid || CreateCertificate();
+}
+
+static BOOL ConfiguredInterface(const IP_ADAPTER_INFO *adapter)
+{
+    unsigned i;
+    if (adapter->AddressLength != sizeof(InterfaceMac[0])) return FALSE;
+    for (i = 0; i < InterfaceMacCount; ++i)
+        if (!memcmp(adapter->Address, InterfaceMac[i], sizeof(InterfaceMac[i]))) return TRUE;
+    return FALSE;
+}
+
+/* Select the controller interface by MAC, never by adapter order, and keep its other addresses. */
+static BOOL EnsureAddress(void)
+{
+    IP_ADAPTER_INFO *adapters, *adapter;
+    IP_ADDR_STRING *ip;
+    ULONG size = 0, instance;
+    DWORD status;
+    if (!ConfigureAddress || AddressAdded) return TRUE;
+    if (GetAdaptersInfo(NULL, &size) != ERROR_BUFFER_OVERFLOW) return FALSE;
+    adapters = malloc(size);
+    if (!adapters) return FALSE;
+    status = GetAdaptersInfo(adapters, &size);
+    if (status != NO_ERROR) { free(adapters); return FALSE; }
+    for (adapter = adapters; adapter; adapter = adapter->Next)
+    {
+        if (!ConfiguredInterface(adapter)) continue;
+        for (ip = &adapter->IpAddressList; ip; ip = ip->Next)
+            if (!strcmp(ip->IpAddress.String, BindAddress))
+            { free(adapters); return TRUE; }
+        status = AddIPAddress(inet_addr(BindAddress), InterfaceMask,
+                              adapter->Index, &AddressContext, &instance);
+        Log("Test Ethernet interface %lu: address %s, AddIPAddress=%lu",
+            adapter->Index, BindAddress, status);
+        AddressAdded = status == NO_ERROR;
+        free(adapters);
+        return AddressAdded;
+    }
+    free(adapters);
+    return FALSE;
+}
+
+static BOOL ConfigRelativePath(const char *config, char *path, size_t size)
+{
+    const char *separator = strrchr(config, '\\');
+    size_t directory, length = strlen(path);
+    if (!path[0] || path[0] == '\\' || path[0] == '/' || path[1] == ':') return TRUE;
+    if (!separator) return FALSE;
+    directory = (size_t)(separator - config) + 1;
+    if (directory + length >= size) return FALSE;
+    memmove(path + directory, path, length + 1);
+    memcpy(path, config, directory);
+    return TRUE;
+}
+
+static BOOL ControllerEnabled(const char *config)
+{
+    return *config && GetPrivateProfileIntA("server", "enabled", 0, config) != 0;
+}
+
+static int ReadControllerConfig(const char *config)
+{
+    char mac[MAX_INTERFACE_MACS * 18 + 16], mask[64], tail, *entry, *next;
+    unsigned octets[6], i;
+    GetPrivateProfileStringA("server", "bind", "", BindAddress, sizeof(BindAddress), config);
+    GetPrivateProfileStringA("server", "allow", "", AllowedPeer, sizeof(AllowedPeer), config);
+    GetPrivateProfileStringA("server", "username", "", Username, sizeof(Username), config);
+    GetPrivateProfileStringA("server", "password", "", Password, sizeof(Password), config);
+    GetPrivateProfileStringA("server", "certificate", "", Certificate, sizeof(Certificate), config);
+    GetPrivateProfileStringA("server", "privatekey", "", PrivateKey, sizeof(PrivateKey), config);
+    GetPrivateProfileStringA("server", "interface_mac", "", mac, sizeof(mac), config);
+    GetPrivateProfileStringA("server", "netmask", "", mask, sizeof(mask), config);
+    if (mac[0])
+    {
+        if ((InterfaceMask = inet_addr(mask)) == INADDR_NONE || !InterfaceMask)
+        { Log("Invalid test Ethernet MAC or netmask"); return 2; }
+        for (entry = mac; entry; entry = next)
+        {
+            next = strchr(entry, ',');
+            if (next) *next++ = 0;
+            if (InterfaceMacCount == MAX_INTERFACE_MACS ||
+                sscanf(entry, " %x:%x:%x:%x:%x:%x %c", &octets[0], &octets[1], &octets[2],
+                       &octets[3], &octets[4], &octets[5], &tail) != 6)
+            { Log("Invalid test Ethernet MAC or netmask"); return 2; }
+            for (i = 0; i < 6; ++i)
+            {
+                if (octets[i] > 255) { Log("Invalid test Ethernet MAC or netmask"); return 2; }
+                InterfaceMac[InterfaceMacCount][i] = (BYTE)octets[i];
+            }
+            ++InterfaceMacCount;
+        }
+        ConfigureAddress = TRUE;
+    }
+    if (!ConfigRelativePath(config, Certificate, sizeof(Certificate)) ||
+        !ConfigRelativePath(config, PrivateKey, sizeof(PrivateKey)))
+    { Log("Certificate or private key path is too long"); return 2; }
+    if (!Username[0] || strlen(Password) < 16 || inet_addr(BindAddress) == INADDR_NONE ||
+        inet_addr(BindAddress) == INADDR_ANY || inet_addr(AllowedPeer) == INADDR_NONE ||
+        inet_addr(AllowedPeer) == INADDR_ANY || !Certificate[0] || !PrivateKey[0])
+    { Log("Invalid configuration: explicit bind/peer IPv4, credentials and TLS files required"); return 2; }
+    ControllerMode = TRUE;
+    return 0;
 }
 
 static void ReportService(DWORD state, DWORD exitCode)
@@ -769,7 +1709,7 @@ static void WINAPI ServiceMain(DWORD argc, char **argv)
     {
         if (!armed)
             armed = !RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, changed, TRUE);
-        allowed = RemoteDesktopAllowed(key);
+        allowed = ControllerEnabled(ServiceConfig) || RemoteDesktopAllowed(key);
         console = WTSGetActiveConsoleSessionId();
         if (server && WaitForSingleObject(server, 0) == WAIT_OBJECT_0)
         {
@@ -779,7 +1719,7 @@ static void WINAPI ServiceMain(DWORD argc, char **argv)
             Log("Server in console session %lu exited with %lu", session, code);
             failed = code == 2;
         }
-        if (server && (!allowed || console != session)) StopSessionServer(&server);
+        if (server && (!allowed || (console != session && console != 0xFFFFFFFF))) StopSessionServer(&server);
         if (!server && !failed && allowed && console != 0 && console != 0xFFFFFFFF)
         {
             server = StartSessionServer(console);
@@ -825,6 +1765,7 @@ int main(int argc, char **argv)
         strcpy(ServiceConfig, config);
         return StartServiceCtrlDispatcherA(table) ? 0 : 1;
     }
+    if (ControllerEnabled(config) && ReadControllerConfig(config)) return 2;
     if (*config)
     {
         char root[MAX_PATH];
@@ -836,13 +1777,17 @@ int main(int argc, char **argv)
     separator = strrchr(directory, '\\');
     if (!separator) return 1;
     *separator = 0;
-    if (snprintf(Certificate, sizeof(Certificate), "%s\\server.crt", directory) >= (int)sizeof(Certificate) ||
-        snprintf(PrivateKey, sizeof(PrivateKey), "%s\\server.key", directory) >= (int)sizeof(PrivateKey)) return 1;
+    if (!ControllerMode &&
+        (snprintf(Certificate, sizeof(Certificate), "%s\\server.crt", directory) >= (int)sizeof(Certificate) ||
+         snprintf(PrivateKey, sizeof(PrivateKey), "%s\\server.key", directory) >= (int)sizeof(PrivateKey))) return 1;
     singleton = CreateMutexA(NULL, FALSE, "Local\\LiberNT-RDPServer-Console");
     if (!singleton || GetLastError() == ERROR_ALREADY_EXISTS) { if (singleton) CloseHandle(singleton); return 1; }
     if (WSAStartup(MAKEWORD(2, 2), &winsock)) return 1;
     if (!winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT)) return 1;
-    if (!EnsureCertificate()) return 2;
+    if (!ControllerMode && !EnsureCertificate()) return 2;
+    InitializeCriticalSection(&RemoteDisplayLock);
+    RemoteDisplayReady = CreateEvent(NULL, TRUE, FALSE, NULL);
+    if (!RemoteDisplayReady) return 1;
     StopEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (!StopEvent) return 1;
     FrameInterval = ReadFrameInterval();
@@ -858,11 +1803,21 @@ int main(int argc, char **argv)
     if (!listener) return 1;
     listener->PeerAccepted = Accepted;
     if (!WTSRegisterWtsApiFunctionTable(FreeRDP_InitWtsApi())) return 1;
-    Log("Starting console server on port 3389");
-    /* Autostart may run before PnP has finished configuring the network. */
-    while (!listener->Open(listener, NULL, 3389))
-        if (WaitForSingleObject(StopEvent, 2000) != WAIT_TIMEOUT) goto done;
-    Log("Listening on port 3389 with NLA");
+    if (ControllerMode)
+    {
+        Log("Starting console server; waiting for %s:3389", BindAddress);
+        while (!EnsureAddress() || !listener->Open(listener, BindAddress, 3389))
+            if (WaitForSingleObject(StopEvent, 2000) != WAIT_TIMEOUT) goto done;
+        Log("Listening on %s:3389; TLS; allowed controller %s", BindAddress, AllowedPeer);
+    }
+    else
+    {
+        Log("Starting console server on port 3389");
+        /* Autostart may run before PnP has finished configuring the network. */
+        while (!listener->Open(listener, NULL, 3389))
+            if (WaitForSingleObject(StopEvent, 2000) != WAIT_TIMEOUT) goto done;
+        Log("Listening on port 3389 with NLA");
+    }
     for (;;)
     {
         events[0] = StopEvent;
@@ -879,6 +1834,8 @@ done:
     freerdp_listener_free(listener);
     SetConsoleCtrlHandler(Stop, FALSE);
     CloseHandle(StopEvent); CloseHandle(singleton);
+    SecureZeroMemory(Password, sizeof(Password));
+    if (AddressAdded) DeleteIPAddress(AddressContext);
     WSACleanup();
     return 0;
 }
