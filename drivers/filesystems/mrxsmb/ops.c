@@ -136,6 +136,35 @@ MrxsmbCloseUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Open)
     return Smb2ChannelUpcall(Channel, &Request, NULL, 0, &Returned);
 }
 
+/* the server's logon again: the engine was restarted and keeps no session, so the one RDBSS
+ * stamped at MRxCreateSrvCall is unknown to it; a create reconnects once (design section 27) */
+static NTSTATUS
+MrxsmbReconnect(PSMB2_CHANNEL Channel, PMRX_V_NET_ROOT VNetRoot)
+{
+    PSMB2_SRVCALL SrvCtx = (PSMB2_SRVCALL)VNetRoot->pNetRoot->pSrvCall->Context;
+    PSMB2_V_NET_ROOT VNetCtx = (PSMB2_V_NET_ROOT)VNetRoot->Context;
+    SMB2_UPCALL_REQUEST Request;
+    SMB2_CONNECT_RESULT Result;
+    ULONG Returned;
+    NTSTATUS status;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Opcode = SMB2_OP_CONNECT;
+    Request.LogonId = &SrvCtx->LogonId;
+    Request.Server = &SrvCtx->Server;
+    Request.DataCapacity = sizeof(Result);
+    status = Smb2ChannelUpcall(Channel, &Request, &Result, sizeof(Result), &Returned);
+    if (status != STATUS_SUCCESS)
+        return status;
+    if (Returned != sizeof(Result) || Result.Session == 0)
+        return STATUS_INVALID_NETWORK_RESPONSE;
+    DPRINT1("mrxsmb: CONNECT again for %wZ: session %I64x -> %I64x\n", &SrvCtx->Server, VNetCtx->Session,
+            Result.Session);
+    SrvCtx->Session = Result.Session;
+    VNetCtx->Session = Result.Session;
+    return STATUS_SUCCESS;
+}
+
 /* MRxCreate: the CREATE upcall (design section 16) */
 NTSTATUS NTAPI
 MrxsmbCreate(PRX_CONTEXT RxContext)
@@ -187,6 +216,18 @@ MrxsmbCreate(PRX_CONTEXT RxContext)
     Request.Path = &Path;
     Request.DataCapacity = sizeof(Result);
     status = Smb2ChannelUpcall(&DevExt->Channel, &Request, &Result, sizeof(Result), &Returned);
+    if (status == STATUS_CONNECTION_DISCONNECTED)
+    {
+        /* the engine answered for a session it does not know (it was restarted): one reconnect;
+         * the names are still the ones of this call */
+        NTSTATUS Reconnect = MrxsmbReconnect(&DevExt->Channel, SrvOpen->pVNetRoot);
+
+        if (Reconnect == STATUS_SUCCESS)
+        {
+            Request.Session = ((PSMB2_V_NET_ROOT)SrvOpen->pVNetRoot->Context)->Session;
+            status = Smb2ChannelUpcall(&DevExt->Channel, &Request, &Result, sizeof(Result), &Returned);
+        }
+    }
     RxFreePool(PathBuffer);
     if (status != STATUS_SUCCESS)
         return status;
