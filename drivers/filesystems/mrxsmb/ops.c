@@ -329,9 +329,12 @@ MrxsmbRead(PRX_CONTEXT RxContext)
         Read.Key = 0;
         Request.DataCapacity = Length;
         status = Smb2ChannelUpcall(&DevExt->Channel, &Request, Buffer + Total, Length, &Returned);
-        if (status == STATUS_END_OF_FILE)
+        if (status == STATUS_END_OF_FILE || (status == STATUS_SUCCESS && Returned == 0))
         {
-            status = STATUS_SUCCESS;
+            /* the engine's end of file: a read that starts there is STATUS_END_OF_FILE with no byte
+             * (kernel32 makes that TRUE and 0 for a synchronous handle, ERROR_HANDLE_EOF for an
+             * overlapped one); what arrived before it is a short read */
+            status = Total == 0 ? STATUS_END_OF_FILE : STATUS_SUCCESS;
             break;
         }
         if (status != STATUS_SUCCESS)
@@ -341,8 +344,6 @@ MrxsmbRead(PRX_CONTEXT RxContext)
                 status = STATUS_SUCCESS;
             break;
         }
-        if (Returned == 0)
-            break; /* end of file */
         if (Returned > Length)
             Returned = Length;
         Total += Returned;
