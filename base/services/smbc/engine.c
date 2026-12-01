@@ -37,6 +37,7 @@
 #include "smbc.h"
 #include "servers.h" /* the known-servers cache and the LLMNR resolver before the system resolver */
 #include "pipeline.h" /* INTEGRATION HOOK (lane F): the read-ahead window */
+#include "index.h"
 
 /* NT layouts the QUERY_INFO conversions fill (the class values are the SMB2 ones) */
 typedef struct _SMBC_FILE_BASIC_INFORMATION {
@@ -1081,6 +1082,12 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params,
  * index Windows reports is the one the directory listing carries for the entry: the parent is opened, asked
  * for the leaf's name, closed again, and the answer is kept per open. A failed lookup keeps the per-open id
  * (the caller is told by the log). The session's lock is held throughout, as for a directory listing. */
+static int
+SmbcOpenIndexNameMatch(const USHORT *Name, unsigned int NameChars, const USHORT *Leaf, unsigned int LeafChars)
+{
+    return NameChars == LeafChars && _wcsnicmp((const WCHAR *)Name, (const WCHAR *)Leaf, (int)NameChars) == 0;
+}
+
 static NTSTATUS
 SmbcOpenLookupIndex(PSMBC_OPEN Open, PSMBC_SESSION Session)
 {
@@ -1096,9 +1103,9 @@ SmbcOpenLookupIndex(PSMBC_OPEN Open, PSMBC_SESSION Session)
     CHAR Parent[1024];
     WCHAR LeafW[512];
     const char *Leaf, *Slash;
-    const UCHAR *Entry;
-    ULONG Length, Offset, NameLength, LeafLength, Returned;
+    ULONG Length, Returned;
     ULONGLONG Found = 0;
+    BOOL IndexFound = FALSE;
     NTSTATUS Status;
 
     Slash = strrchr(Open->Path, '\\');
@@ -1165,29 +1172,13 @@ SmbcOpenLookupIndex(PSMBC_OPEN Open, PSMBC_SESSION Session)
         SmbcLog("smbc: INDEX handle %I64u: the parent did not list '%s': %08lX\n", Open->Id, Leaf, (ULONG)Status);
         goto out;
     }
-    /* the entry chain (FILE_ID_FULL_DIRECTORY_INFORMATION as Samba lays it out, the file id 8-byte aligned):
-     * the name length in bytes at 0x3C, the file id at 0x48, the UTF-16 name at 0x50; the chain ends at the
-     * reply's length or at an entry with no next offset */
+    /* the entry chain in either layout servers send (index.h): the CRT compares the names */
     LeafW[0] = 0;
     MultiByteToWideChar(CP_UTF8, 0, Leaf, -1, LeafW, ARRAYSIZE(LeafW));
-    LeafLength = (ULONG)wcslen(LeafW) * sizeof(WCHAR);
-    Entry = Entries;
     Returned = Cb.CopyBufferLength;
-    for (Offset = 0; Offset + 0x50 <= Returned; Offset += Length)
-    {
-        Length = *(PULONG)(Entry + Offset);
-        NameLength = *(PULONG)(Entry + Offset + 0x3C);
-        if (Offset + 0x50 + NameLength > Returned)
-            break;
-        if (NameLength == LeafLength && _wcsnicmp((const WCHAR *)(Entry + Offset + 0x50), LeafW, (int)(NameLength / sizeof(WCHAR))) == 0)
-        {
-            Found = *(PULONGLONG)(Entry + Offset + 0x48);
-            break;
-        }
-        if (Length == 0)
-            break;
-    }
-    if (Found == 0)
+    if (SmbcIndexFindFileId(Entries, Returned, LeafW, (ULONG)wcslen(LeafW), SmbcOpenIndexNameMatch, &Found))
+        IndexFound = TRUE;
+    if (!IndexFound)
     {
         SmbcLog("smbc: INDEX handle %I64u: no entry '%s' in '%s': %lu reply bytes, first entry next %lu, name %lu bytes\n",
                 Open->Id, Leaf, Parent, Returned, Returned >= 4 ? *(PULONG)Entries : 0,
