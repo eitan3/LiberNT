@@ -11,15 +11,36 @@
  */
 #include "engine_core.h"
 
+/* The library frees the reply with its PDU as soon as the callback returns (the service loop
+ * frees the PDU after the callback, socket.c), so the count is taken inside the callback and
+ * never read from the cookie's Data after the wait: the read path's copy-inside-callback rule
+ * (design section 27.1), applied to the write path's only reply that carries a value. */
+typedef struct _SMBC_WRITE_CB {
+    SMBC_CORE_CB Core;
+    ULONG Written;
+} SMBC_WRITE_CB, *PSMBC_WRITE_CB;
+
+static void
+SmbcWriteCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData)
+{
+    PSMBC_WRITE_CB Wcb = PrivateData;
+    struct smb2_write_reply *Reply = CommandData;
+
+    UNREFERENCED_PARAMETER(Ctx);
+    Wcb->Core.Status = Status;
+    Wcb->Core.Data = NULL;
+    Wcb->Written = Reply != NULL ? Reply->count : 0;
+    Wcb->Core.Done = 1;
+}
+
 NTSTATUS
 SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PULONG Written)
 {
     PSMBC_OPEN Open = SmbcCoreOpenById(Upcall->Handle);
     PSMBC_SESSION Session = SmbcCoreSessionById(Upcall->Session);
     struct smb2_write_request Request;
-    struct smb2_write_reply *Reply;
     struct smb2_pdu *Pdu;
-    SMBC_CORE_CB Cb;
+    SMBC_WRITE_CB Wcb;
     NTSTATUS Status;
 
     *Written = 0;
@@ -35,11 +56,11 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
     Request.buf = (const uint8_t *)((PUCHAR)Upcall + Upcall->Data.Offset);
     memcpy(Request.file_id, Open->FileId, 16);
     Request.flags = (Params->Flags & SMB2_WRITE_FLAG_WRITE_THROUGH) ? SMB2_WRITEFLAG_WRITE_THROUGH : 0;
-    RtlZeroMemory(&Cb, sizeof(Cb));
+    RtlZeroMemory(&Wcb, sizeof(Wcb));
     if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
     {
-        Pdu = smb2_cmd_write_async(Session->Ctx, &Request, 0, SmbcCoreCallback, &Cb);
-        Status = SmbcCoreCommand(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
+        Pdu = smb2_cmd_write_async(Session->Ctx, &Request, 0, SmbcWriteCallback, &Wcb);
+        Status = SmbcCoreCommand(Session, Pdu, &Wcb.Core, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
     }
     else
         Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
@@ -50,8 +71,7 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
         LeaveCriticalSection(&Session->Lock);
         return Status;
     }
-    Reply = Cb.Data;
-    *Written = Reply != NULL ? Reply->count : Params->Length;
+    *Written = Wcb.Written;
     if (*Written > Params->Length)
         *Written = Params->Length;
     SmbcLog("smbc: WRITE handle %I64u offset %I64d length %lu -> %lu\n", Upcall->Handle,
