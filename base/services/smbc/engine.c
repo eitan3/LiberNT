@@ -69,7 +69,6 @@ typedef struct _SMBC_FILE_ATTRIBUTE_TAG_INFORMATION {
     ULONG ReparseTag;
 } SMBC_FILE_ATTRIBUTE_TAG_INFORMATION;
 
-static SMBC_CONFIG g_Config;
 static CRITICAL_SECTION g_SessionsLock;   /* the session table and the connect sequence */
 static SMBC_SESSION g_Sessions[SMBC_MAX_SESSIONS];
 static CRITICAL_SECTION g_OpensLock;      /* the open table */
@@ -525,11 +524,6 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
     RtlZeroMemory(Result, sizeof(SMB2_CONNECT_RESULT));
     if (!SmbcRecordString(Upcall, &Upcall->Server, Server, ARRAYSIZE(Server)) || Server[0] == 0)
         return SMBC_STATUS_INVALID_PARAMETER;
-    if (g_Config.Server[0] != 0 && _wcsicmp(g_Config.Server, Server) != 0)
-    {
-        SmbcLog("smbc: CONNECT %S: not the configured server\n", Server);
-        return SMBC_STATUS_BAD_NETWORK_PATH;
-    }
 
     /* the whole connect sequence under the table lock: one context per (server, LUID) */
     EnterCriticalSection(&g_SessionsLock);
@@ -560,12 +554,8 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
         LeaveCriticalSection(&g_SessionsLock);
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
-    smb2_set_sign(Session->Ctx, g_Config.Sign ? 1 : 0);
-    smb2_set_timeout(Session->Ctx, (int)g_Config.TimeoutS);
-    smb2_set_user(Session->Ctx, g_Config.User);
-    smb2_set_password(Session->Ctx, g_Config.Password);
-    if (g_Config.Domain[0] != 0)
-        smb2_set_domain(Session->Ctx, g_Config.Domain);
+    smb2_set_sign(Session->Ctx, 1);          /* signing required (B1 policy) unless a switch of the server's says otherwise */
+    smb2_set_timeout(Session->Ctx, 30);
     smb2_set_workstation(Session->Ctx, "LiberNT");
 
     RtlZeroMemory(&Cb, sizeof(Cb));
@@ -576,7 +566,7 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
      * smb2_connect_share_async (libsmb2.c:1442-1528), which also tree-connects a share. IPC$ is
      * the share every server has; the shares the driver names are tree connects on this session. */
     /* lane C: the store, the policy and the prompt decide who logs on; the logon and its wait run inside */
-    Length = SmbcCredsConnect(Upcall, Session, Utf8, g_Config.Sign, g_Config.User, g_Config.Password, g_Config.Domain, SmbcLibCallback, &Cb);
+    Length = SmbcCredsConnect(Upcall, Session, Utf8, SmbcLibCallback, &Cb);
     Status = Length < 0 ? SmbcStatusFromLib(Session, Length) : SMBC_STATUS_SUCCESS;
     if (Status != SMBC_STATUS_SUCCESS)
     {
@@ -1290,13 +1280,6 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
             Params->FileInformationClass, Utf8, Params->Flags, *Returned);
     LeaveCriticalSection(&Session->Lock);
     return SMBC_STATUS_SUCCESS;
-}
-
-/* the configuration, read once at START (service.c) */
-BOOL
-SmbcEngineLoadConfig(VOID)
-{
-    return SmbcConfigLoad(&g_Config);
 }
 
 /* Integration hook (the write path): the one line engine_write.c and engine_setinfo.c need

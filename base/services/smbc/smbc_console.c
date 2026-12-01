@@ -9,7 +9,7 @@
  * server's shares as SRVSVC reports them through the library (smb2_share_enum_sync), one
  * "share<TAB>type<TAB>remark" per line; `smbc --probe` runs one WS-Discovery cycle and lists
  * the cache after it. `net view` reads the first and the third, `net view \\server` the second.
- * The account is the engine's configuration (smbc.conf), the guest account when none is.
+ * The account is the guest account: the console connects on its own, without the engine's store.
  */
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -140,7 +140,7 @@ SmbcSharesWait(struct smb2_context *Ctx, PSMBC_SHARES_CB Cb, DWORD TimeoutMs)
 
 /* the context set up as the engine sets up a session, connected to the server's IPC$ tree */
 static struct smb2_context *
-SmbcSharesConnect(const WCHAR *Server, const SMBC_CONFIG *Config, char *Error, size_t ErrorSize)
+SmbcSharesConnect(const WCHAR *Server, const SMBC_SETTINGS *Settings, char *Error, size_t ErrorSize)
 {
     struct smb2_context *Ctx = smb2_init_context();
     SMBC_SHARES_CB Cb;
@@ -154,12 +154,12 @@ SmbcSharesConnect(const WCHAR *Server, const SMBC_CONFIG *Config, char *Error, s
         return NULL;
     }
     WideCharToMultiByte(CP_UTF8, 0, Server, -1, Host, sizeof(Host), NULL, NULL);
-    smb2_set_sign(Ctx, Config->Sign);
-    smb2_set_timeout(Ctx, (int)Config->TimeoutS);
-    smb2_set_user(Ctx, Config->User[0] != 0 ? Config->User : "Guest");
-    smb2_set_password(Ctx, Config->Password);
-    if (Config->Domain[0] != 0)
-        smb2_set_domain(Ctx, Config->Domain);
+    smb2_set_sign(Ctx, Settings->Sign);
+    smb2_set_timeout(Ctx, (int)Settings->TimeoutS);
+    smb2_set_user(Ctx, Settings->User[0] != 0 ? Settings->User : "Guest");
+    smb2_set_password(Ctx, Settings->Password);
+    if (Settings->Domain[0] != 0)
+        smb2_set_domain(Ctx, Settings->Domain);
     smb2_set_workstation(Ctx, "LiberNT");
     if (smb2_connect_share_async(Ctx, Host, SMBC_SHARES_SHARE, NULL, SmbcSharesCallback, &Cb) >= 0)
         Status = SmbcSharesWait(Ctx, &Cb, SMBC_SHARES_CONNECT_MS);
@@ -177,17 +177,16 @@ SmbcSharesConnect(const WCHAR *Server, const SMBC_CONFIG *Config, char *Error, s
 static int
 SmbcConsoleShares(const WCHAR *Server)
 {
-    SMBC_CONFIG Config;
+    SMBC_SETTINGS Settings;
     struct smb2_context *Ctx;
     struct smb2_share_enum_reply *Reply;
     char Error[256];
     UINT32 i;
 
-    memset(&Config, 0, sizeof(Config));
-    Config.Sign = TRUE;
-    Config.TimeoutS = 30;
-    SmbcConfigLoad(&Config);   /* the engine's account; the guest without one */
-    Ctx = SmbcSharesConnect(Server, &Config, Error, sizeof(Error));
+    memset(&Settings, 0, sizeof(Settings));
+    Settings.Sign = TRUE;
+    Settings.TimeoutS = 30;
+    Ctx = SmbcSharesConnect(Server, &Settings, Error, sizeof(Error));
     if (Ctx == NULL)
     {
         SmbcConsoleWrite(stderr, L"smbc: \\\\");

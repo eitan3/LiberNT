@@ -6,7 +6,7 @@
  *
  * A Win32 service on the nfsd pattern (base/services/nfsd/service.c): ServiceMain
  * opens the redirector's control device, sends START with the protocol version,
- * reads the configuration, then loops on IOCTL_SMB2_READ. ECHO is answered in the
+ * starts the engine, then loops on IOCTL_SMB2_READ. ECHO is answered in the
  * loop itself (the payload back, or the ring of the last upcalls for a "status"
  * payload, which is what `smbc --status` asks for); every other upcall is handed to
  * a worker thread that runs the operation (engine.c) and completes it through
@@ -430,8 +430,6 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
         goto out;
     }
 
-    /* the configuration is read here, once: the password never leaves the engine (config.c) */
-    SmbcEngineLoadConfig();
     if (!SmbcEngineStart())
         goto out;
     SmbcDiscoveryStart();
