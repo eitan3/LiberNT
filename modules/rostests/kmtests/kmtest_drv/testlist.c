@@ -62,6 +62,12 @@ KMT_TESTFUNC Test_Dxgmms2VidMm;
 #ifdef KMT_DXGK_WDDM_ABI
 KMT_TESTFUNC Test_DxgkWddmAbi;
 #endif
+#ifdef KMT_KCSAN
+KMT_TESTFUNC Test_KernelRaceSampling;
+#endif
+#ifdef KMT_KASAN
+KMT_TESTFUNC Test_KernelPoolShadow;
+#endif
 #ifdef KMT_KUBSAN
 KMT_TESTFUNC Test_KubsanHandlers;
 #endif
@@ -93,6 +99,7 @@ KMT_TESTFUNC Test_ExCallbackExtra;
 KMT_TESTFUNC Test_ExFastMutexExtra;
 KMT_TESTFUNC Test_ExLookaside;
 KMT_TESTFUNC Test_ExPoolExtra;
+KMT_TESTFUNC Test_ExProbeForWrite;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -289,6 +296,7 @@ KMT_TESTFUNC Test_KeStandbySteal;
 KMT_TESTFUNC Test_KeDeferredReady;
 KMT_TESTFUNC Test_KeIdleSteal;
 KMT_TESTFUNC Test_KeCacheInvalidation;
+KMT_TESTFUNC Test_KeCrashDumpHeader;
 KMT_TESTFUNC Test_KeClockHeldOff;
 KMT_TESTFUNC Test_KeClockKeepAlive;
 KMT_TESTFUNC Test_KeClockWatchdog;
@@ -479,6 +487,7 @@ KMT_TESTFUNC Test_IoPciBridgeWindow;
 KMT_TESTFUNC Test_IoPciRom;
 KMT_TESTFUNC Test_IoStackLimits;
 KMT_TESTFUNC Test_IoVpb;
+KMT_TESTFUNC Test_IoWdmVersion;
 KMT_TESTFUNC Test_SmcLib;
 KMT_TESTFUNC Test_SmcLibRemove;
 KMT_TESTFUNC Test_KeCriticalRegionKM;
@@ -568,6 +577,12 @@ const KMT_TEST TestList[] =
 #ifdef KMT_DXGK_WDDM_ABI
     { "DxgkWddmAbi",                       Test_DxgkWddmAbi },
 #endif
+#ifdef KMT_KCSAN
+    { "KernelRaceSampling",                Test_KernelRaceSampling },
+#endif
+#ifdef KMT_KASAN
+    { "KernelPoolShadow",                  Test_KernelPoolShadow },
+#endif
 #ifdef KMT_KUBSAN
     { "KubsanHandlers",                    Test_KubsanHandlers },
 #endif
@@ -599,6 +614,7 @@ const KMT_TEST TestList[] =
     { "ExCallbackExtra",                    Test_ExCallbackExtra },
     { "ExFastMutexExtra",                   Test_ExFastMutexExtra },
     { "ExPoolExtra",                        Test_ExPoolExtra },
+    { "ExProbeForWrite",                    Test_ExProbeForWrite },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },
@@ -735,6 +751,7 @@ const KMT_TEST TestList[] =
     { "IoPagingIrpRetire",                  Test_IoPagingIrpRetire },
     { "IoStackLimits",                      Test_IoStackLimits },
     { "IoVpb",                              Test_IoVpb },
+    { "IoWdmVersion",                       Test_IoWdmVersion },
     { "SmcLib",                             Test_SmcLib },
     { "SmcLibRemove",                       Test_SmcLibRemove },
     { "IoDeviceNumaNode",                    Test_IoDeviceNumaNode },
@@ -780,6 +797,7 @@ const KMT_TEST TestList[] =
     { "KeDeferredReady",                    Test_KeDeferredReady },
     { "KeIdleSteal",                        Test_KeIdleSteal },
     { "KeCacheInvalidation",                Test_KeCacheInvalidation },
+    { "KeCrashDumpHeader",                  Test_KeCrashDumpHeader },
     { "KeClockHeldOff",                     Test_KeClockHeldOff },
     { "KeClockKeepAlive",                   Test_KeClockKeepAlive },
     { "KeCycleTime",                        Test_KeCycleTime },

@@ -4,14 +4,18 @@
 
 extern void func__finite(void);
 extern void func__i64toa(void);
+extern void func_isascii(void);
+extern void func_isctype(void);
 extern void func__isnan(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsncat(void);
 extern void func__mbsncmp(void);
 extern void func__mbsstr(void);
+extern void func__mbslwrupr(void);
 extern void func__snprintf(void);
 extern void func__snwprintf(void);
 extern void func__stricmp(void);
+extern void func_underscore_case(void);
 extern void func__strlwr(void);
 extern void func__strnicmp(void);
 extern void func__strnset(void);
@@ -37,6 +41,7 @@ extern void func_fabs(void);
 extern void func_floor(void);
 extern void func_fmod(void);
 extern void func_fpcontrol(void);
+extern void func_frexp(void);
 extern void func_log(void);
 extern void func_log10(void);
 extern void func_mbstowcs(void);
@@ -54,6 +59,7 @@ extern void func_strlen(void);
 extern void func_strtoul(void);
 extern void func_system(void);
 extern void func_tan(void);
+extern void func_wcsstr(void);
 extern void func_wcstombs(void);
 extern void func_wcstoul(void);
 extern void func_wctomb(void);
@@ -77,14 +83,18 @@ const struct test winetest_testlist[] =
 {
     { "_finite", func__finite },
     { "_i64toa", func__i64toa },
+    { "isascii", func_isascii },
+    { "isctype", func_isctype },
     { "_isnan", func__isnan },
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsncat", func__mbsncat },
     { "_mbsncmp", func__mbsncmp },
     { "_mbsstr", func__mbsstr },
+    { "_mbslwrupr", func__mbslwrupr },
     { "_snprintf", func__snprintf },
     { "_snwprintf", func__snwprintf },
     { "_stricmp", func__stricmp },
+    { "underscore_case", func_underscore_case },
     { "_strlwr", func__strlwr },
     { "_strnicmp", func__strnicmp },
     { "_strnset", func__strnset },
@@ -109,6 +119,7 @@ const struct test winetest_testlist[] =
     { "fabs", func_fabs },
     { "floor", func_floor },
     { "fmod", func_fmod },
+    { "frexp", func_frexp },
     { "log", func_log },
     { "log10", func_log10 },
     { "mbstowcs", func_mbstowcs },
@@ -126,6 +137,7 @@ const struct test winetest_testlist[] =
     { "strtoul", func_strtoul },
     { "system", func_system },
     { "tan", func_tan },
+    { "wcsstr", func_wcsstr },
     { "wcstombs", func_wcstombs },
     { "wcstoul", func_wcstoul },
     { "wctomb", func_wctomb },
