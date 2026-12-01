@@ -35,6 +35,7 @@
 #include <smb2/smb2-errors.h>
 
 #include "smbc.h"
+#include "servers.h" /* the known-servers cache and the LLMNR resolver before the system resolver */
 #include "pipeline.h" /* INTEGRATION HOOK (lane F): the read-ahead window */
 
 /* NT layouts the QUERY_INFO conversions fill (the class values are the SMB2 ones) */
@@ -611,6 +612,7 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
     RtlZeroMemory(Result, sizeof(SMB2_CONNECT_RESULT));
     if (!SmbcRecordString(Upcall, &Upcall->Server, Server, ARRAYSIZE(Server)) || Server[0] == 0)
         return SMBC_STATUS_INVALID_PARAMETER;
+    SmbcResolveServer(Server);
 
     /* the whole connect sequence under the table lock: one context per (server, LUID) */
     EnterCriticalSection(&g_SessionsLock);
