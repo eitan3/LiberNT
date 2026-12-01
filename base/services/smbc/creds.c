@@ -15,8 +15,7 @@
  * and writes the real value, deletes the pending one) at START and before every lookup.
  *
  * The lookup order of a CONNECT (A5.2): a stored record for the server, else the prompt in the
- * caller's interactive session, else the account of smbc.conf (config.c, the fallback of last
- * resort), else guest when the policy allows it (policy.c). A record whose logon the server
+ * caller's interactive session, else guest when the policy allows it (policy.c). A record whose logon
  * refused is quarantined for 15 minutes (Failures, LastFailureTime in the record): no automatic
  * retry with it, but the user may answer the prompt with the right password.
  *
@@ -1437,8 +1436,7 @@ SmbcCredUpcallServer(PSMB2_UPCALL_HEADER Upcall, WCHAR *Server, ULONG Chars)
 }
 
 int
-SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server, int ConfigSign,
-                 const char *ConfigUser, const char *ConfigPassword, const char *ConfigDomain,
+SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server,
                  SMBC_CRED_CALLBACK Callback, PVOID Private)
 {
     WCHAR Server[SMBC_MAX_NAME + 1], Address[SMBC_SERVER_NAME_MAX];
@@ -1461,7 +1459,7 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
      * followed by an access needs no restart (the VM proof showed the lookup missing it) */
     SmbcCredsCommitPending();
     Found = SmbcCredsFind(Key, &Record, &Quarantined);
-    SmbcPolicyLoad(Server, ConfigSign, &Policy);
+    SmbcPolicyLoad(Server, 1, &Policy);   /* signing required unless a switch of the server's or the policy says otherwise */
     Policy.HaveCredentials = Found == 1;
     Policy.PromptResult = SMBC_PROMPT_NONE;
     if (Found == 1)
@@ -1472,21 +1470,6 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     Budget = WaitMs < SMB2_RDR_CONNECT_BUDGET_MS ? WaitMs : SMB2_RDR_CONNECT_BUDGET_MS;
     PromptMs = Budget > SMBC_CRED_PROMPT_SLACK_MS ? Budget - SMBC_CRED_PROMPT_SLACK_MS : Budget / 2;
 
-    /* The config-file account is the explicit choice of the person who wrote the file (round 2, E6):
-     * it is used before anybody is asked; the prompt comes only when neither a record nor a
-     * file account is known for the server. */
-    if (!Policy.HaveCredentials && ConfigUser[0] != 0)
-    {
-        lstrcpynA(Record.Server, Key, sizeof(Record.Server));
-        lstrcpynA(Record.User, ConfigUser, sizeof(Record.User));
-        lstrcpynA(Record.Domain, ConfigDomain, sizeof(Record.Domain));
-        Record.PasswordLength = (ULONG)strlen(ConfigPassword);
-        if (Record.PasswordLength > SMBC_CRED_MAX_PASSWORD)
-            Record.PasswordLength = SMBC_CRED_MAX_PASSWORD;
-        memcpy(Record.Password, ConfigPassword, Record.PasswordLength);
-        lstrcpynA(Source, "the config file", sizeof(Source));
-        Policy.HaveCredentials = 1;
-    }
     if (!Policy.HaveCredentials)
     {
         PromptResult = SmbcCredPrompt(&Upcall->LogonId, Key, Server, &Answer, PromptMs);
@@ -1515,7 +1498,7 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
         lstrcpynA(g_LastReason, Policy.PromptResult == SMBC_PROMPT_CANCELLED ? "prompt cancelled" :
                   Decision.Deny == SMBC_POLICY_STATUS_CANCELLED ? "prompt cancelled" :
                   Decision.Deny == SMBC_POLICY_STATUS_NETWORK_ACCESS_DENIED ? "guest refused by policy" :
-                  "credentials required: no record, no answer, no file account", sizeof(g_LastReason));
+                  "credentials required: no record and no answer", sizeof(g_LastReason));
         SmbcLog("smbc: creds: CONNECT %S refused %08lX: %s (%lu quarantined record(s))\n", Server,
                 Decision.Deny, g_LastReason, Quarantined);
         return (int)(LONG)Decision.Deny;
@@ -1533,7 +1516,7 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     Refused = SmbcCredLogonRefused(Session->Ctx, Status);
     if (Status != 0)
     {
-        /* only a record the store keeps is quarantined: the file account and an unremembered prompt are not */
+        /* only a record the store keeps is quarantined: an unremembered prompt is not */
         if (Refused && (Found == 1 || (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION))))
             SmbcCredsLogonFailed(&Record);
         _snprintf(g_LastReason, sizeof(g_LastReason) - 1, "%s%s%s%s", Refused ? "logon refused" :
