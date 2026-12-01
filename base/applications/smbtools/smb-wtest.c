@@ -9,6 +9,9 @@
  *        smb-wtest volinfo \\server\share  GetVolumeInformationW/GetDiskFreeSpaceExW on the root
  *        smb-wtest drain \\server\share    a blocking lock held by the server until the driver fails it, with
  *                                           wall-clock stamps before and after (an engine death in between)
+ *        smb-wtest lockclose \\server\share  two locked ranges released by closing the handle, checked from
+ *                                           a second handle
+ *        smb-wtest fileid <file>            the 64-bit file index GetFileInformationByHandle reports
  * Every file it makes is <dir>\lane-a-*.bin and it removes them. Exit code 0 when every step
  * passed, otherwise the number of the step that failed; the steps that depend on RDBSS shells
  * (the end of file, locks, flush) are reported but do not stop the run, and when only those
@@ -114,6 +117,112 @@ done:
     return 0;
 }
 
+/* lockclose: a handle takes two exclusive ranges and is closed without unlocking them. RDBSS's cleanup
+ * hands the saved list to the driver as UNLOCK_MULTIPLE, so a second handle must get both ranges at
+ * once; the second range is tried first so that a one-range release shows */
+static int LockClose(const wchar_t *Root)
+{
+    static const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    static const DWORD flags = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
+    wchar_t path[MAX_PATH];
+    HANDLE A = INVALID_HANDLE_VALUE, B = INVALID_HANDLE_VALUE, Event = NULL;
+    OVERLAPPED ov;
+    int ret = 1;
+
+    _snwprintf(path, MAX_PATH, L"%ls\\hello.txt", Root);
+    A = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, share, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    B = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, share, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (A == INVALID_HANDLE_VALUE || B == INVALID_HANDLE_VALUE)
+    {
+        Stamp("lockclose: CreateFileW(hello.txt) failed", GetLastError());
+        goto done;
+    }
+    ZeroMemory(&ov, sizeof(ov));
+    Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ov.hEvent = Event;
+    if (!LockFileEx(A, flags, 0, 16, 0, &ov))
+    {
+        Stamp("lockclose: A's lock on the first range failed", GetLastError());
+        goto done;
+    }
+    ov.Offset = 16;
+    if (!LockFileEx(A, flags, 0, 16, 0, &ov))
+    {
+        Stamp("lockclose: A's lock on the second range failed", GetLastError());
+        goto unlock;
+    }
+    Stamp("lockclose: A holds two ranges; closing it without unlocking", 0);
+    CloseHandle(A);
+    A = INVALID_HANDLE_VALUE;
+    Stamp("lockclose: A closed", 0);
+    ov.Offset = 16;
+    if (!LockFileEx(B, flags, 0, 16, 0, &ov))
+    {
+        Stamp("lockclose: B's lock on the second range FAILED (not released on the server)", GetLastError());
+        goto done;
+    }
+    Stamp("lockclose: B took the second range", 0);
+    ov.Offset = 0;
+    if (!LockFileEx(B, flags, 0, 16, 0, &ov))
+    {
+        Stamp("lockclose: B's lock on the first range FAILED (not released on the server)", GetLastError());
+        goto unlock;
+    }
+    Stamp("lockclose: B took the first range: both released by the close", 0);
+    ov.Offset = 0;
+    UnlockFileEx(B, 0, 16, 0, &ov);
+    ov.Offset = 16;
+    UnlockFileEx(B, 0, 16, 0, &ov);
+    ret = 0;
+    goto done;
+unlock:
+    if (A != INVALID_HANDLE_VALUE)
+    {
+        ov.Offset = 0;
+        UnlockFileEx(A, 0, 16, 0, &ov);
+        ov.Offset = 16;
+        UnlockFileEx(A, 0, 16, 0, &ov);
+    }
+    else
+    {
+        ov.Offset = 16;
+        UnlockFileEx(B, 0, 16, 0, &ov);
+    }
+done:
+    if (A != INVALID_HANDLE_VALUE)
+        CloseHandle(A);
+    if (B != INVALID_HANDLE_VALUE)
+        CloseHandle(B);
+    if (Event != NULL)
+        CloseHandle(Event);
+    Stamp("lockclose: done", 0);
+    return ret;
+}
+
+/* fileid: the 64-bit index GetFileInformationByHandle reports (FileInternalInformation), to compare
+ * across opens and across an engine restart */
+static int FileId(const wchar_t *Path)
+{
+    BY_HANDLE_FILE_INFORMATION info;
+    HANDLE h = CreateFileW(Path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        Stamp("fileid: CreateFileW failed", GetLastError());
+        return 1;
+    }
+    if (!GetFileInformationByHandle(h, &info))
+    {
+        Stamp("fileid: GetFileInformationByHandle failed", GetLastError());
+        CloseHandle(h);
+        return 1;
+    }
+    printf("fileid: %ls index %08lx%08lx (attrs %08lx size %lu)\n", Path, info.nFileIndexHigh,
+           info.nFileIndexLow, info.dwFileAttributes, info.nFileSizeLow);
+    CloseHandle(h);
+    return 0;
+}
+
 int wmain(int argc, wchar_t **argv)
 {
     static const char payload[] = "lane A write path proof: CreateFileW WriteFile SetEndOfFile LockFileEx MoveFileExW DeleteFileW";
@@ -123,12 +232,19 @@ int wmain(int argc, wchar_t **argv)
     OVERLAPPED ov;
     int ret = 1;
 
-    if (argc == 3 && (!wcscmp(argv[1], L"volinfo") || !wcscmp(argv[1], L"drain")))
-        return argv[1][0] == L'v' ? VolInfo(argv[2]) : Drain(argv[2]);
+    if (argc == 3 && (!wcscmp(argv[1], L"volinfo") || !wcscmp(argv[1], L"drain") || !wcscmp(argv[1], L"lockclose") ||
+                      !wcscmp(argv[1], L"fileid")))
+    {
+        if (!wcscmp(argv[1], L"volinfo"))
+            return VolInfo(argv[2]);
+        if (!wcscmp(argv[1], L"fileid"))
+            return FileId(argv[2]);
+        return !wcscmp(argv[1], L"drain") ? Drain(argv[2]) : LockClose(argv[2]);
+    }
 
     if (argc != 2)
     {
-        printf("usage: smb-wtest \\\\server\\share\\dir | volinfo \\\\server\\share | drain \\\\server\\share\n");
+        printf("usage: smb-wtest \\\\server\\share\\dir | volinfo|drain|lockclose \\\\server\\share | fileid <file>\n");
         return 2;
     }
     _snwprintf(path, MAX_PATH, L"%s\\lane-a-test.bin", argv[1]);
