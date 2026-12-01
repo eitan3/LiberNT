@@ -211,7 +211,7 @@ struct Compositor
     ID3D11Texture2D *BackBuffer, *Mirror;
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
     ClientSource ClientSources[DWM_MAX_WINDOWS * 2];
-    BlurTarget Blurs[4];
+    BlurTarget Blurs[8];
     struct
     {
         ULONG Surface;
@@ -1648,6 +1648,7 @@ BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius)
                  (ULONGLONG)(Bounds.right - Bounds.left) * (Bounds.bottom - Bounds.top) * 4);
         return Target;
     }
+    assert(Call != 0 || State.WindowIndex >= State.Scene.Count || !State.CachedCapture[State.WindowIndex]);
     DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_BLUR_FILTER);
     Target = FilterCaptureImpl(Bounds, Radius, Call);
     DptEnd(&g_DwmPresentTrace, Trace, Target != NULL, 0);
@@ -2347,28 +2348,39 @@ PinCachedCaptures(void)
     {
         const DWM_WIN *Window = &State.Scene.Windows[Index];
         DWM_GPU_WINDOW_GEOMETRY Geometry;
+        DWM_GPU_CAPTURE_KIND Kind = DwmGpuServableCapture(Window);
+        BOOL Explicit = Kind == DWM_GPU_CAPTURE_EXPLICIT;
+        const RECTL *Rectangles = NULL;
         RECT Bounds;
 
-        /* Only a window's first capture can be served whole: explicit blur
-         * and a glass client capture again after its base draws. */
-        if (Window->BackdropType != DWM_BACKDROP_TRANSIENT || Window->BackdropRegion == 0 ||
-            Window->BackdropOpacity >= 255 || (Window->BlurFlags & DWM_BLUR_ENABLE) ||
-            (Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW &&
-             Window->DxGlobalShare != 0 && Window->DxUpdateId != 0) ||
-            !State.LowerUnchanged[Index] || Window->AnimFlags != 0 ||
-            ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha == 0) ||
+        if (Kind == DWM_GPU_CAPTURE_NONE || !State.LowerUnchanged[Index] ||
             !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Geometry))
             continue;
+        if (Explicit && !(Window->BlurFlags & DWM_BLUR_REGION_ENTIRE_WINDOW))
+        {
+            if (Window->BlurRectCount == 0 || Window->BlurRectBase > State.Scene.BlurRectCount ||
+                Window->BlurRectCount > State.Scene.BlurRectCount - Window->BlurRectBase)
+                continue;
+            Rectangles = &State.Scene.BlurRects[Window->BlurRectBase];
+        }
         ULONG Radius = DwmGpuMaterialBlurRadius(Window);
-        if (!DwmGpuDamageBounds(&Bounds, State.Width, State.Height, Geometry.Left - Radius, Geometry.Top - Radius,
+        if (!Explicit &&
+            !DwmGpuDamageBounds(&Bounds, State.Width, State.Height, Geometry.Left - Radius, Geometry.Top - Radius,
                                 Geometry.Left + Geometry.Width + Radius, Geometry.Top + Geometry.Height + Radius))
             continue;
         DWM_WIN Owner = DwmGpuCacheBlurOwner(Window);
         for (ULONG Slot = 0; Slot < ARRAYSIZE(State.Blurs); ++Slot)
         {
             BlurTarget *Target = &State.Blurs[Slot];
+            /* The explicit radius is the compositor's per-window choice: the result records it. */
+            if (Explicit)
+                Radius = Target->Radius;
             if (!Target->Pinned && Target->Valid && Target->ValidFrame == State.Frame &&
-                Target->Call == 0 && Target->Radius == Radius && EqualRect(&Target->Bounds, &Bounds) &&
+                Target->Call == 0 && Target->Radius == Radius &&
+                (!Explicit || DwmGpuExplicitBlurCapture(Window, Rectangles, State.Scene.Space.OriginX,
+                                                        State.Scene.Space.OriginY, State.Width, State.Height,
+                                                        Radius, &Bounds)) &&
+                EqualRect(&Target->Bounds, &Bounds) &&
                 memcmp(&Target->Owner, &Owner, sizeof(Owner)) == 0)
             {
                 Target->Pinned = TRUE;
@@ -2611,19 +2623,6 @@ DwmD3dBlurRect(const RECT *Rect, ULONG Radius)
     return Draw(State.Canvas, BlurCopy, ClipDraw(Capture), Data, Blur->Result.View);
 }
 
-static BOOL
-WindowBlurRect(const DWM_WIN *Window, const RECTL *Region, LONG OriginX, LONG OriginY, RECT &Rect)
-{
-    DWM_GPU_WINDOW_GEOMETRY Geometry;
-    if (!DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
-        return FALSE;
-    return DwmGpuDamageBounds(&Rect, State.Width, State.Height,
-        Geometry.Left + DwmGpuScaleWindowEdge(max(Region->left, 0), Window->cx, Geometry.Width),
-        Geometry.Top + DwmGpuScaleWindowEdge(max(Region->top, 0), Window->cy, Geometry.Height),
-        Geometry.Left + DwmGpuScaleWindowEdge(min(Region->right, Window->cx), Window->cx, Geometry.Width),
-        Geometry.Top + DwmGpuScaleWindowEdge(min(Region->bottom, Window->cy), Window->cy, Geometry.Height));
-}
-
 BOOL
 DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles, LONG OriginX, LONG OriginY, ULONG Radius,
                  FLOAT Saturation)
@@ -2642,16 +2641,9 @@ DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles, LONG OriginX, L
         Rectangles = &Whole;
         Count = 1;
     }
-    RECT Capture = {};
-    for (ULONG Index = 0; Index < Count; ++Index)
-    {
-        RECT Part;
-        if (WindowBlurRect(Window, &Rectangles[Index], OriginX, OriginY, Part))
-            DwmGpuDamageUnion(&Capture, &Part);
-    }
-    if (!DwmGpuDamageBounds(&Capture, State.Width, State.Height, (LONGLONG)Capture.left - Radius,
-        (LONGLONG)Capture.top - Radius, (LONGLONG)Capture.right + Radius, (LONGLONG)Capture.bottom + Radius) ||
-        !DrawIntersects(Capture) || Count == 0)
+    RECT Capture;
+    if (!DwmGpuExplicitBlurCapture(Window, Rectangles, OriginX, OriginY, State.Width, State.Height, Radius, &Capture) ||
+        !DrawIntersects(Capture))
         return TRUE;
     BlurTarget *Blur = FilterCapture(Capture, Radius);
     if (Blur == NULL)
@@ -2676,7 +2668,7 @@ DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles, LONG OriginX, L
     for (ULONG Index = 0; Index < Count; ++Index)
     {
         RECT Part;
-        if (WindowBlurRect(Window, &Rectangles[Index], OriginX, OriginY, Part) &&
+        if (DwmGpuBlurRegionRect(Window, &Rectangles[Index], OriginX, OriginY, State.Width, State.Height, &Part) &&
             !Draw(State.Canvas, BlurCopy, ClipDraw(Part), Data, Blur->Result.View, NULL, Alpha < 1 || Rounded))
             return FALSE;
     }
