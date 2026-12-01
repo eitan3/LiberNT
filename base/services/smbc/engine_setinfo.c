@@ -407,6 +407,7 @@ SmbcEngineWritePath(PSMB2_UPCALL_HEADER Upcall, PSMB2_UPCALL_PARAMS Params, PUCH
         const SMB2_NOTIFY_PARAMS *Notify = (const SMB2_NOTIFY_PARAMS *)Params;
 
         Status = SmbcEngineNotify(Upcall, Notify, Buffer, Capacity, Information);
+        *DataLength = *Information;   /* the completion carries the notify bytes, not just their count */
         _snprintf(Text, TextSize - 1, "notify handle %I64u filter %lu", Upcall->Handle, Notify->CompletionFilter);
         break;
     }
