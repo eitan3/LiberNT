@@ -171,7 +171,7 @@ struct Compositor
     RECT OutputRect;
     ExtraOutput Extras[DWM_MAX_GPU_OUTPUTS - 1];
     ULONG ExtraCount;
-    BOOL Registered, Active, FrameValid, WorkPending, Software, DirectBackBuffer;
+    BOOL Registered, Active, FrameValid, WorkPending, Software;
     LONG Width, Height;
     char Renderer[160];
     LUID AdapterLuid;
@@ -910,24 +910,8 @@ BOOL BindOutput()
 {
     Release(State.BackBuffer);
     Release(State.Mirror);
-    State.Canvas.Reset();
-    State.DirectBackBuffer = FALSE;
-    if (!Result(State.SwapChain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&State.BackBuffer), "GetBuffer"))
-        return FALSE;
-    if (State.Software && State.ExtraCount == 0 &&
-        State.OutputRect.left == 0 && State.OutputRect.top == 0 &&
-        State.OutputRect.right == State.Width && State.OutputRect.bottom == State.Height &&
-        SUCCEEDED(State.Device->CreateRenderTargetView(State.BackBuffer, NULL, &State.Canvas.Target)))
-    {
-        State.BackBuffer->AddRef();
-        State.Canvas.Resource = State.BackBuffer;
-        State.Canvas.Width = State.Width;
-        State.Canvas.Height = State.Height;
-        State.Canvas.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        State.DirectBackBuffer = TRUE;
-        return TRUE;
-    }
-    return CreateTexture(State.Canvas, State.Width, State.Height, TRUE);
+    return Result(State.SwapChain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&State.BackBuffer), "GetBuffer") &&
+           CreateTexture(State.Canvas, State.Width, State.Height, TRUE);
 }
 
 BOOL CreateOutputSwapChain(IDXGIAdapter1 *Adapter, HWND Window, LONG Width, LONG Height, IDXGISwapChain1 **SwapChain)
@@ -1986,7 +1970,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
     IDXGIAdapter1 *Adapter = NULL;
     BOOL Success = State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) &&
-        CreateSwapChain(Adapter) && CreateShaders();
+        CreateSwapChain(Adapter) && CreateShaders() && BindOutput();
     if (Success)
     {
         SetNativeTraceProvider(Adapter);
@@ -1994,7 +1978,6 @@ DwmD3dInitialize(LONG Width, LONG Height)
         if (FAILED(State.SwapChain->QueryInterface(IID_IDwmOverlaySwapChain, (void **)&State.OverlayChain)))
             State.OverlayChain = NULL;
         CreateExtraOutputs(Adapter, Layout);
-        Success = BindOutput();
     }
     Release(Adapter);
     if (!Success)
@@ -2206,7 +2189,8 @@ DwmD3dResize(LONG Width, LONG Height)
         Output.Height = OutputHeight;
         State.Registered = (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) >= 0;
         Success = State.Registered &&
-            Result(State.SwapChain->ResizeBuffers(0, OutputWidth, OutputHeight, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers");
+            Result(State.SwapChain->ResizeBuffers(0, OutputWidth, OutputHeight, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers") &&
+            BindOutput();
     }
     if (Success)
     {
@@ -2214,7 +2198,6 @@ DwmD3dResize(LONG Width, LONG Height)
         if (Adapter != NULL)
             CreateExtraOutputs(Adapter, Layout);
         Release(Adapter);
-        Success = BindOutput();
     }
     if (!Success)
     {
@@ -2551,8 +2534,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPix
     }
     SelectOverlays();
     RECT Full = {0, 0, State.Width, State.Height}, Part;
-    BOOL Incremental = State.FrameValid && !RefreshBackdrop && Damage != NULL &&
-                       (!State.DirectBackBuffer || State.PresentedBuffers >= 2);
+    BOOL Incremental = State.FrameValid && !RefreshBackdrop && Damage != NULL;
     State.Repair.Count = State.Changed.Count = 0;
     if (Incremental)
     {
@@ -2610,12 +2592,6 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPix
     PinCachedCaptures();
     ExpandRepair(State.Repair);
     State.Clip = State.Repair;
-    if (State.DirectBackBuffer && Incremental)
-    {
-        for (ULONG Index = 0; Index < State.PreviousRepair.Count; ++Index)
-            AddRepair(State.Clip, State.PreviousRepair.Parts[Index]);
-        ExpandRepair(State.Clip);
-    }
     SetRectEmpty(&State.Draw);
     for (ULONG Index = 0; Index < State.Clip.Count; ++Index)
         DwmGpuDamageUnion(&State.Draw, &State.Clip.Parts[Index]);
@@ -3195,8 +3171,7 @@ DwmD3dEnd(void)
     }
     DrawHudBadge();
     UnbindTextures();
-    if (!State.DirectBackBuffer)
-        CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
+    CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
         CopyOutput(State.Extras[Index].BackBuffer, State.Extras[Index].Rect, State.Extras[Index].PresentedBuffers);
     State.WorkPending = TRUE;
@@ -3242,7 +3217,7 @@ DwmD3dEnd(void)
                 AddRepair(State.Repair, Client);
                 RECT Block;
                 UnbindTextures();
-                if (!State.DirectBackBuffer && OutputBlock(State.OutputRect, Client, &Block))
+                if (OutputBlock(State.OutputRect, Client, &Block))
                     CopyBlock(State.BackBuffer, State.OutputRect, Block);
             }
             State.Clip = Clip;
