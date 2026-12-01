@@ -2493,6 +2493,8 @@ SelectOccluder(void)
     State.OccluderActive = Best != 0;
 }
 
+static void UpdateHudBadge();
+
 BOOL
 DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPixels, BOOL RefreshBackdrop,
             const RECT *Damage, ULONG DamageCount, ULONG ChangedCount)
@@ -2582,6 +2584,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPix
         AddRepair(State.Repair, Full);
         State.Changed = State.Repair;
     }
+    UpdateHudBadge();
     State.Requested = State.Repair;
     PinCachedCaptures();
     ExpandRepair(State.Repair);
@@ -3033,7 +3036,16 @@ static BOOL PresentExtraOutputs()
     return TRUE;
 }
 
-static void DrawHudBadge()
+static RECT HudBadgeRect()
+{
+    LONG Right = State.OutputRect.right - 8;
+    LONG Bottom = State.OutputRect.bottom - 88;
+    RECT HudRect = {Right - State.Hud.Width, Bottom - State.Hud.Height, Right, Bottom};
+    return HudRect;
+}
+
+/* A new label can change the badge's size, so the frame repairs the old and new badge whole. */
+static void UpdateHudBadge()
 {
     static ULONG LastMemMB = ~0ul;
     PROCESS_MEMORY_COUNTERS_EX Mem = {sizeof(Mem)};
@@ -3046,6 +3058,9 @@ static void DrawHudBadge()
     ULONG CurMemKey = (WsMB << 16) | PrivMB;
     if (State.Hud.Resource == NULL || ((State.Frame & 63) == 0 && CurMemKey != LastMemMB))
     {
+        RECT Previous = {};
+        if (State.Hud.View != NULL)
+            Previous = HudBadgeRect();
         LastMemMB = CurMemKey;
         WCHAR Label[240];
         WCHAR AdapterWide[96] = {};
@@ -3113,12 +3128,19 @@ static void DrawHudBadge()
         DeleteDC(MemDc);
         if (ScreenDc)
             ReleaseDC(NULL, ScreenDc);
+        if (State.Hud.View != NULL)
+        {
+            AddRepair(State.Repair, HudBadgeRect());
+            AddRepair(State.Repair, Previous);
+        }
     }
+}
+
+static void DrawHudBadge()
+{
     if (State.Hud.View == NULL)
         return;
-    LONG Right = State.OutputRect.right - 8;
-    LONG Bottom = State.OutputRect.bottom - 88;
-    RECT HudRect = {Right - State.Hud.Width, Bottom - State.Hud.Height, Right, Bottom};
+    RECT HudRect = HudBadgeRect();
     if (!DrawIntersects(HudRect))
         return;
     BOOL SavedOccluder = State.OccluderActive;
