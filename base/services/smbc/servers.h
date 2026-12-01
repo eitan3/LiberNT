@@ -20,12 +20,13 @@ extern "C" {
 #endif
 
 /* the configuration of the discovery thread: HKLM\SOFTWARE\LiberNT\SmbClient\Discovery
- * (Enabled DWORD, ProbeHost SZ "host[:port]", IntervalSeconds DWORD, WindowMs DWORD) */
+ * (Enabled DWORD, ProbeHost SZ "host[:port]", IntervalSeconds DWORD, WindowMs DWORD,
+ * LLMNRResponder SZ "a.b.c.d": the LLMNR query of resolve.c goes there instead of the group) */
 #define SMBC_DISCOVERY_KEY  L"SOFTWARE\\LiberNT\\SmbClient\\Discovery"
 
 /* the servers the client learned: HKLM\SOFTWARE\LiberNT\SmbClient\Servers\<name>, one subkey
  * per server named by the name a UNC uses, with Address (REG_SZ), LastSeen (REG_QWORD, Unix
- * seconds), Learned (REG_SZ: how, wsd or connect), Comment (REG_SZ, optional) */
+ * seconds), Learned (REG_SZ: how: wsd, llmnr or connect), Comment (REG_SZ, optional) */
 #define SMBC_SERVERS_KEY  L"SOFTWARE\\LiberNT\\SmbClient\\Servers"
 
 #define SMBC_SERVER_NAME_MAX     64
@@ -35,7 +36,7 @@ extern "C" {
 typedef struct _SMBC_SERVER_ENTRY {
     WCHAR Name[SMBC_SERVER_NAME_MAX];        /* the name a UNC names it by (\\NAME) */
     WCHAR Address[SMBC_SERVER_NAME_MAX];     /* where it was last reached, or empty */
-    WCHAR Learned[16];                       /* how it was learned: wsd, connect */
+    WCHAR Learned[16];                       /* how it was learned: wsd, llmnr, connect */
     WCHAR Comment[SMBC_SERVER_COMMENT_MAX];  /* its description, or empty */
     ULONGLONG LastSeen;                      /* Unix seconds, 0 when unknown */
 } SMBC_SERVER_ENTRY, *PSMBC_SERVER_ENTRY;
@@ -58,6 +59,16 @@ SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total);
  * FALSE when the name is unknown, stale or has no address (the resolver is asked then) */
 BOOL
 SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars);
+
+/* ---- the resolver (resolve.c) ------------------------------------------------------------------ */
+
+/* the engine's CONNECT calls it once with the server's name before the session is looked up:
+ * a single-label name the cache has no address for is asked over LLMNR (three attempts 300 ms
+ * apart, to the group or the configured LLMNRResponder) and a fresh entry keeps the answer.
+ * TRUE when the name has an address the logon can aim at, FALSE when the resolver is to be
+ * asked as before */
+BOOL
+SmbcResolveServer(const WCHAR *Name);
 
 /* ---- the console modes (smbc_console.c) --------------------------------------------------------- */
 
