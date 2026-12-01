@@ -32,6 +32,7 @@
 #include "servers.h"
 
 #define SMBC_SHARES_CONNECT_MS  15000
+#define SMBC_CONSOLE_PROMPT_MS   30000   /* no driver budget here: the connect budget of a session */
 #define SMBC_SHARES_SHARE       "ipc$"   /* the tree the share enumeration runs on */
 
 typedef struct _SMBC_SHARES_CB
@@ -180,12 +181,34 @@ SmbcConsoleShares(const WCHAR *Server)
     SMBC_SETTINGS Settings;
     struct smb2_context *Ctx;
     struct smb2_share_enum_reply *Reply;
-    char Error[256];
+    char Error[256], SourceText[96], Host[SMBC_MAX_NAME * 3 + 1];
+    const char *Source;
+    SMBC_CRED_RECORD Record;
+    BOOL ViaStore, Found;
     UINT32 i;
 
     memset(&Settings, 0, sizeof(Settings));
     Settings.Sign = TRUE;
     Settings.TimeoutS = 30;
+    /* the account the engine's CONNECT would use (round 4b, item b): the stored record, then the
+     * prompt in this session, then the guest account */
+    Source = "as the guest account";
+    WideCharToMultiByte(CP_UTF8, 0, Server, -1, Host, sizeof(Host), NULL, NULL);
+    ViaStore = SmbcCredsLookup(Host, &Record);
+    Found = ViaStore || SmbcCredsPromptSelf(Host, SMBC_CONSOLE_PROMPT_MS, &Record) == SMBC_PROMPT_ANSWERED;
+    if (Found)
+    {
+        ULONG Length = Record.PasswordLength < sizeof(Settings.Password) ? (ULONG)Record.PasswordLength : sizeof(Settings.Password) - 1;
+
+        lstrcpynA(Settings.User, Record.User, sizeof(Settings.User));
+        memcpy(Settings.Password, Record.Password, Length);
+        lstrcpynA(Settings.Domain, Record.Domain, sizeof(Settings.Domain));
+        _snprintf(SourceText, sizeof(SourceText) - 1, "as %s %s", ViaStore ? "the stored account" : "the prompt's account", Record.User);
+        SourceText[sizeof(SourceText) - 1] = 0;
+        Source = SourceText;
+        RtlZeroMemory(&Record, sizeof(Record));
+    }
+    fprintf(stderr, "smbc: \\%ws: %s\n", Server, Source);
     Ctx = SmbcSharesConnect(Server, &Settings, Error, sizeof(Error));
     if (Ctx == NULL)
     {
