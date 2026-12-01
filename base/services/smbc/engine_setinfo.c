@@ -43,6 +43,7 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     SMBC_CORE_CB Cb;
     PUCHAR Input, RenameBuffer = NULL;
     ULONG InputLength, Expected, NameBytes;
+    const char *Error;
     NTSTATUS Status;
 
     if (Open == NULL || Session == NULL)
@@ -125,8 +126,14 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     LeaveCriticalSection(&Session->Lock);
     if (RenameBuffer != NULL)
         free(RenameBuffer);
-    SmbcLog("smbc: SET_INFO handle %I64u class %lu length %lu -> %08lX\n", Upcall->Handle,
-            Params->FileInformationClass, InputLength, (ULONG)Status);
+    /* a refusal is logged with the library's reason: the server's status alone does not say
+     * which field it objected to */
+    Error = Status != SMBC_STATUS_SUCCESS ? smb2_get_error(Session->Ctx) : "";
+    if (Error == NULL)
+        Error = "";
+    SmbcLog("smbc: SET_INFO handle %I64u class %lu length %lu -> %08lX%s%s\n", Upcall->Handle,
+            Params->FileInformationClass, InputLength, (ULONG)Status,
+            *Error != '\0' ? ": " : "", Error);
     return Status;
 }
 
