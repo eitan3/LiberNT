@@ -70,6 +70,16 @@ SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars);
 BOOL
 SmbcResolveServer(const WCHAR *Name);
 
+/* ---- the share listing for the other processes (smbc_console.c) ---------------------------------- */
+
+/* the control channel's SHARES command (mappings.c hands it over; netapi32's NetShareEnum sends it
+ * through the redirector, as the provider sends the mapping commands): the server's shares as
+ * "share<TAB>type<TAB>remark" lines after a first "<status>" line (0 listed, 5 the server refused
+ * the account, 53 not reached or not listed, 234 not every line fit). Returns the reply's length
+ * with its NUL, 0 when it does not fit ReplyChars characters */
+ULONG
+SmbcSharesControl(const WCHAR *Server, WCHAR *Reply, ULONG ReplyChars);
+
 /* ---- the console modes (smbc_console.c) --------------------------------------------------------- */
 
 /* `smbc --servers` (one "name<TAB>comment" per line), `smbc --shares \\server` (one
