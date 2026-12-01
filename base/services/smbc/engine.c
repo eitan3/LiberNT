@@ -457,6 +457,67 @@ SmbcLibCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD T
     return SmbcStatusFromLib(Session, Status);
 }
 
+/* One service tick of the session's context: its sockets polled for zero ms, what is ready serviced.
+ * The caller holds Session->Lock (the context is one thread at a time). */
+static int
+SmbcLibService(PSMBC_SESSION Session)
+{
+    const t_socket *Sockets;
+    WSAPOLLFD PollFds[8];
+    size_t Count = 0, i;
+    int Fallback = -1, Ready;
+
+    Sockets = smb2_get_fds(Session->Ctx, &Count, &Fallback);
+    if (Count == 0 || Count > ARRAYSIZE(PollFds))
+        return EIO;
+    for (i = 0; i < Count; i++)
+    {
+        PollFds[i].fd = Sockets[i];
+        PollFds[i].events = (short)smb2_which_events(Session->Ctx);
+        PollFds[i].revents = 0;
+    }
+    Ready = WSAPoll(PollFds, (ULONG)Count, 0);
+    if (Ready == SOCKET_ERROR)
+        return -WSAGetLastError();
+    if (Ready == 0)
+        return smb2_service_fd(Session->Ctx, PollFds[0].fd, 0) < 0 ? EIO : 0;   /* the timeouts advance */
+    for (i = 0; i < Count; i++)
+    {
+        if (PollFds[i].revents == 0)
+            continue;
+        if (smb2_service_fd(Session->Ctx, PollFds[i].fd, PollFds[i].revents) < 0)
+            return EIO;
+        break;
+    }
+    return 0;
+}
+
+/* The wait of a CHANGE_NOTIFY (round 4, item 5): the command is queued and the session's lock is free,
+ * so the session's other upcalls run while the server holds the notify; this thread ticks the context
+ * when nobody else does (another upcall's wait services it too, and the callback then sets Cb->Done).
+ * WSAETIMEDOUT when nothing came in TimeoutMs: the command stays with the library and the callback's
+ * memory stays valid until the caller marks it abandoned, under the lock, after this returns. */
+int
+SmbcLibNotifyWait(PSMBC_SESSION Session, PSMBC_CB Cb, DWORD TimeoutMs)
+{
+    ULONGLONG Deadline = GetTickCount64() + TimeoutMs;
+    int Serviced;
+
+    while (!Cb->Done && GetTickCount64() < Deadline)
+    {
+        if (TryEnterCriticalSection(&Session->Lock))
+        {
+            Serviced = SmbcLibService(Session);
+            LeaveCriticalSection(&Session->Lock);
+            if (Serviced < 0 && !Cb->Done)
+                return Serviced;
+        }
+        if (!Cb->Done)
+            Sleep(20);
+    }
+    return Cb->Done ? Cb->Status : WSAETIMEDOUT;
+}
+
 /* ---- CONNECT (design section 15) ---------------------------------------------------------------- */
 
 BOOL
