@@ -32,6 +32,7 @@
 #include "gpugeometry.h"
 #include "gpublurdamage.h"
 #include "gpuscenecache.h"
+#include "gpurepair.h"
 #include "gpuquery.h"
 
 extern "C" {
@@ -110,7 +111,8 @@ struct ClientSource
 
 struct BlurTarget
 {
-    Texture Horizontal, Result;
+    /* Source keeps the lower scene this result filtered, for repairs of part of it. */
+    Texture Source, Horizontal, Result;
     DWM_WIN Owner;
     RECT Bounds;
     LONG Width, Height; /* filtered texels in Result */
@@ -118,13 +120,14 @@ struct BlurTarget
     ULONG ValidFrame; /* last frame whose lower scene the result matches */
     ULONGLONG OwnerBase, OwnerClient; /* owner publications a later capture saw */
     ULONGLONG LastUse;
-    BOOL Valid, Pinned;
+    BOOL Valid, Pinned, SourceValid;
 
     void Reset()
     {
+        Source.Reset();
         Horizontal.Reset();
         Result.Reset();
-        Valid = FALSE;
+        Valid = SourceValid = FALSE;
     }
 };
 
@@ -147,13 +150,7 @@ struct ConstantBuffer
 
 enum Shader { Solid, Copy, Window, Filter, Shadow, BlurCopy, PointerSprite, FrameEdge, ShaderCount };
 
-/* Disjoint rectangles repaired separately, so distant damage does not
- * redraw everything between it. */
-struct RepairSet
-{
-    RECT Parts[4];
-    ULONG Count;
-};
+typedef DWM_GPU_REPAIR_SET RepairSet;
 
 /* A monitor other than the primary one, composed from its part of the canvas. */
 struct ExtraOutput
@@ -224,6 +221,8 @@ struct Compositor
     BOOL LowerUnchanged[DWM_MAX_WINDOWS];
     /* The window redraws its material from last frame's filtered capture. */
     BOOL CachedCapture[DWM_MAX_WINDOWS];
+    /* The window's capture keeps its source and filters again only where this frame repairs it. */
+    BOOL PartialCapture[DWM_MAX_WINDOWS];
     DWM_WIN BlurOwner;
     ULONGLONG BlurOwnerBase, BlurOwnerClient;
     BOOL BlurOwnerValid;
@@ -232,7 +231,7 @@ struct Compositor
      * captures it touches; Draw bounds it. The back buffer also lacks the
      * previous frame's repair. */
     RECT Draw;
-    RepairSet Clip, Repair, PreviousRepair, Requested;
+    RepairSet Clip, Repair, PreviousRepair, Requested, Changed;
     DWM_GPU_REPAIR_REASON RepairReason;
     ULONGLONG BlurUse, Filtered, Reused;
     /* An opaque client layer hides everything the frame draws beneath it.
@@ -562,59 +561,21 @@ BOOL DrawIntersects(const RECT &Bounds)
     return FALSE;
 }
 
-LONGLONG RectArea(const RECT &Rect)
-{
-    return (LONGLONG)(Rect.right - Rect.left) * (Rect.bottom - Rect.top);
-}
-
-/* Adds a rectangle to a repair set, merging it with every part it touches.
- * A full set absorbs it into the part whose union grows least. */
 void AddRepair(RepairSet &Set, RECT Rect)
 {
-    if (Rect.left >= Rect.right || Rect.top >= Rect.bottom)
-        return;
-    for (ULONG Index = 0; Index < Set.Count;)
-    {
-        const RECT &Part = Set.Parts[Index];
-        if (Part.left <= Rect.right && Rect.left <= Part.right &&
-            Part.top <= Rect.bottom && Rect.top <= Part.bottom)
-        {
-            DwmGpuDamageUnion(&Rect, &Part);
-            Set.Parts[Index] = Set.Parts[--Set.Count];
-            Index = 0;
-        }
-        else
-        {
-            ++Index;
-        }
-    }
-    if (Set.Count < ARRAYSIZE(Set.Parts))
-    {
-        Set.Parts[Set.Count++] = Rect;
-        return;
-    }
-    ULONG Best = 0;
-    LONGLONG BestGrowth = 0;
-    for (ULONG Index = 0; Index < Set.Count; ++Index)
-    {
-        RECT Union = Set.Parts[Index];
-        DwmGpuDamageUnion(&Union, &Rect);
-        LONGLONG Growth = RectArea(Union) - RectArea(Set.Parts[Index]) - RectArea(Rect);
-        if (Index == 0 || Growth < BestGrowth)
-        {
-            Best = Index;
-            BestGrowth = Growth;
-        }
-    }
-    DwmGpuDamageUnion(&Rect, &Set.Parts[Best]);
-    Set.Parts[Best] = Set.Parts[--Set.Count];
-    AddRepair(Set, Rect);
+    DwmGpuRepairAdd(&Set, Rect);
 }
 
 /* Grows each part over the captures it touches, so no capture reads pixels
  * this frame does not redraw, and merges the parts that then meet. */
 void ExpandRepair(RepairSet &Set)
 {
+    BOOL Served[DWM_MAX_WINDOWS];
+    for (ULONG Index = 0; Index < ARRAYSIZE(Served); ++Index)
+        Served[Index] = State.CachedCapture[Index] || State.PartialCapture[Index];
+    if (State.SceneCurrent)
+        DwmGpuRepairPartialCaptures(&Set, &State.Changed, State.Scene.Windows, State.Scene.Count,
+                                    &State.Scene.Space, State.CachedCapture, State.PartialCapture);
     for (ULONG Round = 0; Round < 16; ++Round)
     {
         BOOL Changed = FALSE;
@@ -623,7 +584,7 @@ void ExpandRepair(RepairSet &Set)
             RECT Part = Set.Parts[Index];
             DwmGpuDamageExpandBlur(&Part, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
                 State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-                State.CachedCapture);
+                Served);
             if (!EqualRect(&Part, &Set.Parts[Index]))
             {
                 Set.Parts[Index] = Set.Parts[--Set.Count];
@@ -639,7 +600,7 @@ void ExpandRepair(RepairSet &Set)
         DwmGpuDamageUnion(&Bounds, &Set.Parts[Index]);
     DwmGpuDamageExpandBlur(&Bounds, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
         State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-        State.CachedCapture);
+        Served);
     Set.Parts[0] = Bounds;
     Set.Count = 1;
 }
@@ -1582,6 +1543,58 @@ BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call)
     return NULL;
 }
 
+/* Filters Target's source again within Region, in source pixels. */
+BOOL FilterSource(BlurTarget *Target, ULONG Radius, const RECT &Region)
+{
+    LONG Width = Target->Bounds.right - Target->Bounds.left, Height = Target->Bounds.bottom - Target->Bounds.top;
+    ULONG Scale = Radius >= 12 ? 2 : 1;
+    LONG FilterWidth = (Width + Scale - 1) / Scale, FilterHeight = (Height + Scale - 1) / Scale;
+    RECT Whole = {0, 0, Width, Height};
+    RECT Clip = {Region.left / (LONG)Scale, Region.top / (LONG)Scale,
+                 (Region.right + (LONG)Scale - 1) / (LONG)Scale, (Region.bottom + (LONG)Scale - 1) / (LONG)Scale};
+    assert(Region.left >= 0 && Region.top >= 0 && Region.right <= Width && Region.bottom <= Height);
+    assert(Target->Width == FilterWidth && Target->Height == FilterHeight);
+    Constants Data = {};
+    SetRectangle(Data, 0, 0, FilterWidth, FilterHeight);
+    BuildWeights((Radius + Scale - 1) / Scale, Data);
+    SetSampleRegion(Data, Target->Source, Whole);
+    Data.Filter[0] = Data.SampleExtent[0] / FilterWidth;
+    if (!Draw(Target->Horizontal, Filter, Clip, Data, Target->Source.View))
+        return FALSE;
+    SetSampleExtent(Data, Target->Horizontal, FilterWidth, FilterHeight);
+    Data.Filter[0] = 0;
+    Data.Filter[1] = Data.SampleExtent[1] / FilterHeight;
+    return Draw(Target->Result, Filter, Clip, Data, Target->Horizontal.View);
+}
+
+/* Copies the lower scene this frame drew inside Target's capture into its
+ * source and filters again around it. Elsewhere the source still holds the
+ * lower scene: every change there was repaired, and so copied, by an earlier frame. */
+BOOL FilterCapturePart(BlurTarget *Target, ULONG Radius)
+{
+    LONG Halo = DwmGpuCaptureHalo(Radius);
+    RECT Whole = {0, 0, Target->Bounds.right - Target->Bounds.left, Target->Bounds.bottom - Target->Bounds.top};
+    RepairSet Refilter = {};
+    assert(Target->SourceValid && Target->Pinned);
+    for (ULONG Index = 0; Index < State.Clip.Count; ++Index)
+    {
+        RECT Part;
+        if (!IntersectRect(&Part, &State.Clip.Parts[Index], &Target->Bounds))
+            continue;
+        D3D11_BOX Box = {(UINT)Part.left, (UINT)Part.top, 0, (UINT)Part.right, (UINT)Part.bottom, 1};
+        State.Context->CopySubresourceRegion(Target->Source.Resource, 0, Part.left - Target->Bounds.left,
+                                             Part.top - Target->Bounds.top, 0, State.Canvas.Resource, 0, &Box);
+        OffsetRect(&Part, -Target->Bounds.left, -Target->Bounds.top);
+        InflateRect(&Part, Halo, Halo);
+        if (IntersectRect(&Part, &Part, &Whole))
+            AddRepair(Refilter, Part);
+    }
+    for (ULONG Index = 0; Index < Refilter.Count; ++Index)
+        if (!FilterSource(Target, Radius, Refilter.Parts[Index]))
+            return FALSE;
+    return TRUE;
+}
+
 BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call)
 {
     BlurTarget *Oldest = NULL, *Reusable = NULL;
@@ -1600,32 +1613,27 @@ BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call)
     }
     /* Invalid pixels can still use the owner's previous texture storage. */
     BlurTarget *Target = Reusable ? Reusable : Oldest;
-    Target->Valid = FALSE;
+    assert(Target != NULL);
+    Target->Valid = Target->SourceValid = FALSE;
     Target->Owner = State.BlurOwner;
     LONG Width = Bounds.right - Bounds.left, Height = Bounds.bottom - Bounds.top;
     ULONG Scale = Radius >= 12 ? 2 : 1;
     LONG FilterWidth = (Width + Scale - 1) / Scale, FilterHeight = (Height + Scale - 1) / Scale;
-    if (!EnsureScratch(Target->Horizontal, FilterWidth, FilterHeight, TRUE) ||
+    if (!EnsureScratch(Target->Source, Width, Height, FALSE) ||
+        !EnsureScratch(Target->Horizontal, FilterWidth, FilterHeight, TRUE) ||
         !EnsureScratch(Target->Result, FilterWidth, FilterHeight, TRUE))
         return NULL;
-    /* The first pass reads the composed lower scene straight from the
-     * canvas; nothing draws over it before this capture is filtered. */
-    Constants Data = {};
-    SetRectangle(Data, 0, 0, FilterWidth, FilterHeight);
-    RECT Clip = {0, 0, FilterWidth, FilterHeight};
-    BuildWeights((Radius + Scale - 1) / Scale, Data);
-    SetSampleRegion(Data, State.Canvas, Bounds);
-    Data.Filter[0] = Data.SampleExtent[0] / FilterWidth;
-    if (!Draw(Target->Horizontal, Filter, Clip, Data, State.Canvas.View))
-        return NULL;
-    SetSampleExtent(Data, Target->Horizontal, FilterWidth, FilterHeight);
-    Data.Filter[0] = 0;
-    Data.Filter[1] = Data.SampleExtent[1] / FilterHeight;
-    if (!Draw(Target->Result, Filter, Clip, Data, Target->Horizontal.View))
-        return NULL;
+    /* The canvas holds the composed lower scene; nothing draws over it
+     * before this capture is copied. */
+    D3D11_BOX Box = {(UINT)Bounds.left, (UINT)Bounds.top, 0, (UINT)Bounds.right, (UINT)Bounds.bottom, 1};
+    State.Context->CopySubresourceRegion(Target->Source.Resource, 0, 0, 0, 0, State.Canvas.Resource, 0, &Box);
+    RECT Whole = {0, 0, Width, Height};
     Target->Width = FilterWidth;
     Target->Height = FilterHeight;
     Target->Bounds = Bounds;
+    if (!FilterSource(Target, Radius, Whole))
+        return NULL;
+    Target->SourceValid = TRUE;
     Target->Radius = Radius;
     Target->Call = Call;
     Target->Frame = State.Frame;
@@ -1648,8 +1656,40 @@ BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius)
                  (ULONGLONG)(Bounds.right - Bounds.left) * (Bounds.bottom - Bounds.top) * 4);
         return Target;
     }
-    assert(Call != 0 || State.WindowIndex >= State.Scene.Count || !State.CachedCapture[State.WindowIndex]);
+    BOOL Current = Call == 0 && State.WindowIndex < State.Scene.Count;
+    assert(!Current || !State.CachedCapture[State.WindowIndex]);
     DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_BLUR_FILTER);
+    if (Current && State.PartialCapture[State.WindowIndex])
+    {
+        for (ULONG Index = 0; Index < ARRAYSIZE(State.Blurs); ++Index)
+        {
+            BlurTarget *Part = &State.Blurs[Index];
+            if (Part->Pinned && Part->SourceValid && Part->Call == 0 && Part->Radius == Radius &&
+                EqualRect(&Part->Bounds, &Bounds) && memcmp(&Part->Owner, &State.BlurOwner, sizeof(Part->Owner)) == 0)
+            {
+                Target = Part;
+                break;
+            }
+        }
+        /* Begin repaired only around this frame's changes: a whole capture would read stale pixels. */
+        assert(Target != NULL);
+        if (Target != NULL && !FilterCapturePart(Target, Radius))
+        {
+            Target->Valid = Target->SourceValid = FALSE;
+            Target = NULL;
+        }
+        else if (Target != NULL)
+        {
+            Target->Frame = Target->ValidFrame = State.Frame;
+            Target->OwnerBase = State.BlurOwnerBase;
+            Target->OwnerClient = State.BlurOwnerClient;
+            Target->LastUse = ++State.BlurUse;
+            Target->Valid = State.BlurOwnerValid;
+            ++State.Filtered;
+        }
+        DptEnd(&g_DwmPresentTrace, Trace, Target != NULL, 0);
+        return Target;
+    }
     Target = FilterCaptureImpl(Bounds, Radius, Call);
     DptEnd(&g_DwmPresentTrace, Trace, Target != NULL, 0);
     return Target;
@@ -2341,6 +2381,7 @@ PinCachedCaptures(void)
     ULONG Pinned = 0;
 
     ZeroMemory(State.CachedCapture, sizeof(State.CachedCapture));
+    ZeroMemory(State.PartialCapture, sizeof(State.PartialCapture));
     for (ULONG Slot = 0; Slot < ARRAYSIZE(State.Blurs); ++Slot)
         State.Blurs[Slot].Pinned = FALSE;
     for (ULONG Index = 0; State.SceneCurrent && Index < State.Scene.Count &&
@@ -2353,7 +2394,7 @@ PinCachedCaptures(void)
         const RECTL *Rectangles = NULL;
         RECT Bounds;
 
-        if (Kind == DWM_GPU_CAPTURE_NONE || !State.LowerUnchanged[Index] ||
+        if (Kind == DWM_GPU_CAPTURE_NONE ||
             !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Geometry))
             continue;
         if (Explicit && !(Window->BlurFlags & DWM_BLUR_REGION_ENTIRE_WINDOW))
@@ -2375,7 +2416,8 @@ PinCachedCaptures(void)
             /* The explicit radius is the compositor's per-window choice: the result records it. */
             if (Explicit)
                 Radius = Target->Radius;
-            if (!Target->Pinned && Target->Valid && Target->ValidFrame == State.Frame &&
+            BOOL Cached = State.LowerUnchanged[Index] && Target->Valid && Target->ValidFrame == State.Frame;
+            if (!Target->Pinned && (Cached || Target->SourceValid) &&
                 Target->Call == 0 && Target->Radius == Radius &&
                 (!Explicit || DwmGpuExplicitBlurCapture(Window, Rectangles, State.Scene.Space.OriginX,
                                                         State.Scene.Space.OriginY, State.Width, State.Height,
@@ -2384,7 +2426,8 @@ PinCachedCaptures(void)
                 memcmp(&Target->Owner, &Owner, sizeof(Owner)) == 0)
             {
                 Target->Pinned = TRUE;
-                State.CachedCapture[Index] = TRUE;
+                State.CachedCapture[Index] = Cached;
+                State.PartialCapture[Index] = !Cached;
                 ++Pinned;
                 break;
             }
@@ -2444,8 +2487,9 @@ SelectOccluder(void)
 
 BOOL
 DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPixels, BOOL RefreshBackdrop,
-            const RECT *Damage, ULONG DamageCount)
+            const RECT *Damage, ULONG DamageCount, ULONG ChangedCount)
 {
+    assert(ChangedCount <= DamageCount);
     if (!State.Active || !FinishGpuReads())
         return FALSE;
     /* Each draw retains its constants until the frame's GPU reads retire. */
@@ -2478,7 +2522,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPix
     SelectOverlays();
     RECT Full = {0, 0, State.Width, State.Height}, Part;
     BOOL Incremental = State.FrameValid && !RefreshBackdrop && Damage != NULL;
-    State.Repair.Count = 0;
+    State.Repair.Count = State.Changed.Count = 0;
     if (Incremental)
     {
         for (ULONG Index = 0; Index < DamageCount; ++Index)
@@ -2496,11 +2540,16 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPix
             }
             if (!Covered)
                 AddRepair(State.Repair, Part);
+            if (!Covered && Index < ChangedCount)
+                AddRepair(State.Changed, Part);
         }
         if (DwmGpuDamageBounds(&Part, State.Width, State.Height, State.Scene.AnimationDamage.left,
                                State.Scene.AnimationDamage.top, State.Scene.AnimationDamage.right,
                                State.Scene.AnimationDamage.bottom))
+        {
             AddRepair(State.Repair, Part);
+            AddRepair(State.Changed, Part);
+        }
         /* A client that stops being an overlay was never drawn below it. */
         for (ULONG Previous = 0; Previous < State.PreviousOverlayCount; ++Previous)
         {
@@ -2508,7 +2557,10 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPix
             for (ULONG Overlay = 0; !Still && Overlay < State.OverlayCount; ++Overlay)
                 Still = EqualRect(&State.PreviousOverlays[Previous], &State.Overlays[Overlay].Client);
             if (!Still)
+            {
                 AddRepair(State.Repair, State.PreviousOverlays[Previous]);
+                AddRepair(State.Changed, State.PreviousOverlays[Previous]);
+            }
         }
     }
     State.RepairReason = !State.FrameValid ? DWM_GPU_REPAIR_INVALID_FRAME :
@@ -2520,6 +2572,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPix
         if (Incremental)
             State.RepairReason = DWM_GPU_REPAIR_EMPTY;
         AddRepair(State.Repair, Full);
+        State.Changed = State.Repair;
     }
     State.Requested = State.Repair;
     PinCachedCaptures();
@@ -2766,8 +2819,12 @@ DwmD3dRepairInfo(DWM_GPU_REPAIR_INFO *Info)
     CopyMemory(Info->Requested, State.Requested.Parts, State.Requested.Count * sizeof(RECT));
     CopyMemory(Info->Repair, State.Repair.Parts, State.Repair.Count * sizeof(RECT));
     for (ULONG Index = 0; State.SceneCurrent && Index < State.Scene.Count && Index < 64; ++Index)
+    {
         if (State.CachedCapture[Index])
             Info->CachedCaptures |= 1ull << Index;
+        if (State.PartialCapture[Index])
+            Info->PartialCaptures |= 1ull << Index;
+    }
     return TRUE;
 }
 
@@ -3069,6 +3126,16 @@ DwmD3dEnd(void)
 {
     if (!State.Active)
         return DWM_GPU_FAILED;
+    /* A source this frame did not copy while the scene below its owner changed no longer holds that scene. */
+    for (ULONG Index = 0; Index < ARRAYSIZE(State.Blurs); ++Index)
+    {
+        BlurTarget *Target = &State.Blurs[Index];
+        for (ULONG Owner = 0; Target->SourceValid && Target->Frame != State.Frame && Owner < State.Scene.Count; ++Owner)
+        {
+            if (State.Scene.Windows[Owner].SurfaceId == Target->Owner.SurfaceId && !State.LowerUnchanged[Owner])
+                Target->SourceValid = FALSE;
+        }
+    }
     DrawHudBadge();
     UnbindTextures();
     CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);

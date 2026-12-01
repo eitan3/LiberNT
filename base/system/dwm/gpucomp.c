@@ -126,7 +126,7 @@ DwmGpuComposeNeedsSurfacePixels(const DWM_WIN *Window)
 
 BOOL
 DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPixels,
-                   BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount)
+                   BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount, ULONG ChangedCount)
 {
     DPT_SCOPE Trace;
     BOOL Result;
@@ -134,7 +134,8 @@ DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *
     if (!DwmD3dIsActive())
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_BEGIN);
-    Result = DwmD3dBegin(BackdropColor, BackdropPixels, MicaPixels, RefreshBackdrop, Damage, DamageCount);
+    Result = DwmD3dBegin(BackdropColor, BackdropPixels, MicaPixels, RefreshBackdrop, Damage, DamageCount,
+                         ChangedCount);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
 }

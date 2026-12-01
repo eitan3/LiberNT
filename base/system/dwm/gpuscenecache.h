@@ -391,7 +391,7 @@ DwmGpuSceneLowerSame(const DWM_GPU_SCENE_CACHE *Cache,
     }
 }
 
-static void
+static inline void
 DwmGpuCacheScene(DWM_GPU_SCENE_CACHE *Cache, const DWM_WIN *Windows,
                  ULONG Count, const RECTL *BlurRects, ULONG BlurRectCount,
                  const DWM_GPU_SCENE_SPACE *Space, BOOL RefreshBackdrop,

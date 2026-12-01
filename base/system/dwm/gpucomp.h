@@ -67,10 +67,11 @@ BOOL DwmGpuComposeIsActive(void);
 BOOL DwmGpuComposeIsSoftware(void);
 
 /* Starts with cached wallpaper. NULL damage requests a full redraw; several
- * rectangles may be repaired separately. Buffer preservation follows the
- * selected backend's actual swap contract. */
+ * rectangles may be repaired separately. The first ChangedCount rectangles
+ * change pixels; the rest, such as the pointer's, are only drawn again.
+ * Buffer preservation follows the selected backend's actual swap contract. */
 BOOL DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPixels,
-                        BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount);
+                        BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount, ULONG ChangedCount);
 
 /* Describe the scene before Begin so damage can include blur dependencies. */
 void DwmGpuComposeScene(const struct _DWM_WIN *Windows, ULONG Count,
@@ -97,7 +98,7 @@ typedef struct _DWM_GPU_REPAIR_INFO
     DWM_GPU_REPAIR_REASON Reason;
     ULONG RequestedCount, RepairCount;
     RECT Requested[DWM_GPU_REPAIR_PARTS], Repair[DWM_GPU_REPAIR_PARTS];
-    ULONGLONG CachedCaptures;
+    ULONGLONG CachedCaptures, PartialCaptures;
 } DWM_GPU_REPAIR_INFO;
 
 BOOL DwmGpuComposeRepairInfo(DWM_GPU_REPAIR_INFO *Info);

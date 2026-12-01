@@ -4583,9 +4583,9 @@ DwmRepairStat(ULONGLONG Ticks, const RECT *Damage, ULONG DamageCount,
         }
     }
 
-    Used = DwmAppendLog(Message, 0, sizeof(Message), "DWM: repair %llu us r%u px %llu/%llu/%llu cached %llx",
+    Used = DwmAppendLog(Message, 0, sizeof(Message), "DWM: repair %llu us r%u px %llu/%llu/%llu cached %llx partial %llx",
                         (Ticks * 1000000ull) / g_qpcPerSecond, (unsigned)Info.Reason,
-                        DamagePixels, Requested, Repaired, Info.CachedCaptures);
+                        DamagePixels, Requested, Repaired, Info.CachedCaptures, Info.PartialCaptures);
     Used = DwmAppendRects(Message, Used, sizeof(Message) - 1, "dmg", Damage, DamageCount);
     Used = DwmAppendRects(Message, Used, sizeof(Message) - 1, "req", Info.Requested, Info.RequestedCount);
     Used = DwmAppendRects(Message, Used, sizeof(Message) - 1, "rep", Info.Repair, Info.RepairCount);
@@ -5325,7 +5325,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             BOOL windowDamage = hdr->DmgR > hdr->DmgL && hdr->DmgB > hdr->DmgT;
             BOOL contentDamage = hdr->ContentR > hdr->ContentL && hdr->ContentB > hdr->ContentT;
             RECT damageParts[4];
-            ULONG damagePartCount = 0;
+            ULONG damagePartCount = 0, changedPartCount = 0;
 
             if (forceFull || hdr->FullDamage || (!windowDamage && !contentDamage && !pointerChanged && screenRead == 0))
             {
@@ -5351,6 +5351,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                                    (LONGLONG)hdr->ContentR - g_originX,
                                    (LONGLONG)hdr->ContentB - g_originY);
                 }
+                changedPartCount = damagePartCount;
                 if (g_pointer.Composed)
                 {
                     /* The pointer must never straddle a repair edge and blend twice. */
@@ -5463,7 +5464,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     BOOL gpuFrame, gpuStale = FALSE;
                     DWM_GPU_RESULT gpuResult;
                     RECT gpuDamage[ARRAYSIZE(damageParts)] = {{pl, pt, pr, pb}};
-                    ULONG gpuDamageCount = 1;
+                    ULONG gpuDamageCount = 1, gpuChangedCount = 1;
                     RECT gpuShadowMargins = {g_shadowMarginLeft, g_shadowMarginTop,
                                               g_shadowMarginRight, g_shadowMarginBottom};
                     g_placesValid = FALSE;
@@ -5477,6 +5478,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     {
                         memcpy(gpuDamage, damageParts, damagePartCount * sizeof(damageParts[0]));
                         gpuDamageCount = damagePartCount;
+                        gpuChangedCount = changedPartCount;
                     }
                     DwmGpuComposeScene(wins, hdr->Count,
                                         (const RECTL *)(g_buf + hdr->BlurRectArrayBase),
@@ -5484,7 +5486,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                                         refreshBackdrop, DwmMaxBlurReach(), &gpuShadowMargins);
                     gpuFrame = DwmGpuComposeBegin(GetSysColor(COLOR_DESKTOP),
                                                        g_backdropBits, (const BYTE *)DwmMicaBits(), refreshBackdrop,
-                                                       gpuDamage, gpuDamageCount);
+                                                       gpuDamage, gpuDamageCount, gpuChangedCount);
 
                     DwmStatCounter(&statBackdropEnd);
                     if (FrameTrace.Epoch) TraceDrawStart = DptNow();

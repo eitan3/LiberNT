@@ -6,6 +6,7 @@ include_directories(
 list(APPEND SOURCE
     BlurCapture.c
     Material.c
+    Repair.c
     ${REACTOS_SOURCE_DIR}/base/system/dwm/libermaterial.c
     testlist.c)
 
