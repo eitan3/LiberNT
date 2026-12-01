@@ -3601,15 +3601,18 @@ RxCommonRead(
             }
         }
 
-        /* Validate byteoffset vs length */
+        /* Validate byteoffset vs length. A read at or beyond the known end of file
+         * ends there whether or not the data is cached: an asynchronous handle needs
+         * STATUS_END_OF_FILE now, not a pending request the mini-redirector never sees.
+         * The size is the server's as of the open and of this client's own writes. */
+        if (!IsPipe && ByteOffset.QuadPart >= FileSize)
+        {
+            Status = STATUS_END_OF_FILE;
+            _SEH2_LEAVE;
+        }
+
         if (BooleanFlagOn(Fcb->FcbState, FCB_STATE_READCACHING_ENABLED))
         {
-            if (ByteOffset.QuadPart >= FileSize)
-            {
-                Status = STATUS_END_OF_FILE;
-                _SEH2_LEAVE;
-            }
-
             if (ReadLength > FileSize - ByteOffset.QuadPart)
             {
                 ReadLength = FileSize - ByteOffset.QuadPart;
