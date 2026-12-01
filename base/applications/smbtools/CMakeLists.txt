@@ -19,3 +19,8 @@ add_executable(smbc-echo smbc-echo.c)
 set_module_type(smbc-echo win32cui)
 target_include_directories(smbc-echo PRIVATE ${REACTOS_SOURCE_DIR}/drivers/filesystems/mrxsmb)
 add_importlibs(smbc-echo msvcrt kernel32)
+
+# Terminate the engine by image name (taskkill cannot open the SYSTEM engine from the logon user's shell); not shipped.
+add_executable(smbc-kill smbc-kill.c)
+set_module_type(smbc-kill win32cui UNICODE)
+add_importlibs(smbc-kill advapi32 msvcrt kernel32 ntdll)
