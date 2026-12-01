@@ -89,8 +89,10 @@ MrxsmbSkipChars(PUNICODE_STRING Name, ULONG Bytes)
  * The name of a rename target relative to the share. A full path names the file's own server
  * and share ('\server\share\dir\name', in the Win32 layer's NT form '\??\UNC\server\share\...';
  * or in the redirector's namespace, the NET_ROOT's name followed by the rest); anything else
- * with a separator is another device. A bare name renames within the file's directory, the
- * simple rename of fastfat (fileinfo.c:3086-3096).
+ * with a separator is another device, except the FCB table's form ('\dir\name', relative to the
+ * NET_ROOT), which RDBSS rebuilds a full-path rename's target from and which names a file of
+ * the same share. A bare name renames within the file's directory, the simple rename of
+ * fastfat (fileinfo.c:3086-3096).
  */
 static NTSTATUS
 MrxsmbRenameTarget(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Target, PUNICODE_STRING Relative,
@@ -133,7 +135,13 @@ MrxsmbRenameTarget(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Target, PUNICODE_STRIN
     }
     else if (Name.Length != 0 && Name.Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
     {
+        /* the server's name after the separator is the full form ('\server\share\dir\name');
+         * anything else is the FCB table's name of a file, relative to the NET_ROOT
+         * ('\dir\name'), which is what RxSetRenameInfo rebuilds a full-path rename's target
+         * from (rdbss.c:9175) */
         MrxsmbSkipChars(&Name, sizeof(WCHAR));
+        if (!MrxsmbStartsWith(&Name, &Srv->Server))
+            goto relative;
     }
     else
     {
@@ -207,6 +215,9 @@ MrxsmbSetFileInfo(PRX_CONTEXT RxContext)
 
     if (Class != FileRenameInformation)
     {
+        FILE_BASIC_INFORMATION Basic;
+        const VOID *Data = RxContext->Info.Buffer;
+
         if (RxContext->Info.Length < Length)
             return STATUS_INVALID_PARAMETER;
         /* the NT structure ends at FileAttributes: the four bytes of padding that follow it in
@@ -223,9 +234,6 @@ MrxsmbSetFileInfo(PRX_CONTEXT RxContext)
     else
     {
         PFILE_RENAME_INFORMATION Rename = RxContext->Info.Buffer;
-
-        FILE_BASIC_INFORMATION Basic;
-        const VOID *Data = RxContext->Info.Buffer;
 
         if (RxContext->Info.Length < FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) ||
             Rename->FileNameLength == 0 || Rename->FileNameLength > 0xFFFEu ||
