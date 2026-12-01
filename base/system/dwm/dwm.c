@@ -940,7 +940,7 @@ DwmMaxBlurReach(void)
  * bounds and to the list of separately repaired parts. */
 static void
 DwmUnionDamage(LONG *Left, LONG *Top, LONG *Right, LONG *Bottom,
-               RECT *Parts, ULONG *PartCount,
+               RECT *Parts, ULONG Capacity, ULONG *PartCount,
                LONGLONG L, LONGLONG T, LONGLONG R, LONGLONG B)
 {
     L = max(L, 0); T = max(T, 0);
@@ -951,6 +951,7 @@ DwmUnionDamage(LONG *Left, LONG *Top, LONG *Right, LONG *Bottom,
     *Top = min(*Top, (LONG)T);
     *Right = max(*Right, (LONG)R);
     *Bottom = max(*Bottom, (LONG)B);
+    assert(*PartCount < Capacity);
     SetRect(&Parts[(*PartCount)++], (LONG)L, (LONG)T, (LONG)R, (LONG)B);
 }
 
@@ -5343,7 +5344,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     const RECTL *Damage = hdr->DamageRectCount != 0 ? &hdr->DamageRects[i] : &windowBounds;
 
                     /* Window damage can move or reveal a shadow. */
-                    DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                    DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, ARRAYSIZE(damageParts), &damagePartCount,
                                    (LONGLONG)Damage->left - g_originX - g_shadowMarginLeft,
                                    (LONGLONG)Damage->top - g_originY - g_shadowMarginTop,
                                    (LONGLONG)Damage->right - g_originX + g_shadowMarginRight,
@@ -5412,7 +5413,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                         ULONG s;
                         for (s = 0; s < splitCount; ++s)
                         {
-                            DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                            DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, ARRAYSIZE(damageParts), &damagePartCount,
                                            (LONGLONG)splitRects[s].left - g_originX,
                                            (LONGLONG)splitRects[s].top - g_originY,
                                            (LONGLONG)splitRects[s].right - g_originX,
@@ -5421,7 +5422,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     }
                     else
                     {
-                        DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                        DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, ARRAYSIZE(damageParts), &damagePartCount,
                                        (LONGLONG)hdr->ContentL - g_originX,
                                        (LONGLONG)hdr->ContentT - g_originY,
                                        (LONGLONG)hdr->ContentR - g_originX,
@@ -5432,12 +5433,12 @@ DwmComposeLoop(HANDLE hStopEvent)
                 if (g_pointer.Composed)
                 {
                     /* The pointer must never straddle a repair edge and blend twice. */
-                    DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                    DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, ARRAYSIZE(damageParts), &damagePartCount,
                                    (LONGLONG)g_pointer.Drawn.left - g_originX,
                                    (LONGLONG)g_pointer.Drawn.top - g_originY,
                                    (LONGLONG)g_pointer.Drawn.right - g_originX,
                                    (LONGLONG)g_pointer.Drawn.bottom - g_originY);
-                    DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                    DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, ARRAYSIZE(damageParts), &damagePartCount,
                                    (LONGLONG)g_pointer.Rect.left - g_originX,
                                    (LONGLONG)g_pointer.Rect.top - g_originY,
                                    (LONGLONG)g_pointer.Rect.right - g_originX,
