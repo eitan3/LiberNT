@@ -204,7 +204,9 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
     if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
     {
         Pdu = smb2_cmd_lock_async(Session->Ctx, &Request, SmbcCoreCallback, &Cb);
-        Status = SmbcCoreCommand(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
+        /* the lock waits without the session's lock (round 4b, item e): the UNLOCK upcall of another
+         * handle must run and answer the server while this lock is pending */
+        Status = SmbcCoreLockWait(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
     }
     else
         Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
