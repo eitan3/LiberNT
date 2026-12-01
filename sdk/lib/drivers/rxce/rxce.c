@@ -5597,7 +5597,8 @@ RxLowIoSubmit(
                         {
                             if (!BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_IN_FSP))
                             {
-                                RxContext->CurrentIrpSp->Flags &= ~SL_PENDING_RETURNED;
+                                /* IoMarkIrpPending set Control, not Flags: the I/O manager reads PendingReturned from Control */
+                                RxContext->CurrentIrpSp->Control &= ~SL_PENDING_RETURNED;
                             }
 
                             InterlockedDecrement((volatile long *)&RxContext->ReferenceCount);
