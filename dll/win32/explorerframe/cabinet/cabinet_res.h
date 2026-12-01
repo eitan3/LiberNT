@@ -62,3 +62,5 @@
 #define IDS_CAB_PREVIEW_SELECT      12063
 #define IDS_CAB_TITLE               12064
 #define IDS_CAB_TITLE_FORMAT        12065
+#define IDS_CAB_MAP_DRIVE            12066
+#define IDS_CAB_DISCONNECT_DRIVE     12067
