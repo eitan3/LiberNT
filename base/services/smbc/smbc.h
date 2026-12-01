@@ -41,6 +41,7 @@
 #define SMBC_STATUS_CONNECTION_REFUSED         0xC0000236 /* :820 */
 #define SMBC_STATUS_NETWORK_UNREACHABLE        0xC000023C /* :826 */
 #define SMBC_STATUS_NO_MORE_FILES              0x80000006 /* :267 */
+#define SMBC_STATUS_NOTIFY_ENUM_DIR            0x0000010C /* STATUS_NOTIFY_ENUM_DIR: the caller enumerates again */
 #define SMBC_STATUS_FILE_CLOSED                 0xC0000128 /* :626 */
 #define SMBC_STATUS_LOGON_FAILURE               0xC000006D /* :392: no valid credentials (Win32 1326) */
 #define SMBC_STATUS_NETWORK_ACCESS_DENIED       0xC00000CA /* :528: guest refused by policy (Win32 65) */
@@ -111,7 +112,6 @@ typedef struct _SMBC_SETTINGS {
     CHAR User[64];
     CHAR Password[128];           /* never logged, never dumped */
     CHAR Domain[64];
-    WCHAR Server[SMBC_MAX_NAME + 1]; /* when set, the one server this engine serves */
     ULONG TimeoutS;               /* the per-command timeout handed to libsmb2 */
     BOOL Sign;                    /* signing required (B1 policy) */
 } SMBC_SETTINGS, *PSMBC_SETTINGS;
@@ -142,7 +142,7 @@ struct smb2_context;
 /* libsmb2's smb2_command_cb, named here so the hook's line needs no libsmb2 header */
 typedef VOID (*SMBC_CRED_CALLBACK)(struct smb2_context *Ctx, int Status, PVOID CommandData, PVOID PrivateData);
 
-/* creds.c: CONNECT's hook. The lookup (stored record > the prompt > the file account > guest), the
+/* creds.c: CONNECT's hook. The lookup (stored record > the prompt > guest), the
  * policy, then the logon and its wait; Private is engine.c's SMBC_CB. Returns 0, or negative: an
  * errno for SmbcStatusFromLib, or an NTSTATUS as a negative int (the policy's refusal). Fills
  * Session->Cred/HaveCred/Sign with what it logged on with. */
