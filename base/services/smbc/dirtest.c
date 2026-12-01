@@ -239,6 +239,31 @@ RawCloseThread(PVOID Context)
     return 0;
 }
 
+/* the probe's own process (a stuck close must not hold the rest of the proof) */
+static VOID
+RawNotifyInChild(PCWSTR Share)
+{
+    WCHAR Command[MAX_PATH * 2];
+    STARTUPINFOW Startup;
+    PROCESS_INFORMATION Process;
+    DWORD Wait;
+
+    GetModuleFileNameW(NULL, Command, MAX_PATH);
+    _snwprintf(Command + wcslen(Command), ARRAYSIZE(Command) - wcslen(Command) - 1, L" %s --raw-notify", Share);
+    Command[ARRAYSIZE(Command) - 1] = 0;
+    ZeroMemory(&Startup, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    if (!CreateProcessW(NULL, Command, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process))
+    {
+        Check(0, "raw notify: the probe's process starts", GetLastError());
+        return;
+    }
+    CloseHandle(Process.hThread);
+    Wait = WaitForSingleObject(Process.hProcess, 20000);
+    CloseHandle(Process.hProcess);
+    Check(Wait == WAIT_OBJECT_0, "raw notify: the probe's process returns (CloseHandle did not hang)", GetLastError());
+}
+
 static VOID
 RawNotify(PCWSTR Share)
 {
@@ -406,6 +431,13 @@ int main(int argc, char **argv)
     NameBuf[ARRAYSIZE(NameBuf) - 1] = 0;
     Share = ShareBuf;
     Name = NameBuf;
+    if (Count > 2 && wcscmp(Args[2], L"--raw-notify") == 0)
+    {
+        RawNotify(Share);
+        LocalFree(Args);
+        printf("smbc-dirtest (raw notify probe): %d failure(s)\n", Failures);
+        return Failures;
+    }
 
     _snwprintf(Path, ARRAYSIZE(Path) - 1, L"%s\\%s", Share, Name);
     Path[ARRAYSIZE(Path) - 1] = 0;
@@ -431,7 +463,7 @@ int main(int argc, char **argv)
           "RemoveDirectoryW of a missing directory fails with 2 or 3", GetLastError());
     WritePastEnd(Share);
     ChangeNotify(Share);
-    RawNotify(Share);
+    RawNotifyInChild(Share);
     FileIndex(Share);
     LocalCopyCollision();
     printf("smbc-dirtest: %d failure(s)\n", Failures);
