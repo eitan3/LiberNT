@@ -1435,6 +1435,35 @@ SmbcCredUpcallServer(PSMB2_UPCALL_HEADER Upcall, WCHAR *Server, ULONG Chars)
     return Count != 0;
 }
 
+/* A live session exists for (server, logon session) and a CONNECT comes: TRUE when the store now
+ * holds an account for that logon session that is not the one the session logged on with (the
+ * caller typed other credentials: Windows refuses a second set for the same logon session, 1219),
+ * FALSE when nothing was offered or the same account was. Round 4, item 2 (b). */
+int
+SmbcCredsSessionConflict(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session)
+{
+    WCHAR Server[SMBC_MAX_NAME + 1];
+    CHAR Key[SMBC_CRED_MAX_SERVER + 1];
+    SMBC_CRED_RECORD Record;
+    ULONG Quarantined;
+    int Found;
+
+    if (!SmbcCredUpcallServer(Upcall, Server, ARRAYSIZE(Server)) || !SmbcCredServerKey(Server, Key, sizeof(Key)))
+        return 0;
+    SmbcCredsCommitPending();   /* what `net use /user:` just left is what this CONNECT offers */
+    RtlZeroMemory(&Record, sizeof(Record));
+    Found = SmbcCredsFind(Key, &Record, &Quarantined);
+    if (Found != 1)
+        return 0;
+    if (!Session->HaveCred)
+        return 1;   /* credentials offered to a guest session */
+    Found = strcmp(Record.User, Session->Cred.User) != 0 || strcmp(Record.Domain, Session->Cred.Domain) != 0 ||
+            Record.PasswordLength != Session->Cred.PasswordLength ||
+            memcmp(Record.Password, Session->Cred.Password, Record.PasswordLength) != 0;
+    RtlZeroMemory(&Record, sizeof(Record));
+    return Found;
+}
+
 int
 SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server,
                  SMBC_CRED_CALLBACK Callback, PVOID Private)

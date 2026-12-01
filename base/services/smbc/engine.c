@@ -591,6 +591,15 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
     Session = SmbcFindSessionLocked(Server, &Upcall->LogonId);
     if (Session != NULL)
     {
+        /* a live session for this server and logon session: the same account reuses it, other
+         * credentials offered now are refused (ERROR_SESSION_CREDENTIAL_CONFLICT through the caller) */
+        if (SmbcCredsSessionConflict(Upcall, Session))
+        {
+            SmbcLog("smbc: CONNECT %S luid %08lX.%08lX: other credentials for a live session, refused\n", Server,
+                    Upcall->LogonId.HighPart, Upcall->LogonId.LowPart);
+            LeaveCriticalSection(&g_SessionsLock);
+            return SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT;
+        }
         Result->Session = Session->Id;
         Result->MaxReadSize = Session->MaxReadSize;
         LeaveCriticalSection(&g_SessionsLock);
