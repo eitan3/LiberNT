@@ -195,3 +195,4 @@ add_subdirectory(zipfldr)
 
 add_subdirectory(runtimeexports)
 add_subdirectory(wbemprox)
+add_subdirectory(mpr)
