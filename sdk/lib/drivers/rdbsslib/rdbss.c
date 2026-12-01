@@ -8552,22 +8552,64 @@ RxQueryDirectory(
     return Status;
 }
 
+/*
+ * FileEaInformation: the redirector keeps no extended attributes of its own and the
+ * mini-redirector offers none, so the size of a file's EAs is 0. Part of
+ * FileAllInformation.
+ */
 NTSTATUS
 RxQueryEaInfo(
     PRX_CONTEXT RxContext,
     PFILE_EA_INFORMATION EaInfo)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PAGED_CODE();
+
+    DPRINT("RxQueryEaInfo(%p, %p)\n", RxContext, EaInfo);
+
+    EaInfo->EaSize = 0;
+    RxContext->Info.Length -= sizeof(FILE_EA_INFORMATION);
+
+    return STATUS_SUCCESS;
 }
 
+/*
+ * FileInternalInformation: the index number tells a file apart on its volume. A
+ * redirector has no numbering of its own: the server's file identifier is the
+ * mini-redirector's to give (MRxQueryFileInfo, FileInternalInformation). A
+ * mini-redirector that does not answer the class leaves the redirector with the
+ * one value it has: the FCB, which is one per name for as long as it is open, so
+ * two handles to one file report one index and two files two. GetFileInformationByHandle
+ * asks the class for every file (kernel32 fileinfo.c:463), and it is part of
+ * FileAllInformation.
+ */
 NTSTATUS
 RxQueryInternalInfo(
     PRX_CONTEXT RxContext,
     PFILE_INTERNAL_INFORMATION InternalInfo)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    NTSTATUS Status;
+    LONG Remaining;
+
+    PAGED_CODE();
+
+    DPRINT("RxQueryInternalInfo(%p, %p)\n", RxContext, InternalInfo);
+
+    /* the mini-redirector takes the buffer's size from Info.Length: here, one record */
+    Remaining = RxContext->Info.Length;
+    RxContext->Info.Length = sizeof(FILE_INTERNAL_INFORMATION);
+    Status = RxpQueryInfoMiniRdr(RxContext, FileInternalInformation, InternalInfo);
+    if (Status == STATUS_NOT_SUPPORTED || Status == STATUS_NOT_IMPLEMENTED ||
+        Status == STATUS_INVALID_DEVICE_REQUEST || Status == STATUS_INVALID_INFO_CLASS ||
+        Status == STATUS_INVALID_PARAMETER)
+    {
+        InternalInfo->IndexNumber.QuadPart = (LONGLONG)(ULONG_PTR)RxContext->pFcb;
+        Status = STATUS_SUCCESS;
+    }
+
+    /* what is left, as the composite of FileAllInformation counts it */
+    RxContext->Info.Length = (NT_SUCCESS(Status) ? Remaining - (LONG)sizeof(FILE_INTERNAL_INFORMATION) : Remaining);
+
+    return Status;
 }
 
 /*
@@ -8633,13 +8675,24 @@ RxQueryPipeInfo(
     return STATUS_NOT_IMPLEMENTED;
 }
 
+/*
+ * FilePositionInformation: the current byte offset is the file object's, kept by the
+ * I/O manager for a synchronous handle. SetEndOfFile asks it first (kernel32
+ * fileinfo.c), and it is part of FileAllInformation.
+ */
 NTSTATUS
 RxQueryPositionInfo(
     PRX_CONTEXT RxContext,
     PFILE_POSITION_INFORMATION PositionInfo)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PAGED_CODE();
+
+    DPRINT("RxQueryPositionInfo(%p, %p)\n", RxContext, PositionInfo);
+
+    PositionInfo->CurrentByteOffset = RxContext->CurrentIrpSp->FileObject->CurrentByteOffset;
+    RxContext->Info.Length -= sizeof(FILE_POSITION_INFORMATION);
+
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -8693,7 +8746,8 @@ RxQueryStandardInfo(
     }
     else
     {
-        RxContext->IoStatusBlock.Information -= sizeof(FILE_STANDARD_INFORMATION);
+        /* answered here: the caller's Information is Length - Info.Length */
+        RxContext->Info.Length -= sizeof(FILE_STANDARD_INFORMATION);
     }
 
     return Status;
