@@ -457,6 +457,32 @@ SmbcLibCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD T
     return SmbcStatusFromLib(Session, Status);
 }
 
+/* a LOCK's command (round 4b, item e): queued like every command, but waited without the session's
+ * lock (SmbcLibNotifyWait), so the UNLOCK upcall of another handle runs and answers the server while
+ * this lock is pending; the caller holds Session->Lock and holds it again when this returns */
+int SmbcLibNotifyWait(PSMBC_SESSION Session, PSMBC_CB Cb, DWORD TimeoutMs);
+
+static NTSTATUS
+SmbcLibLockWait(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD TimeoutMs)
+{
+    int Status;
+
+    if (Pdu == NULL)
+    {
+        SmbcLog("smbc: command refused: %s\n", smb2_get_error(Session->Ctx));
+        return SmbcStatusFromLib(Session, -ENOMEM);
+    }
+    smb2_queue_pdu(Session->Ctx, Pdu);
+    LeaveCriticalSection(&Session->Lock);
+    Status = SmbcLibNotifyWait(Session, Cb, TimeoutMs);
+    EnterCriticalSection(&Session->Lock);
+    if (Status == WSAETIMEDOUT)
+        return SMBC_STATUS_IO_TIMEOUT;
+    if (Status == EIO)
+        return SMBC_STATUS_CONNECTION_DISCONNECTED;
+    return SmbcStatusFromLib(Session, Status);
+}
+
 /* One service tick of the session's context: its sockets polled for zero ms, what is ready serviced.
  * The caller holds Session->Lock (the context is one thread at a time). */
 static int
