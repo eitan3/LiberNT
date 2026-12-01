@@ -2619,6 +2619,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPix
     {
         for (ULONG Index = 0; Index < State.PreviousRepair.Count; ++Index)
             AddRepair(State.Clip, State.PreviousRepair.Parts[Index]);
+        ExpandRepair(State.Clip);
     }
     SetRectEmpty(&State.Draw);
     for (ULONG Index = 0; Index < State.Clip.Count; ++Index)
@@ -3246,7 +3247,7 @@ DwmD3dEnd(void)
                 AddRepair(State.Repair, Client);
                 RECT Block;
                 UnbindTextures();
-                if (OutputBlock(State.OutputRect, Client, &Block))
+                if (!State.DirectBackBuffer && OutputBlock(State.OutputRect, Client, &Block))
                     CopyBlock(State.BackBuffer, State.OutputRect, Block);
             }
             State.Clip = Clip;
