@@ -13,6 +13,8 @@ list(APPEND SOURCE
     policy.c
     power.c
     link.c
+    readahead.c
+    pipeline.c
     smbc.h)
 
 add_executable(smbc ${SOURCE} smbc.rc)
@@ -23,3 +25,8 @@ add_importlibs(smbc advapi32 msvcrt ws2_32 iphlpapi rpcrt4 smb2 kernel32 crypt32
 
 add_cd_file(TARGET smbc DESTINATION reactos/system32 FOR all)
 add_registry_inf(smbc_reg.inf)
+
+# Host unit test of the read-ahead detector and window: the state machine alone, no engine. Not shipped.
+add_executable(smbc-readahead-test readahead-test.c readahead.c)
+set_module_type(smbc-readahead-test win32cui)
+add_importlibs(smbc-readahead-test msvcrt kernel32)
