@@ -94,6 +94,9 @@ typedef struct _SMBC_OPEN {
     SMB2_CREATE_RESULT Create;      /* the create reply: what QUERY_INFO answers from this round */
     PUCHAR DirQueue;                /* QUERY_DIRECTORY: the entries a single-entry call left over */
     ULONG DirQueueLength;           /* bytes in DirQueue */
+    CHAR Path[1024];                /* the path within the share, as CREATE was asked (UTF-8) */
+    ULONGLONG IndexNumber;          /* FileInternalInformation: the parent entry's file id, once looked up */
+    BOOL IndexKnown;                /* IndexNumber was looked up */
 } SMBC_OPEN, *PSMBC_OPEN;
 
 /* the last 64 upcall/completion records, dumped by --status and on stop */

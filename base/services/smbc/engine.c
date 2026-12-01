@@ -855,6 +855,8 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
     memcpy(Result->FileId, Reply->file_id, 16);
     Result->IsDirectory = IsDirectory ? 1 : 0;
     Open->Create = *Result;
+    lstrcpynA(Open->Path, Utf8, sizeof(Open->Path));
+    Open->IndexKnown = FALSE;
     SmbcLog("smbc: CREATE \\%S\\%S handle %I64u action %s attrs %08lX size %I64d%s\n", Session->Server, Path,
             Open->Id, SmbcCreateActionName(Result->CreateAction), Reply->file_attributes,
             Result->EndOfFile.QuadPart, IsDirectory ? " directory" : "");
@@ -1074,6 +1076,143 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params,
     return Status;
 }
 
+/* ---- QUERY_INFO FileInternalInformation (round 4c): the parent directory entry's file id ---------------
+ * The server's file id is per open (Samba gives two opens of a file two ids), so it is no file index. The
+ * index Windows reports is the one the directory listing carries for the entry: the parent is opened, asked
+ * for the leaf's name, closed again, and the answer is kept per open. A failed lookup keeps the per-open id
+ * (the caller is told by the log). The session's lock is held throughout, as for a directory listing. */
+static NTSTATUS
+SmbcOpenLookupIndex(PSMBC_OPEN Open, PSMBC_SESSION Session)
+{
+#define INDEX_REPLY_BYTES 1024
+    struct smb2_create_request Create;
+    struct smb2_create_reply CreateReply;
+    struct smb2_query_directory_request Query;
+    struct smb2_query_directory_reply QueryReply;
+    struct smb2_close_request Close;
+    struct smb2_pdu *Pdu;
+    SMBC_CB Cb;
+    PUCHAR Entries = NULL;
+    CHAR Parent[1024];
+    WCHAR LeafW[512];
+    const char *Leaf, *Slash;
+    const UCHAR *Entry;
+    ULONG Length, Offset, NameLength, LeafLength, Returned;
+    ULONGLONG Found = 0;
+    NTSTATUS Status;
+
+    Slash = strrchr(Open->Path, '\\');
+    if (Slash == NULL)
+    {
+        Parent[0] = 0;
+        Leaf = Open->Path;
+    }
+    else
+    {
+        Length = (ULONG)(Slash - Open->Path);
+        if (Length >= sizeof(Parent))
+            return SMBC_STATUS_INVALID_PARAMETER;
+        memcpy(Parent, Open->Path, Length);
+        Parent[Length] = 0;
+        Leaf = Slash + 1;
+    }
+    if (*Leaf == 0)
+        return SMBC_STATUS_NOT_SUPPORTED;   /* the share root has no entry to ask for */
+
+    RtlZeroMemory(&Create, sizeof(Create));
+    Create.requested_oplock_level = SMB2_OPLOCK_LEVEL_NONE;
+    Create.impersonation_level = 2;   /* SecurityImpersonation, what the redirector asks for */
+    Create.desired_access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES;
+    Create.share_access = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    Create.create_disposition = SMB2_FILE_OPEN;
+    Create.create_options = SMB2_FILE_DIRECTORY_FILE;
+    Create.name = Parent;
+    RtlZeroMemory(&Cb, sizeof(Cb));
+    Cb.Copy = &CreateReply;
+    Cb.CopySize = sizeof(CreateReply);
+    if (smb2_select_tree_id(Session->Ctx, Open->TreeId) < 0)
+        return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
+    Pdu = smb2_cmd_create_async(Session->Ctx, &Create, SmbcLibCallback, &Cb);
+    Status = SmbcLibCommand(Session, Pdu, &Cb, SMB2_RDR_BUDGET_MS);
+    if (Status != SMBC_STATUS_SUCCESS)
+    {
+        SmbcLog("smbc: INDEX handle %I64u: the parent '%s' did not open: %08lX\n", Open->Id, Parent, (ULONG)Status);
+        return Status;
+    }
+
+    Entries = malloc(INDEX_REPLY_BYTES);
+    if (Entries == NULL)
+    {
+        Status = SMBC_STATUS_INSUFFICIENT_RESOURCES;
+        goto out;
+    }
+    RtlZeroMemory(Entries, INDEX_REPLY_BYTES);
+    RtlZeroMemory(&Query, sizeof(Query));
+    Query.file_information_class = SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
+    Query.flags = SMB2_RESTART_SCANS;
+    memcpy(Query.file_id, CreateReply.file_id, 16);
+    Query.output_buffer_length = INDEX_REPLY_BYTES;
+    Query.name = Leaf;
+    RtlZeroMemory(&Cb, sizeof(Cb));
+    Cb.Copy = &QueryReply;
+    Cb.CopySize = sizeof(QueryReply);
+    Cb.CopyBuffer = Entries;
+    Cb.CopyBufferCapacity = INDEX_REPLY_BYTES;
+    Pdu = smb2_cmd_query_directory_async(Session->Ctx, &Query, SmbcLibCallback, &Cb);
+    Status = SmbcLibCommand(Session, Pdu, &Cb, SMB2_RDR_BUDGET_MS);
+    if (Status != SMBC_STATUS_SUCCESS)
+    {
+        SmbcLog("smbc: INDEX handle %I64u: the parent did not list '%s': %08lX\n", Open->Id, Leaf, (ULONG)Status);
+        goto out;
+    }
+    /* the entry chain (FILE_ID_FULL_DIRECTORY_INFORMATION as Samba lays it out, the file id 8-byte aligned):
+     * the name length in bytes at 0x3C, the file id at 0x48, the UTF-16 name at 0x50; the chain ends at the
+     * reply's length or at an entry with no next offset */
+    LeafW[0] = 0;
+    MultiByteToWideChar(CP_UTF8, 0, Leaf, -1, LeafW, ARRAYSIZE(LeafW));
+    LeafLength = (ULONG)wcslen(LeafW) * sizeof(WCHAR);
+    Entry = Entries;
+    Returned = Cb.CopyBufferLength;
+    for (Offset = 0; Offset + 0x50 <= Returned; Offset += Length)
+    {
+        Length = *(PULONG)(Entry + Offset);
+        NameLength = *(PULONG)(Entry + Offset + 0x3C);
+        if (Offset + 0x50 + NameLength > Returned)
+            break;
+        if (NameLength == LeafLength && _wcsnicmp((const WCHAR *)(Entry + Offset + 0x50), LeafW, (int)(NameLength / sizeof(WCHAR))) == 0)
+        {
+            Found = *(PULONGLONG)(Entry + Offset + 0x48);
+            break;
+        }
+        if (Length == 0)
+            break;
+    }
+    if (Found == 0)
+    {
+        SmbcLog("smbc: INDEX handle %I64u: no entry '%s' in '%s': %lu reply bytes, first entry next %lu, name %lu bytes\n",
+                Open->Id, Leaf, Parent, Returned, Returned >= 4 ? *(PULONG)Entries : 0,
+                Returned >= 0x40 ? *(PULONG)(Entries + 0x3C) : 0);
+        Status = SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
+        goto out;
+    }
+    Open->IndexNumber = Found;
+    Open->IndexKnown = TRUE;
+    SmbcLog("smbc: INDEX handle %I64u: '%s' is %08lX%08lX (%lu reply bytes)\n", Open->Id, Leaf, (ULONG)(Found >> 32),
+            (ULONG)Found, Returned);
+    Status = SMBC_STATUS_SUCCESS;
+
+out:
+    free(Entries);
+    RtlZeroMemory(&Close, sizeof(Close));
+    memcpy(Close.file_id, CreateReply.file_id, 16);
+    RtlZeroMemory(&Cb, sizeof(Cb));
+    Pdu = smb2_cmd_close_async(Session->Ctx, &Close, SmbcLibCallback, &Cb);
+    if (SmbcLibCommand(Session, Pdu, &Cb, SMB2_RDR_BUDGET_MS) != SMBC_STATUS_SUCCESS)
+        SmbcLog("smbc: INDEX handle %I64u: the parent did not close\n", Open->Id);
+    return Status;
+#undef INDEX_REPLY_BYTES
+}
+
 /* ---- QUERY_INFO (design section 19): the four NT classes RDBSS forwards, from the create reply --- */
 
 NTSTATUS
@@ -1092,6 +1231,20 @@ SmbcEngineQueryInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_INFO_PARAMS *Pa
     RtlZeroMemory(Buffer, Capacity);
     SmbcLog("smbc: QUERY_INFO handle %I64u class %lu (from the create reply: size %I64d)\n", Upcall->Handle,
             Params->FileInformationClass, Info->EndOfFile.QuadPart);
+    if (Params->FileInformationClass == SMB2_FILE_INTERNAL_INFORMATION && !Open->IndexKnown)
+    {
+        PSMBC_SESSION Session = SmbcSessionById(Upcall->Session);
+
+        if (Session != NULL)
+        {
+            EnterCriticalSection(&Session->Lock);
+            if (SmbcLinkCheckOpen(Session, Open->TreeId) == SMBC_STATUS_SUCCESS)
+                SmbcOpenLookupIndex(Open, Session);
+            LeaveCriticalSection(&Session->Lock);
+        }
+        if (!Open->IndexKnown)
+            SmbcLog("smbc: QUERY_INFO handle %I64u: the index is the per-open file id\n", Upcall->Handle);
+    }
 
     /* The create reply carries the attributes, the times and the sizes, so the four classes
      * RDBSS forwards are answered from it without a round trip: the library's QUERY_INFO
@@ -1144,6 +1297,17 @@ SmbcEngineQueryInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_INFO_PARAMS *Pa
         Out.EndOfFile = Info->EndOfFile;
         Out.FileAttributes = Info->FileAttributes;
         memcpy(Buffer, &Out, sizeof(Out));
+        break;
+    }
+    case SMB2_FILE_INTERNAL_INFORMATION:
+    {
+        ULONGLONG IndexNumber;   /* FILE_INTERNAL_INFORMATION: the 8-byte index alone */
+
+        Length = sizeof(IndexNumber);
+        if (Length > Capacity)
+            break;
+        IndexNumber = Open->IndexKnown ? Open->IndexNumber : *(PULONGLONG)Open->FileId;
+        memcpy(Buffer, &IndexNumber, sizeof(IndexNumber));
         break;
     }
     case SMB2_FILE_ATTRIBUTE_TAG_INFORMATION:
