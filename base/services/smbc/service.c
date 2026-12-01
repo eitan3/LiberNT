@@ -107,7 +107,7 @@ static DWORD WINAPI
 SmbcStopHelper(PVOID Context)
 {
     HANDLE Device;
-    DWORD Returned = 0, Tick = GetTickCount();
+    DWORD Returned = 0, Tick = GetTickCount(), Error;
 
     UNREFERENCED_PARAMETER(Context);
     Device = CreateFile(SMB2_RDR_USER_DEVICE_NAME_A, GENERIC_READ | GENERIC_WRITE,
@@ -117,7 +117,15 @@ SmbcStopHelper(PVOID Context)
     else
     {
         if (!DeviceIoControl(Device, IOCTL_SMB2_STOP, NULL, 0, NULL, 0, &Returned, NULL))
-            SmbcLog("smbc: stop helper: STOP returned error %lu\n", GetLastError());
+        {
+            Error = GetLastError();
+            /* the redirector's library has no stop (RxStopMinirdr is a stub): STATUS_NOT_IMPLEMENTED comes
+             * back as ERROR_INVALID_FUNCTION; the redirector stays loaded and the next start reuses it */
+            if (Error == ERROR_INVALID_FUNCTION)
+                SmbcLog("smbc: stop helper: the redirector does not implement the stop: left loaded\n");
+            else
+                SmbcLog("smbc: stop helper: STOP returned error %lu\n", Error);
+        }
         else
             SmbcLog("smbc: stop helper: STOP sent\n");
         CloseHandle(Device);
