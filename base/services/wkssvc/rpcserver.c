@@ -962,18 +962,11 @@ static
 DWORD
 WkstaUseStatus(PCWSTR Reply)
 {
-    WCHAR Text[64], *Fields[3];
-    ULONG Count, Error;
+    DWORD Error;
 
-    wcsncpy(Text, Reply, ARRAYSIZE(Text) - 1);
-    Text[ARRAYSIZE(Text) - 1] = 0;
-    Count = SmbcCtlSplit(Text, Fields, ARRAYSIZE(Fields));
-    if (Count == 1 && wcscmp(Fields[0], SMBC_CTL_REPLY_OK) == 0)
-        return NERR_Success;
-    if (Count == 2 && wcscmp(Fields[0], SMBC_CTL_REPLY_ERR) == 0 &&
-        SmbcMappingGetDecimal(Fields[1], &Error))
-        return Error;
-    return ERROR_INVALID_DATA;
+    if (!SmbcCtlParseStatus(Reply, &Error))
+        return ERROR_INVALID_DATA;
+    return Error;
 }
 
 static
