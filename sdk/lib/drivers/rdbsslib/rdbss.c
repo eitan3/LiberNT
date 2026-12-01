@@ -2919,14 +2919,73 @@ RxCommonFileSystemControl(
     return STATUS_NOT_IMPLEMENTED;
 }
 
+/*
+ * IRP_MJ_FLUSH_BUFFERS: the file's cached data (if any) goes out first, then the
+ * mini-redirector's MRxFlush tells the server to write back what it holds for the
+ * handle - FlushFileBuffers on a remote file. A file object without a name is the
+ * volume: nothing is cached for it here, so there is nothing to flush. The FCB is
+ * held across the flush so that it does not race a write.
+ */
 NTSTATUS
 NTAPI
 RxCommonFlushBuffers(
     PRX_CONTEXT Context,
     PIRP Irp)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PFCB Fcb;
+    PFILE_OBJECT FileObject;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    ASSERT(Irp == Context->CurrentIrp);
+    Fcb = (PFCB)Context->pFcb;
+    FileObject = Context->CurrentIrpSp->FileObject;
+    DPRINT("RxCommonFlushBuffers(%p) FCB: %p\n", Context, Fcb);
+
+    if (FileObject == NULL || FileObject->FileName.Length == 0)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    Irp->IoStatus.Information = 0;
+
+    Status = RxAcquireExclusiveFcb(Context, Fcb);
+    if (Status == STATUS_LOCK_NOT_GRANTED)
+    {
+        return STATUS_PENDING;
+    }
+    else if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    if (CcIsFileCached(FileObject))
+    {
+        RxAcquirePagingIoResource(Context, Fcb);
+        CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, NULL, 0, &Irp->IoStatus);
+        RxReleasePagingIoResource(Context, Fcb);
+
+        if (!NT_SUCCESS(Irp->IoStatus.Status))
+        {
+            Status = Irp->IoStatus.Status;
+            RxReleaseFcb(Context, Fcb);
+            return Status;
+        }
+    }
+
+    MINIRDR_CALL(Status, Context, Fcb->MRxDispatch, MRxFlush, (Context));
+
+    /* What was written is on the server now: a flush that follows asks nothing more */
+    if (NT_SUCCESS(Status) && BooleanFlagOn(FileObject->Flags, FO_FILE_MODIFIED))
+    {
+        ClearFlag(FileObject->Flags, FO_FILE_MODIFIED);
+    }
+
+    RxReleaseFcb(Context, Fcb);
+
+    DPRINT("RxCommonFlushBuffers(%p), Status: %lx\n", Context, Status);
+    return Status;
 }
 
 NTSTATUS
