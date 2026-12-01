@@ -118,6 +118,22 @@ MrxsmbOpenNames(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Share, PWCH ShareBuffer, 
     return MrxsmbCopyName(SrvOpen->pAlreadyPrefixedName, Path, PathBuffer, PathChars);
 }
 
+/* '\\server\pipe\name' and '\\server\IPC$\pipe\name': a named pipe, not a file of a share.
+ * RDBSS takes every UNC name as a wild disk root (rdbss.c: RxFirstCanonicalize), so such a name
+ * reaches the create as a share called 'pipe' or 'IPC$'. The redirector has no pipe net root and
+ * answers at once what it answers for a share that does not exist, STATUS_BAD_NETWORK_PATH
+ * (ERROR_BAD_NETPATH): the RPC runtime's pipe open waits forever on every other error but
+ * ERROR_PIPE_BUSY and that one (rpcrt4: rpcrt4_conn_open_pipe) */
+static BOOLEAN
+MrxsmbIsPipeName(PUNICODE_STRING Share)
+{
+    static const UNICODE_STRING PipeShare = RTL_CONSTANT_STRING(L"pipe");
+    static const UNICODE_STRING IpcShare = RTL_CONSTANT_STRING(L"IPC$");
+
+    return RtlEqualUnicodeString(Share, (PUNICODE_STRING)&PipeShare, TRUE) ||
+           RtlEqualUnicodeString(Share, (PUNICODE_STRING)&IpcShare, TRUE);
+}
+
 /* the CLOSE upcall of a record whose session and handle are set */
 static NTSTATUS
 MrxsmbCloseUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Open)
@@ -210,6 +226,11 @@ MrxsmbCreate(PRX_CONTEXT RxContext)
     {
         RxFreePool(PathBuffer);
         return status;
+    }
+    if (MrxsmbIsPipeName(&Share))
+    {
+        RxFreePool(PathBuffer);
+        return STATUS_BAD_NETWORK_PATH;
     }
 
     Request.Share = &Share;
