@@ -80,4 +80,13 @@ int SmbcCredAnswerDecode(const unsigned char *Buffer, size_t Size, SMBC_CRED_ANS
 int SmbcCredsPut(const char *Server, const char *User, const char *Domain, const char *Password,
                  int Persistent);
 
+/* The account the engine's CONNECT would use for Server (UTF-8; a console mode takes it first): 1
+ * with *Record filled (zero it when done), 0 when there is none (round 4b, item b). */
+int SmbcCredsLookup(const char *Server, SMBC_CRED_RECORD *Record);
+
+/* The prompt for Server (UTF-8) in the calling process' own session (a console, not the service),
+ * bounded by PromptMs: the prompt's result (policy.h SMBC_PROMPT_*); with SMBC_PROMPT_ANSWERED
+ * *Record holds the account (zero it when done). */
+int SmbcCredsPromptSelf(const char *Server, unsigned long PromptMs, SMBC_CRED_RECORD *Record);
+
 #endif /* _SMBC_CREDS_H_ */
