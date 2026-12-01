@@ -17,25 +17,27 @@
 
 #define NET_VIEW_OUTPUT_MAX  65536
 
-/* the engine's console mode run with its output read whole; *Output is the UTF-16 text (the
- * caller frees it), the return value is the engine's exit code or a Win32 error */
+/* the engine's console mode run with its output read whole; *Output is its stdout as UTF-16
+ * (the caller frees it), *Diagnostics its stderr likewise (shown after the table, never parsed);
+ * the return value is the engine's exit code or a Win32 error */
 static DWORD
-NetViewRunEngine(const WCHAR *Arguments, PWSTR *Output)
+NetViewRunEngine(const WCHAR *Arguments, PWSTR *Output, PWSTR *Diagnostics)
 {
     WCHAR CommandLine[1024], SystemDirectory[MAX_PATH];
     SECURITY_ATTRIBUTES Security;
     STARTUPINFOW Startup;
     PROCESS_INFORMATION Process;
-    HANDLE ReadEnd = NULL, WriteEnd = NULL;
-    PCHAR Raw;
+    HANDLE ReadEnd = NULL, WriteEnd = NULL, ReadErr = NULL, WriteErr = NULL;
+    PCHAR Raw, RawErr;
     PWSTR Text;
     DWORD Got, ExitCode = ERROR_NOT_ENOUGH_MEMORY;
-    SIZE_T Used = 0;
+    SIZE_T Used = 0, UsedErr = 0;
 
-    *Output = NULL;
+    *Output = *Diagnostics = NULL;
     Raw = HeapAlloc(GetProcessHeap(), 0, NET_VIEW_OUTPUT_MAX);
-    if (Raw == NULL)
-        return ExitCode;
+    RawErr = HeapAlloc(GetProcessHeap(), 0, NET_VIEW_OUTPUT_MAX);
+    if (Raw == NULL || RawErr == NULL)
+        goto done;
     if (!GetSystemDirectoryW(SystemDirectory, ARRAYSIZE(SystemDirectory)))
     {
         ExitCode = GetLastError();
@@ -51,12 +53,18 @@ NetViewRunEngine(const WCHAR *Arguments, PWSTR *Output)
         goto done;
     }
     SetHandleInformation(ReadEnd, HANDLE_FLAG_INHERIT, 0);
+    if (!CreatePipe(&ReadErr, &WriteErr, &Security, 0))
+    {
+        ExitCode = GetLastError();
+        goto done;
+    }
+    SetHandleInformation(ReadErr, HANDLE_FLAG_INHERIT, 0);
     ZeroMemory(&Startup, sizeof(Startup));
     Startup.cb = sizeof(Startup);
     Startup.dwFlags = STARTF_USESTDHANDLES;
     Startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
     Startup.hStdOutput = WriteEnd;
-    Startup.hStdError = WriteEnd;
+    Startup.hStdError = WriteErr;
     if (!CreateProcessW(NULL, CommandLine, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process))
     {
         ExitCode = GetLastError();
@@ -64,6 +72,8 @@ NetViewRunEngine(const WCHAR *Arguments, PWSTR *Output)
     }
     CloseHandle(WriteEnd);
     WriteEnd = NULL;
+    CloseHandle(WriteErr);
+    WriteErr = NULL;
     CloseHandle(Process.hThread);
     for (;;)
     {
@@ -74,10 +84,19 @@ NetViewRunEngine(const WCHAR *Arguments, PWSTR *Output)
             break;
     }
     Raw[Used] = 0;
+    for (;;)
+    {
+        if (!ReadFile(ReadErr, RawErr + UsedErr, (DWORD)(NET_VIEW_OUTPUT_MAX - 1 - UsedErr), &Got, NULL) || Got == 0)
+            break;
+        UsedErr += Got;
+        if (UsedErr >= NET_VIEW_OUTPUT_MAX - 1)
+            break;
+    }
+    RawErr[UsedErr] = 0;
     if (WaitForSingleObject(Process.hProcess, 30000) != WAIT_OBJECT_0 || !GetExitCodeProcess(Process.hProcess, &ExitCode))
         ExitCode = WAIT_TIMEOUT;
     CloseHandle(Process.hProcess);
-    Text = HeapAlloc(GetProcessHeap(), 0, (Used + 1) * sizeof(WCHAR));
+    Text = HeapAlloc(GetProcessHeap(), 0, (Used + UsedErr + 2) * sizeof(WCHAR));
     if (Text == NULL)
     {
         ExitCode = ERROR_NOT_ENOUGH_MEMORY;
@@ -85,13 +104,31 @@ NetViewRunEngine(const WCHAR *Arguments, PWSTR *Output)
     }
     MultiByteToWideChar(CP_UTF8, 0, Raw, -1, Text, (int)(Used + 1));
     *Output = Text;
+    if (UsedErr != 0)
+    {
+        *Diagnostics = Text + Used + 1;
+        MultiByteToWideChar(CP_UTF8, 0, RawErr, -1, *Diagnostics, (int)(UsedErr + 1));
+    }
 done:
     if (WriteEnd != NULL)
         CloseHandle(WriteEnd);
     if (ReadEnd != NULL)
         CloseHandle(ReadEnd);
+    if (WriteErr != NULL)
+        CloseHandle(WriteErr);
+    if (ReadErr != NULL)
+        CloseHandle(ReadErr);
     HeapFree(GetProcessHeap(), 0, Raw);
+    HeapFree(GetProcessHeap(), 0, RawErr);
     return ExitCode;
+}
+
+/* the engine's diagnostics (its stderr) as they are, on our stderr */
+static VOID
+NetViewShowDiagnostics(PWSTR Diagnostics)
+{
+    if (Diagnostics != NULL && Diagnostics[0] != 0)
+        ConPuts(StdErr, Diagnostics);
 }
 
 /* the engine's diagnostics (the lines before its output, if it failed) as they are */
@@ -112,10 +149,11 @@ NetViewShowFailure(PWSTR Output, DWORD Code)
 static INT
 NetViewServers(VOID)
 {
-    PWSTR Output = NULL, Line, Next, Tab;
-    DWORD Code = NetViewRunEngine(L"--servers", &Output);
+    PWSTR Output = NULL, Diagnostics = NULL, Line, Next, Tab;
+    DWORD Code = NetViewRunEngine(L"--servers", &Output, &Diagnostics);
     ULONG Count = 0;
 
+    NetViewShowDiagnostics(Diagnostics);
     if ((Code != 0 && Code != WAIT_TIMEOUT) || Output == NULL)
     {
         NetViewShowFailure(Output, Code);
@@ -149,12 +187,13 @@ static INT
 NetViewShares(const WCHAR *Server)
 {
     WCHAR Arguments[1024];
-    PWSTR Output = NULL, Line, Next, Fields[3];
+    PWSTR Output = NULL, Diagnostics = NULL, Line, Next, Fields[3];
     DWORD Code;
     ULONG Count = 0;
 
     StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"--shares %s", Server);
-    Code = NetViewRunEngine(Arguments, &Output);
+    Code = NetViewRunEngine(Arguments, &Output, &Diagnostics);
+    NetViewShowDiagnostics(Diagnostics);
     if (Code != 0 || Output == NULL)
     {
         NetViewShowFailure(Output, Code);
