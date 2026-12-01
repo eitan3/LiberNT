@@ -261,6 +261,7 @@ DWORD WINAPI MPR_ConnectionDialog1W( LPCONNECTDLGSTRUCTW lpConnDlgStruct )
         Context.Resource.lpProvider = lpConnDlgStruct->lpConnRes->lpProvider;
     }
 
+    SetLastError( 0 );
     Result = DialogBoxParamW( GetModuleHandleW( L"mpr.dll" ), MAKEINTRESOURCEW( IDD_MAPDRIVE ),
                               lpConnDlgStruct->hwndOwner, ConnectDialogProc, (LPARAM)&Context );
     if (Result == -1 && GetLastError() != 0)
@@ -429,6 +430,7 @@ DWORD WINAPI MPR_DisconnectDialog1W( LPDISCDLGSTRUCTW lpDiscDlgStruct )
 
     Context.Disconnect = lpDiscDlgStruct;
     Context.Flags = lpDiscDlgStruct->dwFlags;
+    SetLastError( 0 );
     Result = DialogBoxParamW( GetModuleHandleW( L"mpr.dll" ), MAKEINTRESOURCEW( IDD_DISCONNECTDRIVE ),
                               lpDiscDlgStruct->hwndOwner, DisconnectDialogProc, (LPARAM)&Context );
     if (Result == -1 && GetLastError() != 0)
