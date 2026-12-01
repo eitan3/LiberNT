@@ -1147,8 +1147,7 @@ NetShareEnumFromEngine(LMSTR servername,
         if (prefmaxlen != MAX_PREFERRED_LENGTH &&
             (Fitted + 1) * RecordSize + StringsUsed + NameBytes + RemarkBytes > prefmaxlen)
         {
-            Error = ERROR_MORE_DATA;   /* the records that fit; the rest is not resumed */
-            break;
+            break;   /* the records that fit; the return says 234 */
         }
         if (level == 0)
             ((PSHARE_INFO_0)Buffer)[Fitted].shi0_netname = Strings;
