@@ -9151,12 +9151,60 @@ TryAgain:
     return Status;
 }
 
+/*
+ * FileAllocationInformation: as FileEndOfFileInformation, the server's to set
+ * (MRxSetFileInfo; the mini-redirector makes the FCB's sizes follow, an allocation
+ * below the end of the file truncates it). SetEndOfFile sends it right after the end
+ * of file (kernel32 fileinfo.c).
+ */
 NTSTATUS
 RxSetAllocationInfo(
     PRX_CONTEXT RxContext)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PIRP Irp;
+    PFCB Fcb;
+    PFILE_OBJECT FileObject;
+    PFILE_ALLOCATION_INFORMATION AllocationInfo;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Fcb = (PFCB)RxContext->pFcb;
+    Irp = RxContext->CurrentIrp;
+    FileObject = RxContext->CurrentIrpSp->FileObject;
+    AllocationInfo = Irp->AssociatedIrp.SystemBuffer;
+
+    if (NodeType(Fcb) != RDBSS_NTC_STORAGE_TYPE_FILE ||
+        RxContext->CurrentIrpSp->Parameters.SetFile.Length < sizeof(FILE_ALLOCATION_INFORMATION) ||
+        AllocationInfo->AllocationSize.QuadPart < 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RxAcquirePagingIoResource(RxContext, Fcb);
+
+    /* Cached data goes out before the sizes change under it */
+    if (CcIsFileCached(FileObject))
+    {
+        CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, NULL, 0, &Irp->IoStatus);
+        if (!NT_SUCCESS(Irp->IoStatus.Status))
+        {
+            Status = Irp->IoStatus.Status;
+            RxReleasePagingIoResource(RxContext, Fcb);
+            return Status;
+        }
+    }
+
+    Status = RxpSetInfoMiniRdr(RxContext, FileAllocationInformation);
+    if (NT_SUCCESS(Status) && CcIsFileCached(FileObject))
+    {
+        CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+    }
+
+    RxReleasePagingIoResource(RxContext, Fcb);
+
+    DPRINT("RxSetAllocationInfo(%p), Status: %lx, allocation: %I64x\n", RxContext, Status, Fcb->Header.AllocationSize.QuadPart);
+    return Status;
 }
 
 /*
@@ -9305,12 +9353,68 @@ RxSetDispositionInfo(
     return Status;
 }
 
+/*
+ * FileEndOfFileInformation: the server sets the end of the file (MRxSetFileInfo sends
+ * it, and the mini-redirector makes the FCB's sizes follow - the sizes are the
+ * server's on a redirector). The cache manager is told of the new sizes afterwards:
+ * a truncation drops the pages beyond the end, an extension makes room. The caller
+ * holds the FCB exclusively; the sizes change under the paging I/O resource, as the
+ * writes and the cleanup do.
+ */
 NTSTATUS
 RxSetEndOfFileInfo(
     PRX_CONTEXT RxContext)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PIRP Irp;
+    PFCB Fcb;
+    PFILE_OBJECT FileObject;
+    PFILE_END_OF_FILE_INFORMATION EndInfo;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Fcb = (PFCB)RxContext->pFcb;
+    Irp = RxContext->CurrentIrp;
+    FileObject = RxContext->CurrentIrpSp->FileObject;
+    EndInfo = Irp->AssociatedIrp.SystemBuffer;
+
+    if (NodeType(Fcb) != RDBSS_NTC_STORAGE_TYPE_FILE ||
+        RxContext->CurrentIrpSp->Parameters.SetFile.Length < sizeof(FILE_END_OF_FILE_INFORMATION) ||
+        EndInfo->EndOfFile.QuadPart < 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RxAcquirePagingIoResource(RxContext, Fcb);
+
+    /* Cached data goes out before the sizes change under it */
+    if (CcIsFileCached(FileObject))
+    {
+        CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, NULL, 0, &Irp->IoStatus);
+        if (!NT_SUCCESS(Irp->IoStatus.Status))
+        {
+            Status = Irp->IoStatus.Status;
+            RxReleasePagingIoResource(RxContext, Fcb);
+            return Status;
+        }
+    }
+
+    Status = RxpSetInfoMiniRdr(RxContext, FileEndOfFileInformation);
+    if (NT_SUCCESS(Status))
+    {
+        if (CcIsFileCached(FileObject))
+        {
+            CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+        }
+
+        /* The end was set explicitly: nothing is left to truncate at close */
+        ClearFlag(Fcb->FcbState, FCB_STATE_TRUNCATE_ON_CLOSE);
+    }
+
+    RxReleasePagingIoResource(RxContext, Fcb);
+
+    DPRINT("RxSetEndOfFileInfo(%p), Status: %lx, size: %I64x\n", RxContext, Status, Fcb->Header.FileSize.QuadPart);
+    return Status;
 }
 
 NTSTATUS
