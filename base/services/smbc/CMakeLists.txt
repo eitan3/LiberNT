@@ -17,7 +17,6 @@ list(APPEND SOURCE
     link.c
     readahead.c
     pipeline.c
-    smbc.h)
     mappings.c
     smbc.h
     mappings.h
