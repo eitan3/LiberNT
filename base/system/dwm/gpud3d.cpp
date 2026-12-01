@@ -232,7 +232,8 @@ struct Compositor
      * captures it touches; Draw bounds it. The back buffer also lacks the
      * previous frame's repair. */
     RECT Draw;
-    RepairSet Clip, Repair, PreviousRepair;
+    RepairSet Clip, Repair, PreviousRepair, Requested;
+    DWM_GPU_REPAIR_REASON RepairReason;
     ULONGLONG BlurUse, Filtered, Reused;
     /* An opaque client layer hides everything the frame draws beneath it.
      * Until that layer is drawn, canvas draws skip its rectangle. */
@@ -2498,9 +2499,17 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPix
                 AddRepair(State.Repair, State.PreviousOverlays[Previous]);
         }
     }
+    State.RepairReason = !State.FrameValid ? DWM_GPU_REPAIR_INVALID_FRAME :
+                         RefreshBackdrop ? DWM_GPU_REPAIR_REFRESH :
+                         Damage == NULL ? DWM_GPU_REPAIR_NO_DAMAGE : DWM_GPU_REPAIR_INCREMENTAL;
     /* Only overlay content changed: the frame flips with nothing to draw. */
     if (State.Repair.Count == 0 && !(Incremental && State.OverlayCount != 0))
+    {
+        if (Incremental)
+            State.RepairReason = DWM_GPU_REPAIR_EMPTY;
         AddRepair(State.Repair, Full);
+    }
+    State.Requested = State.Repair;
     PinCachedCaptures();
     ExpandRepair(State.Repair);
     State.Clip = State.Repair;
@@ -2749,6 +2758,25 @@ DwmD3dBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused)
     *Filtered = State.Filtered;
     *Reused = State.Reused;
     State.Filtered = State.Reused = 0;
+}
+
+BOOL
+DwmD3dRepairInfo(DWM_GPU_REPAIR_INFO *Info)
+{
+    if (!State.Active || Info == NULL)
+        return FALSE;
+    C_ASSERT(ARRAYSIZE(Info->Requested) == ARRAYSIZE(State.Requested.Parts));
+    C_ASSERT(ARRAYSIZE(Info->Repair) == ARRAYSIZE(State.Repair.Parts));
+    ZeroMemory(Info, sizeof(*Info));
+    Info->Reason = State.RepairReason;
+    Info->RequestedCount = State.Requested.Count;
+    Info->RepairCount = State.Repair.Count;
+    CopyMemory(Info->Requested, State.Requested.Parts, State.Requested.Count * sizeof(RECT));
+    CopyMemory(Info->Repair, State.Repair.Parts, State.Repair.Count * sizeof(RECT));
+    for (ULONG Index = 0; State.SceneCurrent && Index < State.Scene.Count && Index < 64; ++Index)
+        if (State.CachedCapture[Index])
+            Info->CachedCaptures |= 1ull << Index;
+    return TRUE;
 }
 
 BOOL

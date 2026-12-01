@@ -113,6 +113,12 @@ DwmGpuComposeBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused)
 }
 
 BOOL
+DwmGpuComposeRepairInfo(DWM_GPU_REPAIR_INFO *Info)
+{
+    return DwmD3dIsActive() && DwmD3dRepairInfo(Info);
+}
+
+BOOL
 DwmGpuComposeNeedsSurfacePixels(const DWM_WIN *Window)
 {
     return DwmD3dIsActive() && DwmD3dNeedsSurfacePixels(Window);

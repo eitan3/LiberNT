@@ -37,6 +37,7 @@ BOOL DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width,
 BOOL DwmD3dFrameEdge(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height,
                      LONG Radius, ULONG Color, BOOL Bevel, ULONG WindowAlpha);
 void DwmD3dBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused);
+BOOL DwmD3dRepairInfo(DWM_GPU_REPAIR_INFO *Info);
 BOOL DwmD3dClientCopiesRetired(void);
 BOOL DwmD3dHasPointerImage(void);
 BOOL DwmD3dSetPointerImage(LONG Width, LONG Height, const ULONG *Image, const ULONG *Invert);

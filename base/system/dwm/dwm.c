@@ -4485,6 +4485,124 @@ DwmStatThreadTime(DWM_THREAD_TIME *Time)
 }
 
 
+static ULONGLONG g_statRepairDamagePixels;
+static ULONGLONG g_statRepairRequestedPixels;
+static ULONGLONG g_statRepairPixels;
+static ULONG g_statRepairReasons[DWM_GPU_REPAIR_EMPTY + 1];
+static ULONG g_statSceneHash;
+
+static ULONGLONG
+DwmRectsArea(const RECT *Rects, ULONG Count)
+{
+    ULONGLONG Area = 0;
+    ULONG Index;
+
+    for (Index = 0; Index < Count; ++Index)
+        if (Rects[Index].right > Rects[Index].left && Rects[Index].bottom > Rects[Index].top)
+            Area += (ULONGLONG)(Rects[Index].right - Rects[Index].left) *
+                    (ULONGLONG)(Rects[Index].bottom - Rects[Index].top);
+    return Area;
+}
+
+static size_t
+DwmAppendLog(char *Text, size_t Used, size_t Size, const char *Format, ...)
+{
+    va_list Arguments;
+    int Length;
+
+    if (Used + 1 >= Size)
+        return Used;
+    va_start(Arguments, Format);
+    Length = _vsnprintf(Text + Used, Size - Used - 1, Format, Arguments);
+    va_end(Arguments);
+    if (Length < 0 || (size_t)Length >= Size - Used - 1)
+        return Size - 1;
+    return Used + (size_t)Length;
+}
+
+static size_t
+DwmAppendRects(char *Text, size_t Used, size_t Size, const char *Label, const RECT *Rects, ULONG Count)
+{
+    ULONG Index;
+
+    Used = DwmAppendLog(Text, Used, Size, " %s", Label);
+    for (Index = 0; Index < Count; ++Index)
+        Used = DwmAppendLog(Text, Used, Size, " %ld,%ld,%ld,%ld", Rects[Index].left, Rects[Index].top,
+                            Rects[Index].right, Rects[Index].bottom);
+    return Used;
+}
+
+/* DWM_FRAME_STATS=2 also logs each frame's damage, repair and changed windows. */
+static void
+DwmRepairStat(ULONGLONG Ticks, const RECT *Damage, ULONG DamageCount,
+              const DWM_WIN *Windows, ULONG Count)
+{
+    DWM_GPU_REPAIR_INFO Info;
+    char Message[640];
+    ULONGLONG DamagePixels, Requested, Repaired;
+    ULONG Hash = 2166136261u, Index;
+    size_t Used;
+
+    if (!g_frameStats || !DwmGpuComposeRepairInfo(&Info))
+        return;
+    assert(Info.Reason <= DWM_GPU_REPAIR_EMPTY);
+    assert(Info.RequestedCount <= DWM_GPU_REPAIR_PARTS && Info.RepairCount <= DWM_GPU_REPAIR_PARTS);
+    DamagePixels = DwmRectsArea(Damage, DamageCount);
+    Requested = DwmRectsArea(Info.Requested, Info.RequestedCount);
+    Repaired = DwmRectsArea(Info.Repair, Info.RepairCount);
+    g_statRepairDamagePixels += DamagePixels;
+    g_statRepairRequestedPixels += Requested;
+    g_statRepairPixels += Repaired;
+    ++g_statRepairReasons[Info.Reason];
+    if (g_frameStats < 2 || g_qpcPerSecond == 0)
+        return;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        const LONG Key[6] = {Windows[Index].x, Windows[Index].y, Windows[Index].cx, Windows[Index].cy,
+                             (LONG)Windows[Index].SurfaceId, (LONG)DwmWindowBlursBackdrop(&Windows[Index])};
+        const BYTE *Bytes = (const BYTE *)Key;
+        ULONG Byte;
+
+        for (Byte = 0; Byte < sizeof(Key); ++Byte)
+            Hash = (Hash ^ Bytes[Byte]) * 16777619u;
+    }
+    if (Hash != g_statSceneHash)
+    {
+        g_statSceneHash = Hash;
+        for (Index = 0; Index < Count; ++Index)
+        {
+            Used = DwmAppendLog(Message, 0, sizeof(Message),
+                                "DWM: scene %lu s%lu %ld,%ld %ldx%ld flags %lx blur %lx backdrop %lu/%lu/%lu\n",
+                                Index, Windows[Index].SurfaceId, Windows[Index].x - g_originX,
+                                Windows[Index].y - g_originY, Windows[Index].cx, Windows[Index].cy,
+                                Windows[Index].LayerFlags, Windows[Index].BlurFlags, Windows[Index].BackdropType,
+                                Windows[Index].BackdropRegion, Windows[Index].BackdropOpacity);
+            Message[Used] = '\0';
+            DwmLog(Message);
+        }
+    }
+
+    Used = DwmAppendLog(Message, 0, sizeof(Message), "DWM: repair %llu us r%u px %llu/%llu/%llu cached %llx",
+                        (Ticks * 1000000ull) / g_qpcPerSecond, (unsigned)Info.Reason,
+                        DamagePixels, Requested, Repaired, Info.CachedCaptures);
+    Used = DwmAppendRects(Message, Used, sizeof(Message) - 1, "dmg", Damage, DamageCount);
+    Used = DwmAppendRects(Message, Used, sizeof(Message) - 1, "req", Info.Requested, Info.RequestedCount);
+    Used = DwmAppendRects(Message, Used, sizeof(Message) - 1, "rep", Info.Repair, Info.RepairCount);
+    Used = DwmAppendLog(Message, Used, sizeof(Message) - 1, " chg");
+    for (Index = 0; Index < Count; ++Index)
+    {
+        if (Windows[Index].Damaged != 0)
+            Used = DwmAppendLog(Message, Used, sizeof(Message) - 1, " %lu:%ld,%ld,%ld,%ld", Index,
+                                Windows[Index].BaseDirtyRect.left, Windows[Index].BaseDirtyRect.top,
+                                Windows[Index].BaseDirtyRect.right, Windows[Index].BaseDirtyRect.bottom);
+    }
+    assert(Used < sizeof(Message) - 1);
+    Message[Used] = '\n';
+    Message[Used + 1] = '\0';
+    DwmLog(Message);
+}
+
 static void
 DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
              ULONGLONG PresentTicks, ULONGLONG Pixels)
@@ -4587,6 +4705,21 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   (unsigned long)g_statWindows, g_statGlassPixels, g_statBlitPixels);
         Message[sizeof(Message) - 1] = '\0';
         DwmLog(Message);
+
+        _snprintf(Message, sizeof(Message) - 1,
+                  "DWM: repair avg damage %llu px, requested %llu, repaired %llu; frames "
+                  "incremental %lu, invalid %lu, refresh %lu, no damage %lu, empty %lu\n",
+                  g_statRepairDamagePixels / Frames, g_statRepairRequestedPixels / Frames,
+                  g_statRepairPixels / Frames,
+                  g_statRepairReasons[DWM_GPU_REPAIR_INCREMENTAL],
+                  g_statRepairReasons[DWM_GPU_REPAIR_INVALID_FRAME],
+                  g_statRepairReasons[DWM_GPU_REPAIR_REFRESH],
+                  g_statRepairReasons[DWM_GPU_REPAIR_NO_DAMAGE],
+                  g_statRepairReasons[DWM_GPU_REPAIR_EMPTY]);
+        Message[sizeof(Message) - 1] = '\0';
+        DwmLog(Message);
+        g_statRepairDamagePixels = g_statRepairRequestedPixels = g_statRepairPixels = 0;
+        RtlZeroMemory(g_statRepairReasons, sizeof(g_statRepairReasons));
 
         _snprintf(Message, sizeof(Message) - 1,
                   "DWM: glass constant %llu px, full-weight %llu px of %llu fast px\n",
@@ -4866,7 +4999,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         DWORD Length = GetEnvironmentVariableW(L"DWM_FRAME_STATS", Value,
                                                ARRAYSIZE(Value));
         /* Profiling must not add thread queries or serial traffic by default. */
-        g_frameStats = Length == 1 && Value[0] == L'1';
+        g_frameStats = Length == 1 && (Value[0] == L'1' || Value[0] == L'2') ? Value[0] - L'0' : 0;
     }
 
     {
@@ -5465,6 +5598,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                                      (ULONGLONG)(statPresentEnd.QuadPart -
                                                  statComposeEnd.QuadPart),
                                      (ULONGLONG)((pr - pl) * (pb - pt)));
+                        DwmRepairStat((ULONGLONG)(statPresentEnd.QuadPart - statFrameStart.QuadPart),
+                                      gpuDamage, gpuDamageCount, wins, hdr->Count);
                         DptEnd(&g_DwmPresentTrace, FrameTrace, TRUE, 0);
                         DwmPresentTraceFrame(FrameTrace, TraceDrawStart, TraceDrawEnd, TracePresentEnd);
                         ++g_frameSeq;

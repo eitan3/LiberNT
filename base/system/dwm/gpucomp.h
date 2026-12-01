@@ -79,6 +79,28 @@ void DwmGpuComposeScene(const struct _DWM_WIN *Windows, ULONG Count,
                         ULONG BlurRadius, const RECT *ShadowMargins);
 void DwmGpuComposePrepareWindow(const struct _DWM_WIN *Window, ULONG Index);
 void DwmGpuComposeBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused);
+
+typedef enum _DWM_GPU_REPAIR_REASON
+{
+    DWM_GPU_REPAIR_INCREMENTAL,
+    DWM_GPU_REPAIR_INVALID_FRAME,
+    DWM_GPU_REPAIR_REFRESH,
+    DWM_GPU_REPAIR_NO_DAMAGE,
+    DWM_GPU_REPAIR_EMPTY
+} DWM_GPU_REPAIR_REASON;
+
+#define DWM_GPU_REPAIR_PARTS 4
+
+/* The last Begin's repair: requested before blur captures grew it, and drawn. */
+typedef struct _DWM_GPU_REPAIR_INFO
+{
+    DWM_GPU_REPAIR_REASON Reason;
+    ULONG RequestedCount, RepairCount;
+    RECT Requested[DWM_GPU_REPAIR_PARTS], Repair[DWM_GPU_REPAIR_PARTS];
+    ULONGLONG CachedCaptures;
+} DWM_GPU_REPAIR_INFO;
+
+BOOL DwmGpuComposeRepairInfo(DWM_GPU_REPAIR_INFO *Info);
 BOOL DwmGpuComposeNeedsSurfacePixels(const struct _DWM_WIN *Window);
 
 /*
