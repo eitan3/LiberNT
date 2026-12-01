@@ -42,6 +42,7 @@
 #define SMBC_STATUS_NETWORK_UNREACHABLE        0xC000023C /* :826 */
 #define SMBC_STATUS_NO_MORE_FILES              0x80000006 /* :267 */
 #define SMBC_STATUS_NOTIFY_ENUM_DIR            0x0000010C /* STATUS_NOTIFY_ENUM_DIR: the caller enumerates again */
+#define SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT 0xC0000195 /* STATUS_NETWORK_CREDENTIAL_CONFLICT: ERROR_SESSION_CREDENTIAL_CONFLICT */
 #define SMBC_STATUS_FILE_CLOSED                 0xC0000128 /* :626 */
 #define SMBC_STATUS_LOGON_FAILURE               0xC000006D /* :392: no valid credentials (Win32 1326) */
 #define SMBC_STATUS_NETWORK_ACCESS_DENIED       0xC00000CA /* :528: guest refused by policy (Win32 65) */
@@ -141,6 +142,10 @@ VOID SmbcEngineRingWrite(VOID);
 struct smb2_context;
 /* libsmb2's smb2_command_cb, named here so the hook's line needs no libsmb2 header */
 typedef VOID (*SMBC_CRED_CALLBACK)(struct smb2_context *Ctx, int Status, PVOID CommandData, PVOID PrivateData);
+
+/* creds.c: TRUE when the store holds, for this upcall's logon session, an account other than the one
+ * the live session logged on with (the caller offered different credentials). */
+int SmbcCredsSessionConflict(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session);
 
 /* creds.c: CONNECT's hook. The lookup (stored record > the prompt > guest), the
  * policy, then the logon and its wait; Private is engine.c's SMBC_CB. Returns 0, or negative: an
