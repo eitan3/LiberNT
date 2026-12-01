@@ -37,7 +37,7 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
     SMB2_WRITE_PARAMS Write;
     PUCHAR Buffer;
     ULONGLONG Offset;
-    ULONG Remaining, Total = 0, Length, Count, Returned;
+    ULONG Remaining, Total = 0, Length, Count, Returned, MaxData;
     NTSTATUS status;
 
     Remaining = LowIo->ParamsFor.ReadWrite.ByteCount;
@@ -53,11 +53,21 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
         return STATUS_CONNECTION_DISCONNECTED;
     if (FileObject != NULL && BooleanFlagOn(FileObject->Flags, FO_WRITE_THROUGH))
         Write.Flags = SMB2_WRITE_FLAG_WRITE_THROUGH;
+    /* the record carries the open's server and share names ahead of the data (ops.c,
+     * MrxsmbBeginOpenUpcall), and the engine fetches records in one buffer of
+     * SMB2_RDR_MAX_RECORD (service.c): a chunk is what the data section has left */
+    MaxData = SMB2_RDR_MAX_DATA;
+    if (Request.Server != NULL)
+        MaxData -= Request.Server->Length;
+    if (Request.Share != NULL)
+        MaxData -= Request.Share->Length;
+    if (MaxData == 0 || MaxData > SMB2_RDR_MAX_DATA)
+        return STATUS_INVALID_PARAMETER;
 
-    /* one upcall per chunk of the data section (SMB2_RDR_MAX_DATA); a short chunk ends the write */
+    /* one upcall per chunk of the data section (MaxData); a short chunk ends the write */
     while (Remaining > 0)
     {
-        Length = Remaining > SMB2_RDR_MAX_DATA ? SMB2_RDR_MAX_DATA : Remaining;
+        Length = Remaining > MaxData ? MaxData : Remaining;
         Write.ByteOffset.QuadPart = Offset;
         Write.Length = Length;
         Write.Key = LowIo->ParamsFor.ReadWrite.Key;
@@ -91,4 +101,20 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
 
     RxContext->IoStatusBlock.Information = Total;
     return status;
+}
+
+/*
+ * MRxExtendForNonCache: a write past the allocation size (every first write into a new file)
+ * makes RxCommonWrite ask the mini-redirector for the allocation before the low I/O write
+ * (rdbss.c:4549); with the entry NULL the guarded call answers STATUS_NOT_IMPLEMENTED and the
+ * write fails before it reaches the server. There is no cache map to extend in an uncached
+ * redirector: the server extends the file when it takes the write, so the new size is the
+ * allocation RDBSS keeps in the FCB. The return is the NTSTATUS as the call-down's ULONG.
+ */
+ULONG NTAPI
+MrxsmbExtendForNonCache(PRX_CONTEXT RxContext, PLARGE_INTEGER NewFileSize, PLARGE_INTEGER NewAllocationSize)
+{
+    UNREFERENCED_PARAMETER(RxContext);
+    NewAllocationSize->QuadPart = NewFileSize->QuadPart;
+    return STATUS_SUCCESS;
 }

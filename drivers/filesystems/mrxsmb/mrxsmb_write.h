@@ -93,6 +93,7 @@ MrxsmbUpcallForOpen(SMB2_UPCALL_REQUEST *Request, PMRX_SRV_OPEN SrvOpen, ULONG O
 
 /* ops_write.c */
 NTSTATUS NTAPI MrxsmbWrite(PRX_CONTEXT RxContext);
+ULONG NTAPI MrxsmbExtendForNonCache(PRX_CONTEXT RxContext, PLARGE_INTEGER NewFileSize, PLARGE_INTEGER NewAllocationSize);
 
 /* ops_setinfo.c */
 NTSTATUS NTAPI MrxsmbSetFileInfo(PRX_CONTEXT RxContext);
