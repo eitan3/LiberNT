@@ -1171,3 +1171,7 @@ SmbcEngineLoadConfig(VOID)
 {
     return SmbcConfigLoad(&g_Config);
 }
+
+/* Integration hook (the write path): the one line engine_write.c and engine_setinfo.c need
+ * to reach this file's static helpers (engine_core.inc holds the wrappers) */
+#include "engine_core.inc"
