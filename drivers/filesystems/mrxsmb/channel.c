@@ -335,7 +335,7 @@ Smb2ChannelComplete(PSMB2_CHANNEL Channel, ULONGLONG Xid, NTSTATUS Status, ULONG
         Entry->Information = Information;
         Entry->DataLength = DataLength;
         /* a completion that reports a count but sends no data (the output is the entry's data section) */
-        if (Entry->DataCapacity != 0 && Information != DataLength)
+        if (Entry->DataCapacity != 0 && Information != 0 && Information != DataLength)
             DPRINT1("mrxsmb: completion xid %I64u opcode %lu: status %08lX, information %lu, data %lu (capacity %lu)\n",
                     Xid, Entry->Opcode, (ULONG)Status, Information, DataLength, Entry->DataCapacity);
         Entry->State = Smb2EntryCompleted;
