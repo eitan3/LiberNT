@@ -31,6 +31,8 @@
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
 
+C_ASSERT(FIELD_OFFSET(DWM_FRAME_HEADER, DamageRects) == 116 && sizeof(DWM_FRAME_HEADER) == 244);
+
 static BOOL g_frameStats;
 /* Requested statistics bypass the default debug filter, which drops DbgPrint output from user mode. */
 static void DwmLog(const char *s) { if (g_frameStats) DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", s); else OutputDebugStringA(s); }
@@ -5218,6 +5220,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             hdr->BlurRectArrayBase != DWM_BLURRECTARRAY_BASE ||
             hdr->Count > DWM_MAX_WINDOWS ||
             hdr->BlurRectCount > DWM_MAX_BLUR_RECTS ||
+            hdr->DamageRectCount > DWM_MAX_DAMAGE_RECTS ||
             hdr->ScreenW > MAXLONG || hdr->ScreenH > MAXLONG)
         {
             DwmLog("DWM: invalid frame metadata\n");
@@ -5324,7 +5327,8 @@ DwmComposeLoop(HANDLE hStopEvent)
             BOOL refreshBackdrop = forceFull || hdr->FullDamage;
             BOOL windowDamage = hdr->DmgR > hdr->DmgL && hdr->DmgB > hdr->DmgT;
             BOOL contentDamage = hdr->ContentR > hdr->ContentL && hdr->ContentB > hdr->ContentT;
-            RECT damageParts[4];
+            RECT damageParts[DWM_MAX_DAMAGE_RECTS + 3];
+            const RECTL windowBounds = {hdr->DmgL, hdr->DmgT, hdr->DmgR, hdr->DmgB};
             ULONG damagePartCount = 0, changedPartCount = 0;
 
             if (forceFull || hdr->FullDamage || (!windowDamage && !contentDamage && !pointerChanged && screenRead == 0))
@@ -5334,14 +5338,16 @@ DwmComposeLoop(HANDLE hStopEvent)
             else
             {
                 pl = g_W; pt = g_H; pr = 0; pb = 0;
-                if (windowDamage)
+                for (i = 0; windowDamage && i < max(hdr->DamageRectCount, 1u); ++i)
                 {
+                    const RECTL *Damage = hdr->DamageRectCount != 0 ? &hdr->DamageRects[i] : &windowBounds;
+
                     /* Window damage can move or reveal a shadow. */
                     DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
-                                   (LONGLONG)hdr->DmgL - g_originX - g_shadowMarginLeft,
-                                   (LONGLONG)hdr->DmgT - g_originY - g_shadowMarginTop,
-                                   (LONGLONG)hdr->DmgR - g_originX + g_shadowMarginRight,
-                                   (LONGLONG)hdr->DmgB - g_originY + g_shadowMarginBottom);
+                                   (LONGLONG)Damage->left - g_originX - g_shadowMarginLeft,
+                                   (LONGLONG)Damage->top - g_originY - g_shadowMarginTop,
+                                   (LONGLONG)Damage->right - g_originX + g_shadowMarginRight,
+                                   (LONGLONG)Damage->bottom - g_originY + g_shadowMarginBottom);
                 }
                 if (contentDamage)
                 {

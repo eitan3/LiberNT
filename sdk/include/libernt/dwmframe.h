@@ -22,8 +22,9 @@
  */
 #pragma once
 
-#define DWM_FRAME_MAGIC   0x364d5744u
+#define DWM_FRAME_MAGIC   0x374d5744u
 #define DWM_MAX_WINDOWS    256
+#define DWM_MAX_DAMAGE_RECTS 8
 #define DWM_MAX_SURFACES   512          /* every DWM_WIN SurfaceId is below */
 
 /* NtUserCallOneParam routine numbers of the DWM entry points (must match
@@ -601,6 +602,8 @@ typedef struct _DWM_FRAME_HEADER
     ULONG ScreenReadServed;   /* in : last request mirrored, 0 = none */
     ULONG ScreenReadRequest;  /* out: a screen read waits for a mirror */
     ULONG IdleRetryMs;
+    ULONG DamageRectCount;    /* out: 0 = the damage is DmgL..DmgB    */
+    RECTL DamageRects[DWM_MAX_DAMAGE_RECTS];
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200

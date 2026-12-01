@@ -14,6 +14,7 @@
 #include "composition.h"
 #include "dcomposition.h"
 #include <libernt/dwmframe.h>
+#include <libernt/dwmdamage.h>
 #include "captioncache.h"
 #if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
 #include "drivers/wddm/wddm_bridge.h"
@@ -101,6 +102,7 @@ typedef struct _COMPOSITION_GHOST
 
 C_ASSERT(DWM_MAX_SURFACES % 32 == 0);
 C_ASSERT(COMPOSITION_MAX_WINDOWS <= DWM_MAX_SURFACES);
+C_ASSERT(FIELD_OFFSET(DWM_FRAME_HEADER, DamageRects) == 116 && sizeof(DWM_FRAME_HEADER) == 244);
 
 #define COMPOSITION_ANIM_SCALE          65536
 #define COMPOSITION_ANIM_MINIMIZE_100NS (200LL * 10000LL)
@@ -116,8 +118,7 @@ static volatile LONG   g_CompositionFullDamage = FALSE;
 /* Position changes run under the exclusive USER lock, as does GETFRAME.
  * Retain the vacated and destination bounds until the compositor consumes
  * them; repainting only the new bounds leaves historical window copies. */
-static RECTL           g_CompositionPositionDamage;
-static BOOL            g_CompositionPositionDamageValid = FALSE;
+static DWM_DAMAGE_LIST g_CompositionPositionDamage;
 static DWM_WIN         g_DwmFrameWindows[DWM_MAX_WINDOWS];
 static ULONG           g_DwmFrameWindowCount;
 static COMPOSITION_GHOST g_Ghosts[COMPOSITION_MAX_GHOSTS];
@@ -843,18 +844,8 @@ IntCompositionAccumulatePositionDamage(_In_ const RECTL *Rect)
     if (Rect == NULL || Rect->left >= Rect->right || Rect->top >= Rect->bottom)
         return FALSE;
 
-    if (g_CompositionPositionDamageValid)
-    {
-        RECTL_bUnionRect(&g_CompositionPositionDamage,
-                         &g_CompositionPositionDamage,
-                         (PRECTL)Rect);
-    }
-    else
-    {
-        g_CompositionPositionDamage = *Rect;
-        g_CompositionPositionDamageValid = TRUE;
-    }
-
+    DwmDamageListAdd(&g_CompositionPositionDamage, Rect);
+    ASSERT(g_CompositionPositionDamage.Count != 0 && g_CompositionPositionDamage.Count <= DWM_MAX_DAMAGE_RECTS);
     return TRUE;
 }
 
@@ -2215,7 +2206,7 @@ IntCompositionStartTransition(_Inout_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd,
 static ULONG
 IntCompositionEvaluateTransition(_Inout_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd,
                                  _In_ LONGLONG Now, _Inout_ PDWM_WIN Frame,
-                                 _Inout_ PRECTL prcDamage)
+                                 _Inout_ PDWM_DAMAGE_LIST Damage)
 {
     LONGLONG Elapsed;
     ULONG Scale, Progress;
@@ -2232,8 +2223,8 @@ IntCompositionEvaluateTransition(_Inout_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd,
     {
         Entry->TransActive = FALSE;
         Entry->TransHold = Entry->TransToAlpha < 255;
-        RECTL_bUnionRect(prcDamage, prcDamage, &Entry->TransDamage);
-        RECTL_bUnionRect(prcDamage, prcDamage, (PRECTL)&Wnd->rcWindow);
+        DwmDamageListAdd(Damage, &Entry->TransDamage);
+        DwmDamageListAdd(Damage, (PRECTL)&Wnd->rcWindow);
         return Entry->TransToAlpha;
     }
 
@@ -2252,8 +2243,8 @@ IntCompositionEvaluateTransition(_Inout_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd,
     rcNow.top = y;
     rcNow.right = x + Frame->cx;
     rcNow.bottom = y + Frame->cy;
-    RECTL_bUnionRect(prcDamage, prcDamage, &Entry->TransDamage);
-    RECTL_bUnionRect(prcDamage, prcDamage, &rcNow);
+    DwmDamageListAdd(Damage, &Entry->TransDamage);
+    DwmDamageListAdd(Damage, &rcNow);
     Entry->TransDamage = rcNow;
     return (ULONG)((LONG)Entry->TransFromAlpha +
                    (LONG)(((LONGLONG)((LONG)Entry->TransToAlpha - (LONG)Entry->TransFromAlpha) *
@@ -3521,7 +3512,7 @@ IntCompositionExpireGhosts(_In_ LONGLONG Now)
 }
 
 static ULONG
-IntCompositionEmitGhosts(_In_ ULONG Count, _In_ LONGLONG Now, _Inout_ PRECTL Damage, _Inout_ PBOOL Running)
+IntCompositionEmitGhosts(_In_ ULONG Count, _In_ LONGLONG Now, _Inout_ PDWM_DAMAGE_LIST Damage, _Inout_ PBOOL Running)
 {
     const LONGLONG Duration = (LONGLONG)DWM_LIBER_ANIM_CLOSE_MS * 10000LL;
     ULONG Index;
@@ -3581,7 +3572,7 @@ IntCompositionEmitGhosts(_In_ ULONG Count, _In_ LONGLONG Now, _Inout_ PRECTL Dam
             SURFACE_ShareLockByPointer(Entry->Redirect.psurfFront);
             g_DwmFrameSurfaceRefs[g_DwmFrameSurfaceRefCount++] = Entry->Redirect.psurfFront;
         }
-        RECTL_bUnionRect(Damage, Damage, &Ghost->Rect);
+        DwmDamageListAdd(Damage, &Ghost->Rect);
         ++Count;
     }
     ASSERT(Count <= DWM_MAX_WINDOWS && g_DwmFrameSurfaceRefCount <= Count);
@@ -3613,8 +3604,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     BOOL ReadyDamage = FALSE;
     BOOL AnimRunning = FALSE;
     BOOL PositionDamageValid;
-    RECTL PositionDamage;
-    RECTL rcDmg = {0, 0, 0, 0};
+    DWM_DAMAGE_LIST Damage;
+    RECTL rcDmg;
     RECTL rcContent = {0, 0, 0, 0};
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -3747,12 +3738,9 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
      * after unlock and therefore cannot be lost by this frame. */
     dirty = InterlockedExchange(&g_CompositionDamaged, FALSE);
     fullDamage = InterlockedExchange(&g_CompositionFullDamage, FALSE);
-    PositionDamageValid = g_CompositionPositionDamageValid;
-    PositionDamage = g_CompositionPositionDamage;
-    g_CompositionPositionDamageValid = FALSE;
-
-    if (PositionDamageValid)
-        rcDmg = PositionDamage;
+    Damage = g_CompositionPositionDamage;
+    PositionDamageValid = Damage.Count != 0;
+    g_CompositionPositionDamage.Count = 0;
 
     for (i = 0; i < n && count < DWM_MAX_WINDOWS; i++)
     {
@@ -4103,7 +4091,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 g_DwmFrameWindows[count].AnimCx = rcAnim.right - rcAnim.left;
                 g_DwmFrameWindows[count].AnimCy = rcAnim.bottom - rcAnim.top;
             }
-            RECTL_bUnionRect(&rcDmg, &rcDmg, &rcAnimDamage);
+            DwmDamageListAdd(&Damage, &rcAnimDamage);
         }
         if (g_DwmFrameWindows[count].AnimFlags == 0 && Held && e->Redirect.FrontScaled)
         {
@@ -4179,7 +4167,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 AnimRunning = TRUE;
             TransAlpha = IntCompositionEvaluateTransition(e, w, now,
                                                           &g_DwmFrameWindows[count],
-                                                          &rcDmg);
+                                                          &Damage);
             if (TransAlpha < 255)
             {
                 g_DwmFrameWindows[count].Alpha =
@@ -4299,7 +4287,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 Bounds = e->Redirect.BaseDirtyRect;
                 RECTL_vOffsetRect(&Bounds, w->rcWindow.left, w->rcWindow.top);
             }
-            RECTL_bUnionRect(&rcDmg, &rcDmg, &Bounds);
+            DwmDamageListAdd(&Damage, &Bounds);
         }
         if (wasDamaged)
         {
@@ -4311,7 +4299,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     }
 
     IntCompositionUnlockDevice(ppdev);
-    count = IntCompositionEmitGhosts(count, now, &rcDmg, &AnimRunning);
+    count = IntCompositionEmitGhosts(count, now, &Damage, &AnimRunning);
     g_DwmFrameWindowCount = count;
 
     /* A deferred backing needs another compositor pass. Resource contention
@@ -4329,6 +4317,10 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                    AnimRunning) ? 1 : 0;
     Frame.IdleRetryMs = PaintDamageDeferred ? DWM_DEFERRED_RETRY_MS : 0;
     ASSERT(Frame.IdleRetryMs == 0 || InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) != FALSE);
+    ASSERT(Damage.Count <= DWM_MAX_DAMAGE_RECTS);
+    rcDmg = DwmDamageListBounds(&Damage);
+    Frame.DamageRectCount = DwmDamageListSendCount(&Damage);
+    RtlCopyMemory(Frame.DamageRects, Damage.Rects, Frame.DamageRectCount * sizeof(RECTL));
     Frame.DmgL = rcDmg.left;
     Frame.DmgT = rcDmg.top;
     Frame.DmgR = rcDmg.right;
@@ -6228,7 +6220,7 @@ IntCompositionSetEnabled(_In_ BOOL bEnable)
 
     if (bEnable)
     {
-        g_CompositionPositionDamageValid = FALSE;
+        g_CompositionPositionDamage.Count = 0;
         IntCompositionMarkDamage(TRUE);
     }
     else
@@ -6248,7 +6240,7 @@ IntCompositionSetEnabled(_In_ BOOL bEnable)
         }
         for (i = 0; i < COMPOSITION_MAX_GL; i++)
             g_GlWindows[i] = NULL;
-        g_CompositionPositionDamageValid = FALSE;
+        g_CompositionPositionDamage.Count = 0;
     }
 
     return STATUS_SUCCESS;
