@@ -1375,12 +1375,17 @@ SmbcCredsStart(VOID)
     SmbcCredsCommitPending();
 }
 
-/* the library's result of a refused logon: the NT status or the errno */
+/* the library's result of a refused logon: the NT status (ours or the library's) or the errno.
+ * The VM showed the library handing back a small errno with the NT status in its context, so the
+ * context is read too (the engine's mapping does the same) */
 static BOOL
-SmbcCredLogonRefused(int Status)
+SmbcCredLogonRefused(struct smb2_context *Ctx, int Status)
 {
+    ULONG Nt = Ctx != NULL ? (ULONG)smb2_get_nterror(Ctx) : 0;
+
     return Status == (int)(LONG)SMBC_STATUS_LOGON_FAILURE || Status == (int)(LONG)SMBC_STATUS_ACCESS_DENIED ||
-           Status == -EACCES || Status == -EPERM;
+           Status == -EACCES || Status == -EPERM || Nt == SMBC_STATUS_LOGON_FAILURE ||
+           Nt == SMBC_STATUS_ACCESS_DENIED;
 }
 
 static BOOL
@@ -1416,6 +1421,9 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     if (!SmbcCredUpcallServer(Upcall, Server, ARRAYSIZE(Server)) || !SmbcCredServerKey(Server, Key, sizeof(Key)))
         return (int)(LONG)SMBC_STATUS_INVALID_PARAMETER;
 
+    /* what the command line left pending since the last start is committed first, so `smbc --cred-add`
+     * followed by an access needs no restart (the VM proof showed the lookup missing it) */
+    SmbcCredsCommitPending();
     Found = SmbcCredsFind(Key, &Record, &Quarantined);
     SmbcPolicyLoad(Server, ConfigSign, &Policy);
     Policy.HaveCredentials = Found == 1;
@@ -1479,7 +1487,7 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
 
     Status = SmbcCredLogOn(Session, Utf8Server, &Record, Decision.UseCredentials, Decision.Sign, Callback,
                            Private, WaitMs);
-    Refused = SmbcCredLogonRefused(Status);
+    Refused = SmbcCredLogonRefused(Session->Ctx, Status);
     if (Status != 0)
     {
         /* only a record the store keeps is quarantined: the file account and an unremembered prompt are not */
@@ -1487,7 +1495,7 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
             SmbcCredsLogonFailed(&Record);
         _snprintf(g_LastReason, sizeof(g_LastReason) - 1, "%s%s%s%s", Refused ? "logon refused as " :
                   Status == -WSAETIMEDOUT ? "timed out" : "connect failed",
-                  Decision.UseCredentials ? "" : " (guest)", Decision.UseCredentials ? Record.User : "",
+                  Decision.UseCredentials ? " as " : " (guest)", Decision.UseCredentials ? Record.User : "",
                   Refused ? " (wrong password?)" : "");
         RtlZeroMemory(&Record, sizeof(Record));
         return Status;
@@ -1518,7 +1526,7 @@ SmbcCredsReconnect(PSMBC_SESSION Session, PCSTR Utf8Server, SMBC_CRED_CALLBACK C
 
     Record = Session->Cred;
     Status = SmbcCredLogOn(Session, Utf8Server, &Record, Session->HaveCred, Session->Sign, Callback, Private, WaitMs);
-    Refused = SmbcCredLogonRefused(Status);
+    Refused = SmbcCredLogonRefused(Session->Ctx, Status);
     if (Status == 0)
     {
         if (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION))
