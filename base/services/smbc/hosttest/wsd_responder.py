@@ -28,6 +28,7 @@ DISC = "http://schemas.xmlsoap.org/ws/2005/04/discovery"
 DEVPROF = "http://schemas.xmlsoap.org/ws/2006/02/devprof"
 PUB = "http://schemas.microsoft.com/windows/2006/08/wsdapi/publish"
 MEX = "http://schemas.xmlsoap.org/ws/2004/09/mex"
+XADDR_HOST = "127.0.0.1"   # the host as the client reaches it: 10.0.2.2 for a VM's user-mode network
 
 
 def local(tag):
@@ -67,6 +68,8 @@ def get_response(prefixes, relates_to, uid):
             % (s, wsa, MEX, wsa, wsa, relates_to, wsa, s, s, s, wsdp, wsdp, dev["friendly"], wsdp, wsdp,
                wsdp, wsdp, wsdp, wsdp, wsdp, DEVPROF, wsdp, wsa, wsa, uid, wsa, wsa, wsdp, pub, wsdp, pub,
                pub, dev["name"], pub, pub, dev["domain"], pub, pub, wsdp, wsdp, s, s))
+    body = body.replace("</%s:Types>" % wsdp,
+                        "</%s:Types><%s:XAddrs>http://%s:5357/%s</%s:XAddrs>" % (wsdp, wsdp, XADDR_HOST, uid, wsdp), 1)
     return envelope(prefixes, body)
 
 
@@ -124,6 +127,7 @@ class Metadata(BaseHTTPRequestHandler):
 def main():
     bind = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
     xaddr_host = sys.argv[2] if len(sys.argv) > 2 else ("127.0.0.1" if bind == "127.0.0.1" else "10.0.2.2")
+    globals()["XADDR_HOST"] = xaddr_host
     threading.Thread(target=udp_responder, args=(bind, xaddr_host), daemon=True).start()
     server = HTTPServer((bind, 5357), Metadata)
     print("wsd responder: http %s:5357" % bind, flush=True)
