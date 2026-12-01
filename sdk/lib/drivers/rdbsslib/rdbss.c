@@ -2988,14 +2988,102 @@ RxCommonFlushBuffers(
     return Status;
 }
 
+/*
+ * IRP_MJ_LOCK_CONTROL: a lock request is one LOWIO operation for the mini-redirector
+ * (MRxLowIOSubmit[SHAREDLOCK / EXCLUSIVELOCK / UNLOCK / UNLOCK_MULTIPLE]) built from
+ * the IRP's stack location, as the reads and the writes are. The server keeps the
+ * locks: nothing is recorded in the FCB, so the ranges a handle holds are the
+ * server's to release when the handle closes. The FCB is held across the request
+ * so that it does not race a write or another lock of the same file.
+ */
 NTSTATUS
 NTAPI
 RxCommonLockControl(
     PRX_CONTEXT Context,
     PIRP Irp)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PIO_STACK_LOCATION Stack;
+    PFCB Fcb;
+    PLOWIO_CONTEXT LowIoContext;
+    NTSTATUS Status;
+    BOOLEAN Locked, Exclusive;
+
+    PAGED_CODE();
+
+    ASSERT(Irp == Context->CurrentIrp);
+    Stack = Context->CurrentIrpSp;
+    Fcb = (PFCB)Context->pFcb;
+    DPRINT("RxCommonLockControl(%p) FCB: %p, %d\n", Context, Fcb, Stack->MinorFunction);
+
+    if (NodeType(Fcb) != RDBSS_NTC_STORAGE_TYPE_FILE)
+    {
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
+    Irp->IoStatus.Information = 0;
+
+    Status = RxAcquireExclusiveFcb(Context, Fcb);
+    if (Status == STATUS_LOCK_NOT_GRANTED)
+    {
+        return STATUS_PENDING;
+    }
+    else if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    Locked = TRUE;
+    LowIoContext = &Context->LowIoContext;
+    /* the FCB is this operation's resource: an operation the mini-redirector leaves
+     * pending is released by the completion, a finished one by the epilogue below */
+    LowIoContext->Resource = Fcb->Header.Resource;
+
+    _SEH2_TRY
+    {
+        Exclusive = BooleanFlagOn(Stack->Flags, SL_EXCLUSIVE_LOCK);
+
+        switch (Stack->MinorFunction)
+        {
+            case IRP_MN_LOCK:
+                RxInitializeLowIoContext(Context,
+                                         (Exclusive ? LOWIO_OP_EXCLUSIVELOCK : LOWIO_OP_SHAREDLOCK),
+                                         LowIoContext);
+                break;
+
+            case IRP_MN_UNLOCK_SINGLE:
+                RxInitializeLowIoContext(Context, LOWIO_OP_UNLOCK, LowIoContext);
+                break;
+
+            case IRP_MN_UNLOCK_ALL:
+                /* the ranges this file object holds: none are kept here (see above) */
+                Status = STATUS_SUCCESS;
+                _SEH2_LEAVE;
+
+            default:
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+                _SEH2_LEAVE;
+        }
+
+        LowIoContext->ParamsFor.Locks.Flags = (Exclusive ? LOWIO_LOCKSFLAG_EXCLUSIVELOCK : 0) |
+                                             (BooleanFlagOn(Stack->Flags, SL_FAIL_IMMEDIATELY) ? LOWIO_LOCKSFLAG_FAIL_IMMEDIATELY : 0);
+        LowIoContext->ParamsFor.Locks.ByteOffset = Stack->Parameters.LockControl.ByteOffset.QuadPart;
+        LowIoContext->ParamsFor.Locks.Length = Stack->Parameters.LockControl.Length->QuadPart;
+        LowIoContext->ParamsFor.Locks.Key = Stack->Parameters.LockControl.Key;
+
+        Status = RxLowIoLockControlShell(Context, Irp, Fcb);
+    }
+    _SEH2_FINALLY
+    {
+        if (Locked && Status != STATUS_PENDING)
+        {
+            LowIoContext->Resource = NULL;
+            RxReleaseFcb(Context, Fcb);
+        }
+    }
+    _SEH2_END;
+
+    DPRINT("RxCommonLockControl(%p), Status: %lx\n", Context, Status);
+    return Status;
 }
 
 NTSTATUS
@@ -7248,6 +7336,40 @@ RxLockOperationCompletion(
 }
 
 /*
+ * The completion of a lock operation: the mini-redirector's status is the IRP's. An
+ * operation it left pending (SYNCCALL clear) finds the FCB its submitter acquired
+ * (LowIoContext.Resource, RxCommonLockControl): release it for that thread.
+ */
+NTSTATUS
+NTAPI
+RxLowIoLockControlShellCompletion(
+    IN PRX_CONTEXT RxContext)
+{
+    PIRP Irp;
+    PLOWIO_CONTEXT LowIoContext;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = RxContext->IoStatusBlock.Status;
+    DPRINT("RxLowIoLockControlShellCompletion(%p), Status: %lx\n", RxContext, Status);
+
+    Irp = RxContext->CurrentIrp;
+    Irp->IoStatus.Information = 0;
+    Irp->IoStatus.Status = Status;
+
+    LowIoContext = &RxContext->LowIoContext;
+    if (!BooleanFlagOn(LowIoContext->Flags, LOWIO_CONTEXT_FLAG_SYNCCALL) &&
+        LowIoContext->Resource != NULL)
+    {
+        LowIoContext->Resource = NULL;
+        RxReleaseFcbForThread(RxContext, (PFCB)RxContext->pFcb, LowIoContext->ResourceThreadId);
+    }
+
+    return Status;
+}
+
+/*
  * @implemented
  */
 VOID
@@ -7369,14 +7491,19 @@ RxLowIoIoCtlShellCompletion(
     return Status;
 }
 
+/* Give a lock operation the mini-redirector's MRxLowIOSubmit entry of its kind; the
+ * LOWIO context (operation, range, key, flags) is the caller's to build */
 NTSTATUS
 RxLowIoLockControlShell(
     IN PRX_CONTEXT RxContext,
     IN PIRP Irp,
     IN PFCB Fcb)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PAGED_CODE();
+
+    DPRINT("RxLowIoLockControlShell(%p, %p)\n", RxContext, Irp);
+
+    return RxLowIoSubmit(RxContext, Irp, Fcb, RxLowIoLockControlShellCompletion);
 }
 
 /*
