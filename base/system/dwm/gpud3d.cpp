@@ -1981,11 +1981,6 @@ DwmD3dInitialize(LONG Width, LONG Height)
         DwmD3dShutdown();
         return FALSE;
     }
-    {
-        WCHAR LpThreads[16];
-        if (!GetEnvironmentVariableW(L"LP_NUM_THREADS", LpThreads, ARRAYSIZE(LpThreads)))
-            SetEnvironmentVariableW(L"LP_NUM_THREADS", L"0");
-    }
     if (!State.Runtime) State.Runtime = LoadLibraryW(L"d3d11.dll");
     if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
     if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
