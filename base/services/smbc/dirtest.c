@@ -9,6 +9,7 @@
  * One line per check; the exit code is the number of failed checks.
  */
 #include <windows.h>
+#include <winternl.h>
 #include <shellapi.h>
 #include <stdio.h>
 
@@ -141,6 +142,69 @@ LocalCopyCollision(VOID)
     DeleteFileW(Target);
 }
 
+static VOID
+FileIndex(PCWSTR Share)
+{
+    typedef NTSTATUS (NTAPI *NT_QUERY_DIRECTORY)(HANDLE, HANDLE, PVOID, PVOID, PVOID, PVOID, ULONG, ULONG, BOOLEAN,
+                                                 PUNICODE_STRING, BOOLEAN);
+    NT_QUERY_DIRECTORY QueryDirectory = (NT_QUERY_DIRECTORY)GetProcAddress(GetModuleHandleW(L"ntdll"), "NtQueryDirectoryFile");
+    WCHAR Path[MAX_PATH], Pattern[] = L"*";
+    UNICODE_STRING Name = {sizeof(Pattern) - sizeof(WCHAR), sizeof(Pattern), Pattern};
+    BY_HANDLE_FILE_INFORMATION A, B;
+    FILE_ID_BOTH_DIR_INFO *Entry;
+    IO_STATUS_BLOCK Iosb;
+    UCHAR Buffer[4096];
+    HANDLE First, Second, Dir;
+    ULONGLONG IndexA, IndexB, Listed = 0;
+    NTSTATUS Status;
+    ULONG Offset = 0;
+
+    _snwprintf(Path, ARRAYSIZE(Path) - 1, L"%s\\hello.txt", Share);
+    Path[ARRAYSIZE(Path) - 1] = 0;
+    First = CreateFileW(Path, FILE_READ_ATTRIBUTES, 7, NULL, OPEN_EXISTING, 0, NULL);
+    Second = CreateFileW(Path, FILE_READ_ATTRIBUTES, 7, NULL, OPEN_EXISTING, 0, NULL);
+    Check(First != INVALID_HANDLE_VALUE && Second != INVALID_HANDLE_VALUE, "index: hello.txt opens twice", GetLastError());
+    if (First == INVALID_HANDLE_VALUE || Second == INVALID_HANDLE_VALUE)
+        return;
+    ZeroMemory(&A, sizeof(A));
+    ZeroMemory(&B, sizeof(B));
+    GetFileInformationByHandle(First, &A);
+    GetFileInformationByHandle(Second, &B);
+    IndexA = ((ULONGLONG)A.nFileIndexHigh << 32) | A.nFileIndexLow;
+    IndexB = ((ULONGLONG)B.nFileIndexHigh << 32) | B.nFileIndexLow;
+    printf("     index: hello.txt %08lX%08lX, second open %08lX%08lX\n", A.nFileIndexHigh, A.nFileIndexLow,
+           B.nFileIndexHigh, B.nFileIndexLow);
+    CloseHandle(First);
+    CloseHandle(Second);
+    Check(IndexA != 0, "index: not zero", 0);
+    Check(IndexA == IndexB, "index: two opens agree", 0);
+    _snwprintf(Path, ARRAYSIZE(Path) - 1, L"%s\\", Share);
+    Path[ARRAYSIZE(Path) - 1] = 0;
+    Dir = CreateFileW(Path, FILE_LIST_DIRECTORY | SYNCHRONIZE, 7, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    Check(Dir != INVALID_HANDLE_VALUE, "index: the share root opens", GetLastError());
+    if (Dir == INVALID_HANDLE_VALUE || QueryDirectory == NULL)
+        return;
+    ZeroMemory(Buffer, sizeof(Buffer));
+    Status = QueryDirectory(Dir, NULL, NULL, NULL, &Iosb, Buffer, sizeof(Buffer), 37 /* FileIdBothDirectoryInformation */,
+                                  FALSE, &Name, FALSE);
+    if (Status == STATUS_PENDING)
+        WaitForSingleObject(Dir, INFINITE);
+    for (Offset = 0; Offset + sizeof(FILE_ID_BOTH_DIR_INFO) <= sizeof(Buffer); Offset += Entry->NextEntryOffset)
+    {
+        Entry = (FILE_ID_BOTH_DIR_INFO *)(Buffer + Offset);
+        if (Entry->FileNameLength == 18 && _wcsnicmp(Entry->FileName, L"hello.txt", 9) == 0)
+        {
+            Listed = (ULONGLONG)Entry->FileId.QuadPart;
+            break;
+        }
+        if (Entry->NextEntryOffset == 0)
+            break;
+    }
+    CloseHandle(Dir);
+    printf("     index: the listing says %08lX%08lX\n", (ULONG)(Listed >> 32), (ULONG)Listed);
+    Check(Listed != 0 && Listed == IndexA, "index: the handle's index is the listing's", 0);
+}
+
 typedef struct _NOTIFY_THREAD {
     HANDLE Directory;
     UCHAR Buffer[4096];
@@ -203,6 +267,15 @@ ChangeNotify(PCWSTR Share)
             DeleteFileW(File);
         printf("     notify case %s: wait %lu, result %d, %lu bytes, error %lu, %I64u ms\n",
                Case == 0 ? "with a change" : "without a change", Wait, T.Result, T.Returned, T.Error, Elapsed);
+        if (T.Returned >= sizeof(FILE_NOTIFY_INFORMATION))
+        {
+            FILE_NOTIFY_INFORMATION *Info = (FILE_NOTIFY_INFORMATION *)T.Buffer;
+
+            printf("     notify first entry: action %lu, name %.*ls\n", Info->Action,
+                   (int)(Info->FileNameLength / sizeof(WCHAR)), Info->FileName);
+        }
+        else
+            printf("     notify: no entry (%lu bytes)\n", T.Returned);
         Check(Wait == WAIT_OBJECT_0, Case == 0 ? "notify: a change ends the wait" : "notify: no change ends the wait",
               GetLastError());
         Check(Wait == WAIT_OBJECT_0 && Elapsed < 5000, "notify: the wait ends within 5 s", GetLastError());
@@ -255,8 +328,9 @@ int main(int argc, char **argv)
     Check(!RemoveDirectoryW(Path) && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND),
           "RemoveDirectoryW of a missing directory fails with 2 or 3", GetLastError());
     WritePastEnd(Share);
-    ChangeNotify(Share);
+    FileIndex(Share);
     LocalCopyCollision();
+    ChangeNotify(Share);
     printf("smbc-dirtest: %d failure(s)\n", Failures);
     return Failures;
 }
