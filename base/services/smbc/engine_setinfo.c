@@ -22,6 +22,17 @@
 /* FILE_RENAME_INFORMATION on the wire: ReplaceIfExists(1) Reserved(7) RootDirectory(8) FileNameLength(4) */
 #define SMBC_RENAME_FIXED             20
 
+/*
+ * The FILE_INFORMATION_CLASS values the driver sends (the NT enum, which the PSDK of a user-mode
+ * program does not define; the Win32 FILE_INFO_BY_HANDLE_CLASS numbers are different): the SMB2
+ * InfoClass of SMB2_FILE_*_INFORMATION is the same number, so it is forwarded as it came.
+ */
+#define SMBC_FILE_BASIC_INFORMATION        4
+#define SMBC_FILE_RENAME_INFORMATION      10
+#define SMBC_FILE_DISPOSITION_INFORMATION 13
+#define SMBC_FILE_ALLOCATION_INFORMATION  19
+#define SMBC_FILE_END_OF_FILE_INFORMATION 20
+
 static NTSTATUS
 SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params)
 {
@@ -39,7 +50,7 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     Input = (PUCHAR)Upcall + Upcall->Data.Offset;
     InputLength = Upcall->Data.Length;
 
-    if (Params->FileInformationClass == FileRenameInfo)
+    if (Params->FileInformationClass == SMBC_FILE_RENAME_INFORMATION)
     {
         /* the name relative to the share, as the driver reduced it, terminated */
         WCHAR *Name;
@@ -72,14 +83,14 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
         /* the NT buffer is the wire buffer: the class says how long it must be */
         switch (Params->FileInformationClass)
         {
-        case FileBasicInfo:
+        case SMBC_FILE_BASIC_INFORMATION:
             Expected = 40;
             break;
-        case FileDispositionInfo:
+        case SMBC_FILE_DISPOSITION_INFORMATION:
             Expected = 1;
             break;
-        case FileAllocationInfo:
-        case FileEndOfFileInfo:
+        case SMBC_FILE_ALLOCATION_INFORMATION:
+        case SMBC_FILE_END_OF_FILE_INFORMATION:
             Expected = 8;
             break;
         default:
