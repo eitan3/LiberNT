@@ -102,3 +102,18 @@ DwmGpuClientGeometry(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Owner
     Client->Height = (LONG)(Bottom - Top);
     return TRUE;
 }
+
+/* The bounds a GDI publication changed after the one retained as Previous,
+ * or FALSE when the whole surface has to be taken. */
+static inline BOOL
+DwmGpuBaseDirty(const DWM_WIN *Window, ULONGLONG Previous, LONG Width, LONG Height, RECT *Dirty)
+{
+    const RECTL *Bounds = &Window->BaseDirtyRect;
+
+    if (Previous == 0 || Previous != Window->BasePreviousUpdateId ||
+        Bounds->left < 0 || Bounds->top < 0 || Bounds->right > Width || Bounds->bottom > Height ||
+        Bounds->left >= Bounds->right || Bounds->top >= Bounds->bottom)
+        return FALSE;
+    SetRect(Dirty, Bounds->left, Bounds->top, Bounds->right, Bounds->bottom);
+    return TRUE;
+}

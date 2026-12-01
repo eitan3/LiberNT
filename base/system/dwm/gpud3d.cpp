@@ -1483,8 +1483,16 @@ Texture *Import(const DWM_WIN *Window, BOOL Client)
     if (Slot->UpdateId != Window->BaseUpdateId)
     {
         /* Keep unchanged GDI publications in a GPU-owned texture. */
+        RECT Dirty;
         UnbindTextures();
-        State.Context->CopyResource(Slot->Image.Resource, Slot->SharedSource);
+        if (DwmGpuBaseDirty(Window, Slot->UpdateId, (LONG)Width, (LONG)Height, &Dirty))
+        {
+            D3D11_BOX Box = {(UINT)Dirty.left, (UINT)Dirty.top, 0, (UINT)Dirty.right, (UINT)Dirty.bottom, 1};
+            State.Context->CopySubresourceRegion(Slot->Image.Resource, 0, Box.left, Box.top, 0,
+                                                 Slot->SharedSource, 0, &Box);
+        }
+        else
+            State.Context->CopyResource(Slot->Image.Resource, Slot->SharedSource);
         State.WorkPending = TRUE;
         if (!Result(State.Device->GetDeviceRemovedReason(), "GDI texture snapshot"))
             return NULL;

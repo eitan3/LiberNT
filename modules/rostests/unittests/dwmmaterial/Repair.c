@@ -158,8 +158,32 @@ static void TestRepairAdd(void)
     ok_set1(Set, 0, 0, 110, 10);
 }
 
+static void TestBaseDirty(void)
+{
+    DWM_WIN Window;
+    RECT Dirty;
+
+    ZeroMemory(&Window, sizeof(Window));
+    Window.BaseUpdateId = 12;
+    Window.BasePreviousUpdateId = 11;
+    SetRect((RECT *)&Window.BaseDirtyRect, 15, 54, 16, 69);
+    ok(DwmGpuBaseDirty(&Window, 11, 960, 522, &Dirty), "A caret update was not partial\n");
+    ok(Dirty.left == 15 && Dirty.top == 54 && Dirty.right == 16 && Dirty.bottom == 69,
+       "Dirty is %ld,%ld,%ld,%ld\n", Dirty.left, Dirty.top, Dirty.right, Dirty.bottom);
+    ok(!DwmGpuBaseDirty(&Window, 10, 960, 522, &Dirty), "A skipped publication was partial\n");
+    ok(!DwmGpuBaseDirty(&Window, 0, 960, 522, &Dirty), "A first publication was partial\n");
+    Window.BasePreviousUpdateId = 0;
+    ok(!DwmGpuBaseDirty(&Window, 0, 960, 522, &Dirty), "A publication without history was partial\n");
+    Window.BasePreviousUpdateId = 11;
+    SetRect((RECT *)&Window.BaseDirtyRect, 950, 0, 961, 10);
+    ok(!DwmGpuBaseDirty(&Window, 11, 960, 522, &Dirty), "Dirty bounds outside the surface were used\n");
+    SetRect((RECT *)&Window.BaseDirtyRect, 10, 10, 10, 20);
+    ok(!DwmGpuBaseDirty(&Window, 11, 960, 522, &Dirty), "Empty dirty bounds were used\n");
+}
+
 START_TEST(Repair)
 {
+    TestBaseDirty();
     TestSingleGlass();
     TestStack();
     TestExplicitBlur();
