@@ -13,6 +13,7 @@ list(APPEND SOURCE
     servers.h
     creds.c
     policy.c
+    index.c
     power.c
     link.c
     readahead.c
