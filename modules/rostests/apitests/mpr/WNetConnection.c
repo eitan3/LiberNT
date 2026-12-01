@@ -96,6 +96,7 @@ START_TEST(WNetConnection)
     WCHAR Drive;
     BOOL Mapped;
 
+    UserName[0] = 0;
     if (!UncHaveShare(Root, _countof(Root)))
         return;
 
@@ -114,7 +115,6 @@ START_TEST(WNetConnection)
     /* lane C / round 4: a wrong password for a known account is ERROR_LOGON_FAILURE (1326). This runs
      * FIRST: the engine keeps one session per (server, logon session), and with a live session a second
      * set of credentials is ERROR_SESSION_CREDENTIAL_CONFLICT (1219) instead (checked below) */
-    UserName[0] = 0;
     Size = GetEnvironmentVariableW(UNC_USER_ENV, Buffer, _countof(Buffer));
     if (Size == 0 || Size >= _countof(Buffer))
     {
