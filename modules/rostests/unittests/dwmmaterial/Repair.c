@@ -132,12 +132,15 @@ static void TestExplicitBlur(void)
 static void TestRepairAdd(void)
 {
     DWM_GPU_REPAIR_SET Set = {0};
-    RECT Rects[5] = {{0, 0, 10, 10}, {100, 0, 110, 10}, {200, 0, 210, 10}, {300, 0, 310, 10}, {0, 20, 10, 30}};
+    RECT Rects[DWM_GPU_REPAIR_PARTS + 1];
     ULONG Index;
 
+    for (Index = 0; Index < DWM_GPU_REPAIR_PARTS; ++Index)
+        SetRect(&Rects[Index], (LONG)Index * 100, 0, (LONG)Index * 100 + 10, 10);
+    SetRect(&Rects[DWM_GPU_REPAIR_PARTS], 0, 20, 10, 30);
     for (Index = 0; Index < ARRAYSIZE(Rects); ++Index)
         DwmGpuRepairAdd(&Set, Rects[Index]);
-    ok(Set.Count == 4, "Repair is %lu parts\n", Set.Count);
+    ok(Set.Count == DWM_GPU_REPAIR_PARTS,"Repair is %lu parts\n", Set.Count);
     for (Index = 0; Index < Set.Count; ++Index)
     {
         if (Set.Parts[Index].left == 0)

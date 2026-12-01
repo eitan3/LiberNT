@@ -90,7 +90,7 @@ typedef enum _DWM_GPU_REPAIR_REASON
     DWM_GPU_REPAIR_EMPTY
 } DWM_GPU_REPAIR_REASON;
 
-#define DWM_GPU_REPAIR_PARTS 4
+#define DWM_GPU_REPAIR_PARTS 8
 
 /* The last Begin's repair: requested before blur captures grew it, and drawn. */
 typedef struct _DWM_GPU_REPAIR_INFO
