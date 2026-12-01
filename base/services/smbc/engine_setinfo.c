@@ -212,6 +212,35 @@ SmbcEngineFlush(PSMB2_UPCALL_HEADER Upcall)
     return Status;
 }
 
+/* The library frees the reply with its PDU as soon as the callback returns (the service loop
+ * frees the PDU after the callback, socket.c), so the server's list is copied into the driver's
+ * output buffer inside the callback and never read from the cookie's Data after the wait: the
+ * read path's copy-inside-callback rule (design section 27.1). */
+typedef struct _SMBC_NOTIFY_CB {
+    SMBC_CORE_CB Core;
+    PUCHAR Buffer;
+    ULONG Capacity;
+    ULONG Returned;
+} SMBC_NOTIFY_CB, *PSMBC_NOTIFY_CB;
+
+static void
+SmbcNotifyCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData)
+{
+    PSMBC_NOTIFY_CB Ncb = PrivateData;
+    struct smb2_change_notify_reply *Reply = CommandData;
+
+    UNREFERENCED_PARAMETER(Ctx);
+    Ncb->Core.Status = Status;
+    Ncb->Core.Data = NULL;
+    Ncb->Returned = 0;
+    if (Reply != NULL && Reply->output != NULL && Reply->output_buffer_length <= Ncb->Capacity)
+    {
+        Ncb->Returned = Reply->output_buffer_length;
+        memcpy(Ncb->Buffer, Reply->output, Ncb->Returned);
+    }
+    Ncb->Core.Done = 1;
+}
+
 /* the server's FILE_NOTIFY_INFORMATION list lands in the driver's output buffer */
 static NTSTATUS
 SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, PUCHAR Buffer,
@@ -220,9 +249,8 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     PSMBC_OPEN Open = SmbcCoreOpenById(Upcall->Handle);
     PSMBC_SESSION Session = SmbcCoreSessionById(Upcall->Session);
     struct smb2_change_notify_request Request;
-    struct smb2_change_notify_reply *Reply;
     struct smb2_pdu *Pdu;
-    SMBC_CORE_CB Cb;
+    SMBC_NOTIFY_CB Ncb;
     NTSTATUS Status;
 
     *Returned = 0;
@@ -233,12 +261,14 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     Request.output_buffer_length = Capacity;
     Request.completion_filter = Params->CompletionFilter;
     memcpy(Request.file_id, Open->FileId, 16);
-    RtlZeroMemory(&Cb, sizeof(Cb));
+    RtlZeroMemory(&Ncb, sizeof(Ncb));
+    Ncb.Buffer = Buffer;
+    Ncb.Capacity = Capacity;
     EnterCriticalSection(&Session->Lock);
     if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
     {
-        Pdu = smb2_cmd_change_notify_async(Session->Ctx, &Request, SmbcCoreCallback, &Cb);
-        Status = SmbcCoreCommand(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
+        Pdu = smb2_cmd_change_notify_async(Session->Ctx, &Request, SmbcNotifyCallback, &Ncb);
+        Status = SmbcCoreCommand(Session, Pdu, &Ncb.Core, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
     }
     else
         Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
@@ -248,12 +278,7 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
         SmbcLog("smbc: NOTIFY handle %I64u filter %lu -> %08lX\n", Upcall->Handle, Params->CompletionFilter, (ULONG)Status);
         return Status;
     }
-    Reply = Cb.Data;
-    if (Reply != NULL && Reply->output != NULL && Reply->output_buffer_length <= Capacity)
-    {
-        *Returned = Reply->output_buffer_length;
-        memcpy(Buffer, Reply->output, *Returned);
-    }
+    *Returned = Ncb.Returned;
     SmbcLog("smbc: NOTIFY handle %I64u filter %lu -> %lu bytes\n", Upcall->Handle, Params->CompletionFilter, *Returned);
     return SMBC_STATUS_SUCCESS;
 }
