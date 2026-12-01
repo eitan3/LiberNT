@@ -8662,6 +8662,36 @@ RxQueryNameInfo(
     }
 #endif
 
+    /* The name is the path below the share: the \server\share prefix and the
+     * separator that follows it are not part of it (a file in the share's root
+     * reports its leaf); the share's root itself stays "\" */
+    {
+        PUNICODE_STRING Share = &((PNET_ROOT)Fcb->pNetRoot)->PrefixEntry.Prefix;
+        UNICODE_STRING Given;
+        ULONG Skip;
+
+        Given.Buffer = &NameInfo->FileName[0];
+        Given.Length = Given.MaximumLength = (USHORT)min(NameInfo->FileNameLength, Share->Length);
+        if (Share->Length != 0 && NameInfo->FileNameLength >= Share->Length &&
+            RtlEqualUnicodeString(&Given, Share, TRUE))
+        {
+            Skip = Share->Length;
+            if (NameInfo->FileNameLength > Skip + sizeof(WCHAR) &&
+                NameInfo->FileName[Skip / sizeof(WCHAR)] == L'\\')
+            {
+                Skip += sizeof(WCHAR);
+            }
+
+            if (NameInfo->FileNameLength > Skip)
+            {
+                RtlMoveMemory(&NameInfo->FileName[0], &NameInfo->FileName[Skip / sizeof(WCHAR)],
+                              NameInfo->FileNameLength - Skip);
+                NameInfo->FileNameLength -= Skip;
+                RxContext->Info.LengthRemaining += Skip;
+            }
+        }
+    }
+
     /* All correct */
     return STATUS_SUCCESS;
 }
