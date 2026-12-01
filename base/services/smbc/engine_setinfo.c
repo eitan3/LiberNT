@@ -280,6 +280,26 @@ SmbcNotifyCallback(struct smb2_context *Ctx, int Status, void *CommandData, void
         free(Ncb);   /* the wait is over: nobody reads this */
 }
 
+/* the context ticked once, under the lock (the caller holds it): what is queued goes to the socket
+ * now, and a reply already waiting is serviced as any other tick would */
+static VOID
+SmbcNotifyFlush(PSMBC_SESSION Session)
+{
+    const t_socket *Sockets;
+    WSAPOLLFD PollFd;
+    size_t Count = 0;
+    int Fallback = -1;
+
+    Sockets = smb2_get_fds(Session->Ctx, &Count, &Fallback);
+    if (Count == 0)
+        return;
+    PollFd.fd = Sockets[0];
+    PollFd.events = (short)smb2_which_events(Session->Ctx);
+    PollFd.revents = 0;
+    if (WSAPoll(&PollFd, 1, 0) != SOCKET_ERROR)
+        smb2_service_fd(Session->Ctx, PollFd.fd, PollFd.revents);
+}
+
 /* the server's FILE_NOTIFY_INFORMATION list lands in the driver's output buffer */
 static NTSTATUS
 SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, PUCHAR Buffer,
@@ -292,6 +312,7 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     PSMBC_NOTIFY_CB Ncb;
     NTSTATUS Status;
     int LibStatus;
+    uint64_t MessageId = 0;
 
     *Returned = 0;
     if (Open == NULL || Session == NULL)
@@ -312,7 +333,15 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     {
         Pdu = smb2_cmd_change_notify_async(Session->Ctx, &Request, SmbcNotifyCallback, Ncb);
         if (Pdu != NULL)
+        {
             smb2_queue_pdu(Session->Ctx, Pdu);
+            MessageId = smb2_get_pdu_message_id(Session->Ctx, Pdu);   /* assigned at the queue */
+            /* on the wire before the session's next upcall: the server must hold the watch before a
+             * create in the watched directory, issued in the same millisecond, reaches it */
+            SmbcNotifyFlush(Session);
+            SmbcLog("smbc: NOTIFY handle %I64u filter %lu: watch %I64u on the wire\n", Upcall->Handle,
+                    Params->CompletionFilter, MessageId);
+        }
     }
     else
         Pdu = NULL;
