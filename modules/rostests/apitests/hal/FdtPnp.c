@@ -14,7 +14,6 @@
 #include <libernt/fdtlib.h>
 
 #define UNIT_TEST
-#define NTHALAPI
 
 typedef enum _BUS_QUERY_ID_TYPE
 {
@@ -37,6 +36,7 @@ typedef struct _INTERFACE
     PVOID InterfaceDereference;
 } INTERFACE, *PINTERFACE;
 
+#define NTHALAPI
 #define PagedPool 1
 #define PLUGPLAY_REGKEY_DEVICE 1
 

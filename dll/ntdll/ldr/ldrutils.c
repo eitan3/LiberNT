@@ -1238,6 +1238,23 @@ SkipCheck:
         Status = STATUS_SUCCESS;
     }
 
+    if (sizeof(PVOID) == sizeof(ULONG64) &&
+        !DataImage &&
+        NtHeaders->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
+    {
+        ULONG CorSize;
+        PIMAGE_COR20_HEADER CorHeader;
+
+        CorHeader = RtlImageDirectoryEntryToData(ViewBase, TRUE, IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR, &CorSize);
+        if (CorHeader && CorSize >= sizeof(*CorHeader) &&
+            CorHeader->cb >= sizeof(*CorHeader) &&
+            (CorHeader->Flags & (COMIMAGE_FLAGS_ILONLY | COMIMAGE_FLAGS_32BITREQUIRED | COMIMAGE_FLAGS_NATIVE_ENTRYPOINT)) == COMIMAGE_FLAGS_ILONLY)
+        {
+            DataImage = TRUE;
+            Status = STATUS_SUCCESS;
+        }
+    }
+
 #ifdef _WIN64
     if (!DataImage && NtHeaders->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
 #else

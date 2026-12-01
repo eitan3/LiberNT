@@ -1740,12 +1740,24 @@ DoGenericAction(
     IN OUT PWLSESSION Session,
     IN DWORD wlxAction)
 {
+    DWORD dwSignIn;
+
     switch (wlxAction)
     {
         case WLX_SAS_ACTION_LOGON: /* 0x01 */
             if (Session->LogonState == STATE_LOGGED_OFF_SAS)
             {
-                if (!HandleLogon(Session))
+                dwSignIn = HandOverConsoleSignIn(Session);
+                if (dwSignIn == ERROR_SUCCESS || dwSignIn == ERROR_CANCELLED)
+                {
+                    CloseHandle(Session->UserToken);
+                    Session->UserToken = NULL;
+                    Session->LogonState = STATE_LOGGED_OFF;
+                    if (dwSignIn == ERROR_SUCCESS)
+                        EndConsoleSession();
+                    Session->Gina.Functions.WlxDisplaySASNotice(Session->Gina.Context);
+                }
+                else if (!HandleLogon(Session))
                 {
                     Session->LogonState = STATE_LOGGED_OFF;
                     HandleRemoteLogonDone(Session);
@@ -2169,6 +2181,17 @@ SASWindowProc(
         {
             return HandleRemoteConsoleMessage(Session, (struct _REMOTE_CONSOLE_MESSAGE *)lParam);
         }
+        case WLX_WM_REMOTE_END:
+        {
+            if (Session->LogonState == STATE_LOGGED_OFF)
+                EndConsoleSession();
+            return TRUE;
+        }
+        case WLX_WM_REMOTE_CONTENTION:
+        {
+            ResolveRemoteContention(Session);
+            return TRUE;
+        }
         case WLX_WM_REMOTE_LOCKED:
         {
             if (Session->LogonState == STATE_LOCKED)
@@ -2179,11 +2202,6 @@ SASWindowProc(
         {
             switch(wParam)
             {
-                case LN_CONSOLE_KEY:
-                {
-                    HandleConsoleKey(Session, LOWORD(lParam), HIWORD(lParam));
-                    break;
-                }
                 case LN_MESSAGE_BEEP:
                 {
                     return HandleMessageBeep(Session, lParam);
@@ -2322,10 +2340,6 @@ SASWindowProc(
                 {
                     RestartDesktopCompositor(Session);
                 }
-            }
-            else if (wParam == CONSOLE_CLOCK_TIMER)
-            {
-                HandleConsoleClock(Session);
             }
             break;
         }
