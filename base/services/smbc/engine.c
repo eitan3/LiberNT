@@ -18,6 +18,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <winternl.h> /* FILE_OPENED and the other create actions */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -245,6 +246,8 @@ SmbcOpenAlloc(PSMBC_SESSION Session, const UCHAR *FileId, UINT32 TreeId, BOOL Is
             Open->TreeId = TreeId;
             memcpy(Open->FileId, FileId, 16);
             Open->IsDirectory = IsDirectory;
+            Open->DirQueue = NULL;
+            Open->DirQueueLength = 0;
             break;
         }
     LeaveCriticalSection(&g_OpensLock);
@@ -291,6 +294,11 @@ typedef struct _SMBC_CB {
     int Done;
     int Status;
     void *Data;
+    PVOID Copy;        /* the callback copies the reply here: the library frees it when the callback returns */
+    ULONG CopySize;
+    PUCHAR CopyBuffer; /* and, for QUERY_DIRECTORY, the reply's buffer */
+    ULONG CopyBufferCapacity;
+    ULONG CopyBufferLength;
 } SMBC_CB, *PSMBC_CB;
 
 static void
@@ -301,6 +309,25 @@ SmbcLibCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *P
     UNREFERENCED_PARAMETER(Ctx);
     Cb->Status = Status;
     Cb->Data = CommandData;
+    /* the reply (a PDU payload, libsmb2.c: smb2_free_pdu after the callback) is read after the
+     * wait, so it is taken here while it is valid; a reply that points into the payload
+     * (QUERY_DIRECTORY) has its data copied as well */
+    if (Cb->Copy != NULL && CommandData != NULL)
+    {
+        memcpy(Cb->Copy, CommandData, Cb->CopySize);
+        if (Cb->CopyBuffer != NULL)
+        {
+            struct smb2_query_directory_reply *Reply = CommandData;
+
+            Cb->CopyBufferLength = Reply->output_buffer_length;
+            if (Cb->CopyBufferLength > Cb->CopyBufferCapacity)
+                Cb->CopyBufferLength = Cb->CopyBufferCapacity;
+            if (Reply->output_buffer != NULL && Cb->CopyBufferLength != 0)
+                memcpy(Cb->CopyBuffer, Reply->output_buffer, Cb->CopyBufferLength);
+            else
+                Cb->CopyBufferLength = 0;
+        }
+    }
     Cb->Done = 1;
 }
 
@@ -635,6 +662,36 @@ SmbcConnectTree(PSMBC_SESSION Session, PCWSTR Share, PUINT32 TreeId)
 
 /* ---- CREATE (design section 16) ------------------------------------------------------------------ */
 
+/* The create reply's CreateAction (MS-SMB2 2.2.14) carries the NT values: FILE_SUPERSEDED,
+ * FILE_OPENED, FILE_CREATED, FILE_OVERWRITTEN; anything else is not a decoded value */
+static ULONG
+SmbcNtCreateAction(ULONG Action)
+{
+    switch (Action)
+    {
+    case FILE_SUPERSEDED:
+    case FILE_OPENED:
+    case FILE_CREATED:
+    case FILE_OVERWRITTEN:
+        return Action;
+    default:
+        return FILE_OPENED;
+    }
+}
+
+static const char *
+SmbcCreateActionName(ULONG Action)
+{
+    switch (Action)
+    {
+    case FILE_SUPERSEDED: return "FILE_SUPERSEDED";
+    case FILE_OPENED: return "FILE_OPENED";
+    case FILE_CREATED: return "FILE_CREATED";
+    case FILE_OVERWRITTEN: return "FILE_OVERWRITTEN";
+    default: return "?";
+    }
+}
+
 NTSTATUS
 SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
                  PSMB2_CREATE_RESULT Result)
@@ -644,7 +701,7 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
     PSMBC_SESSION Session;
     PSMBC_OPEN Open;
     struct smb2_create_request Request;
-    struct smb2_create_reply *Reply;
+    struct smb2_create_reply ReplyStorage, *Reply;
     struct smb2_pdu *Pdu;
     SMBC_CB Cb;
     NTSTATUS Status;
@@ -682,6 +739,8 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
     Request.create_options = Params->CreateOptions;
     Request.name = Utf8;
     RtlZeroMemory(&Cb, sizeof(Cb));
+    Cb.Copy = &ReplyStorage;
+    Cb.CopySize = sizeof(ReplyStorage);
     Pdu = smb2_cmd_create_async(Session->Ctx, &Request, SmbcLibCallback, &Cb);
     Status = SmbcLibCommand(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
     if (Status != SMBC_STATUS_SUCCESS)
@@ -691,7 +750,7 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
                 smb2_get_error(Session->Ctx));
         goto out;
     }
-    Reply = Cb.Data;
+    Reply = &ReplyStorage;
     IsDirectory = (Reply->file_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
                   (Params->CreateOptions & FILE_DIRECTORY_FILE) != 0;
     Open = SmbcOpenAlloc(Session, Reply->file_id, TreeId, IsDirectory);
@@ -702,7 +761,7 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
     }
     Result->Session = Session->Id;
     Result->Handle = Open->Id;
-    Result->CreateAction = Reply->create_action;
+    Result->CreateAction = SmbcNtCreateAction(Reply->create_action);
     Result->FileAttributes = Reply->file_attributes;
     Result->CreationTime.QuadPart = (LONGLONG)Reply->creation_time;
     Result->LastAccessTime.QuadPart = (LONGLONG)Reply->last_access_time;
@@ -713,9 +772,9 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
     memcpy(Result->FileId, Reply->file_id, 16);
     Result->IsDirectory = IsDirectory ? 1 : 0;
     Open->Create = *Result;
-    SmbcLog("smbc: CREATE \\%S\\%S handle %I64u action %lu attrs %08lX size %I64d%s\n", Session->Server, Path,
-            Open->Id, Reply->create_action, Reply->file_attributes, Result->EndOfFile.QuadPart,
-            IsDirectory ? " directory" : "");
+    SmbcLog("smbc: CREATE \\%S\\%S handle %I64u action %s attrs %08lX size %I64d%s\n", Session->Server, Path,
+            Open->Id, SmbcCreateActionName(Result->CreateAction), Reply->file_attributes,
+            Result->EndOfFile.QuadPart, IsDirectory ? " directory" : "");
 
 out:
     LeaveCriticalSection(&Session->Lock);
@@ -723,6 +782,43 @@ out:
 }
 
 /* ---- CLOSE (design section 17) ------------------------------------------------------------------- */
+
+/* The chain of a directory buffer (MS-FSCC 2.4): each entry begins where the previous entry's
+ * NextEntryOffset says, on an 8-byte boundary, and the last entry's offset is 0. Returns the
+ * size of the first entry (its NextEntryOffset, or the rest of the buffer when it is 0) and the
+ * number of entries; FALSE when the chain does not end inside the buffer. */
+static BOOL
+SmbcDirChain(const UCHAR *Buffer, ULONG Length, PULONG FirstSize, PULONG Entries)
+{
+    ULONG Offset = 0, Next;
+
+    *FirstSize = 0;
+    *Entries = 0;
+    while (Length - Offset >= 2 * sizeof(ULONG))
+    {
+        Next = *(const ULONG *)(Buffer + Offset);
+        (*Entries)++;
+        if (*Entries == 1)
+            *FirstSize = Next != 0 ? Next : Length;
+        if (Next == 0)
+            return TRUE;
+        if (Next < 2 * sizeof(ULONG) || (Next & 7) != 0 || Next > Length - Offset)
+            return FALSE;
+        Offset += Next;
+    }
+    return FALSE;
+}
+
+static VOID
+SmbcDirQueueFree(PSMBC_OPEN Open)
+{
+    if (Open->DirQueue != NULL)
+    {
+        free(Open->DirQueue);
+        Open->DirQueue = NULL;
+    }
+    Open->DirQueueLength = 0;
+}
 
 NTSTATUS
 SmbcEngineClose(PSMB2_UPCALL_HEADER Upcall)
@@ -754,6 +850,7 @@ SmbcEngineClose(PSMB2_UPCALL_HEADER Upcall)
     else
         SmbcLog("smbc: CLOSE handle %I64u\n", Upcall->Handle);
     LeaveCriticalSection(&Session->Lock);
+    SmbcDirQueueFree(Open);
     Open->InUse = FALSE;
     return Status;
 }
@@ -767,7 +864,7 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params,
     PSMBC_OPEN Open;
     PSMBC_SESSION Session;
     struct smb2_read_request Request;
-    struct smb2_read_reply *Reply;
+    struct smb2_read_reply ReplyStorage, *Reply;
     struct smb2_pdu *Pdu;
     SMBC_CB Cb;
     NTSTATUS Status;
@@ -786,6 +883,8 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params,
     Request.buf = Buffer;
     memcpy(Request.file_id, Open->FileId, 16);
     RtlZeroMemory(&Cb, sizeof(Cb));
+    Cb.Copy = &ReplyStorage;
+    Cb.CopySize = sizeof(ReplyStorage);
     if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
     {
         Pdu = smb2_cmd_read_async(Session->Ctx, &Request, SmbcLibCallback, &Cb);
@@ -795,7 +894,7 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params,
         Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
     if (Status == SMBC_STATUS_SUCCESS)
     {
-        Reply = Cb.Data;
+        Reply = &ReplyStorage;
         *Returned = Reply->data_length;
         if (*Returned > Params->Length)
             *Returned = Params->Length;
@@ -905,6 +1004,47 @@ SmbcEngineQueryInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_INFO_PARAMS *Pa
 
 /* ---- QUERY_DIRECTORY (design section 19): the class and the filter passed through ----------------- */
 
+/* the entries a single-entry call left over, one per call while the caller keeps asking for one */
+static NTSTATUS
+SmbcDirQueueServe(PSMBC_OPEN Open, const SMB2_QUERY_DIRECTORY_PARAMS *Params, PUCHAR Buffer,
+                  ULONG Capacity, PULONG Returned)
+{
+    ULONG FirstSize, Entries, Length;
+    NTSTATUS Status = SMBC_STATUS_SUCCESS;
+
+    if (!SmbcDirChain(Open->DirQueue, Open->DirQueueLength, &FirstSize, &Entries))
+    {
+        SmbcDirQueueFree(Open);
+        return SMBC_STATUS_NO_MORE_FILES;
+    }
+    Length = (Params->Flags & SL_RETURN_SINGLE_ENTRY) ? FirstSize : Open->DirQueueLength;
+    if (Length > Capacity)
+    {
+        *Returned = Length;
+        return SMBC_STATUS_BUFFER_TOO_SMALL;
+    }
+    memcpy(Buffer, Open->DirQueue, Length);
+    *Returned = Length;
+    if (Params->Flags & SL_RETURN_SINGLE_ENTRY)
+    {
+        /* the one entry is the last of the chain we hand out */
+        *(ULONG *)Buffer = 0;
+        Open->DirQueueLength -= Length;
+        if (Open->DirQueueLength != 0)
+            memmove(Open->DirQueue, Open->DirQueue + Length, Open->DirQueueLength);
+        else
+            SmbcDirQueueFree(Open);
+    }
+    else
+    {
+        SmbcDirQueueFree(Open);
+    }
+    SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu from the queue: %lu bytes, %lu entries%s\n",
+            Open->Id, Params->FileInformationClass, Length, Entries,
+            (Params->Flags & SL_RETURN_SINGLE_ENTRY) ? ", single" : "");
+    return Status;
+}
+
 NTSTATUS
 SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_PARAMS *Params,
                          PUCHAR Buffer, ULONG Capacity, PULONG Returned)
@@ -912,9 +1052,10 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
     PSMBC_OPEN Open;
     PSMBC_SESSION Session;
     struct smb2_query_directory_request Request;
-    struct smb2_query_directory_reply *Reply;
+    struct smb2_query_directory_reply ReplyStorage;
     struct smb2_pdu *Pdu;
     SMBC_CB Cb;
+    PUCHAR ReplyBuffer;
     WCHAR Filter[256];
     CHAR Utf8[768];
     NTSTATUS Status;
@@ -931,6 +1072,17 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
         return SMBC_STATUS_INVALID_PARAMETER;
 
     EnterCriticalSection(&Session->Lock);
+    /* a restart begins at the server again; otherwise the entries kept from an earlier
+     * single-entry reply go first, so the kernel's one-entry-per-call walk sees them all */
+    if (Params->Flags & SL_RESTART_SCAN)
+        SmbcDirQueueFree(Open);
+    else if (Open->DirQueueLength != 0)
+    {
+        Status = SmbcDirQueueServe(Open, Params, Buffer, Capacity, Returned);
+        LeaveCriticalSection(&Session->Lock);
+        return Status;
+    }
+
     RtlZeroMemory(&Request, sizeof(Request));
     Request.file_information_class = (uint8_t)Params->FileInformationClass;
     if (Params->Flags & SL_RESTART_SCAN)
@@ -944,6 +1096,16 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
     Request.output_buffer_length = Capacity;
     Request.name = Utf8[0] != 0 ? Utf8 : NULL;
     RtlZeroMemory(&Cb, sizeof(Cb));
+    ReplyBuffer = malloc(Capacity);
+    if (ReplyBuffer == NULL)
+    {
+        LeaveCriticalSection(&Session->Lock);
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Cb.Copy = &ReplyStorage;
+    Cb.CopySize = sizeof(ReplyStorage);
+    Cb.CopyBuffer = ReplyBuffer;
+    Cb.CopyBufferCapacity = Capacity;
     if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
     {
         Pdu = smb2_cmd_query_directory_async(Session->Ctx, &Request, SmbcLibCallback, &Cb);
@@ -956,16 +1118,48 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
         if (Status != SMBC_STATUS_NO_MORE_FILES && Status != SMB2_STATUS_OBJECT_NAME_NOT_FOUND)
             SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s' failed %08lX\n",
                     Upcall->Handle, Params->FileInformationClass, Utf8, (ULONG)Status);
+        free(ReplyBuffer);
         LeaveCriticalSection(&Session->Lock);
         return Status;
     }
-    Reply = Cb.Data;
-    if (Reply != NULL && Reply->output_buffer != NULL)
+    *Returned = Cb.CopyBufferLength;
+    if (*Returned != 0)
+        memcpy(Buffer, ReplyBuffer, *Returned);
+    free(ReplyBuffer);
+    /* the chain is checked before it is handed out: the kernel walks NextEntryOffset */
+    if (*Returned != 0)
     {
-        *Returned = Reply->output_buffer_length;
-        if (*Returned > Capacity)
-            *Returned = Capacity;
-        memcpy(Buffer, Reply->output_buffer, *Returned);
+        ULONG FirstSize, Entries;
+
+        if (!SmbcDirChain(Buffer, *Returned, &FirstSize, &Entries))
+        {
+            SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s': malformed chain of %lu bytes\n",
+                    Upcall->Handle, Params->FileInformationClass, Utf8, *Returned);
+            LeaveCriticalSection(&Session->Lock);
+            return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
+        }
+        /* SL_RETURN_SINGLE_ENTRY (MS-SMB2 2.2.33 asks the server for one entry): the server may
+         * answer with several, and kernel32's FindFirstFileW asserts a single one (find.c:918);
+         * the first goes out now with a zero offset, the rest wait in the open for the calls
+         * that follow, which would otherwise skip them (the server's cursor is past them) */
+        if ((Params->Flags & SL_RETURN_SINGLE_ENTRY) && Entries > 1)
+        {
+            PUCHAR Rest = malloc(*Returned - FirstSize);
+
+            if (Rest == NULL)
+            {
+                SmbcLog("smbc: QUERY_DIRECTORY handle %I64u: cannot keep %lu bytes of %lu entries\n",
+                        Upcall->Handle, *Returned - FirstSize, Entries);
+                LeaveCriticalSection(&Session->Lock);
+                return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+            }
+            memcpy(Rest, Buffer + FirstSize, *Returned - FirstSize);
+            SmbcDirQueueFree(Open);
+            Open->DirQueue = Rest;
+            Open->DirQueueLength = *Returned - FirstSize;
+            *(ULONG *)Buffer = 0;
+            *Returned = FirstSize;
+        }
     }
     SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s' -> %lu bytes\n", Upcall->Handle,
             Params->FileInformationClass, Utf8, *Returned);
