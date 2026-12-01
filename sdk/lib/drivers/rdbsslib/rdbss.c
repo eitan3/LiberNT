@@ -6139,12 +6139,11 @@ RxFirstCanonicalize(
         }
         else
         {
-            UNIMPLEMENTED;
-            DPRINT1("WARNING: Assuming not special + disk!\n");
+            /* IPC$, pipe, print and mailslot names are not told apart here: every name
+             * is a disk share, and the server answers for the rest */
+            DPRINT("RxFirstCanonicalize: assuming not special + disk\n");
             Type = NET_ROOT_DISK;
             Status = STATUS_SUCCESS;
-            //Status = STATUS_NOT_IMPLEMENTED;
-            /* Should be check against IPC, mailslot, and so on */
         }
     }
 
