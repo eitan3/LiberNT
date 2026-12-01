@@ -1493,7 +1493,7 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
         /* only a record the store keeps is quarantined: the file account and an unremembered prompt are not */
         if (Refused && (Found == 1 || (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION))))
             SmbcCredsLogonFailed(&Record);
-        _snprintf(g_LastReason, sizeof(g_LastReason) - 1, "%s%s%s%s", Refused ? "logon refused as " :
+        _snprintf(g_LastReason, sizeof(g_LastReason) - 1, "%s%s%s%s", Refused ? "logon refused" :
                   Status == -WSAETIMEDOUT ? "timed out" : "connect failed",
                   Decision.UseCredentials ? " as " : " (guest)", Decision.UseCredentials ? Record.User : "",
                   Refused ? " (wrong password?)" : "");
