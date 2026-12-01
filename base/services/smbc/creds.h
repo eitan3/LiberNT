@@ -75,7 +75,7 @@ int SmbcCredAnswerDecode(const unsigned char *Buffer, size_t Size, SMBC_CRED_ANS
 /* One account for a server, as `smbc --cred-add` stores it. Strings are UTF-8; Domain may be "".
  * Persistent == 0 keeps the account for the lifetime of the smbc service (gone at its next
  * restart); Persistent != 0 keeps it across restarts. The engine's CONNECT consults the store
- * before the config-file account. Returns 0, or EACCES when the caller cannot write the store
+ * first. Returns 0, or EACCES when the caller cannot write the store
  * (not an administrator), EINVAL when a field does not fit, EIO when the registry refused. */
 int SmbcCredsPut(const char *Server, const char *User, const char *Domain, const char *Password,
                  int Persistent);
