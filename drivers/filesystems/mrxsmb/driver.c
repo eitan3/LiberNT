@@ -528,6 +528,7 @@ MrxsmbInitWritePathDispatch(VOID)
     MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_UNLOCK] = MrxsmbLock;
     MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_UNLOCK_MULTIPLE] = MrxsmbLock;
     MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_NOTIFY_CHANGE_DIRECTORY] = MrxsmbNotifyChangeDirectory;
+    MrxsmbDispatch.MRxExtendForNonCache = MrxsmbExtendForNonCache;
     MrxsmbDispatch.MRxFlush = MrxsmbFlush;
     MrxsmbDispatch.MRxSetFileInfo = MrxsmbSetFileInfo;
     MrxsmbDispatch.MRxSetFileInfoAtCleanup = MrxsmbSetFileInfoAtCleanup;
