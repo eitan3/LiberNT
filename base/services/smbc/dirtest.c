@@ -383,6 +383,7 @@ ChangeNotify(PCWSTR Share)
 
 int main(int argc, char **argv)
 {
+    static WCHAR ShareBuf[MAX_PATH], NameBuf[MAX_PATH];
     WCHAR Path[MAX_PATH];
     LPWSTR *Args;
     PCWSTR Share, Name;
@@ -398,8 +399,13 @@ int main(int argc, char **argv)
         printf("usage: smbc-dirtest \\\\server\\share [name]\n");
         return 2;
     }
-    Share = Args[1];
-    Name = Count > 2 ? Args[2] : L"r2-engine-dir";
+    /* the argument block is freed below: the cases keep their own copies of the two strings */
+    wcsncpy(ShareBuf, Args[1], ARRAYSIZE(ShareBuf) - 1);
+    ShareBuf[ARRAYSIZE(ShareBuf) - 1] = 0;
+    wcsncpy(NameBuf, Count > 2 ? Args[2] : L"r2-engine-dir", ARRAYSIZE(NameBuf) - 1);
+    NameBuf[ARRAYSIZE(NameBuf) - 1] = 0;
+    Share = ShareBuf;
+    Name = NameBuf;
 
     _snwprintf(Path, ARRAYSIZE(Path) - 1, L"%s\\%s", Share, Name);
     Path[ARRAYSIZE(Path) - 1] = 0;
