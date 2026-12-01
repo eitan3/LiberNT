@@ -66,6 +66,8 @@ BEGIN
     IDS_CAB_PREVIEW_SELECT "Select a file to preview."
     IDS_CAB_TITLE "File Explorer"
     IDS_CAB_TITLE_FORMAT "%s - File Explorer"
+    IDS_CAB_MAP_DRIVE "Map network drive"
+    IDS_CAB_DISCONNECT_DRIVE "Disconnect network drive"
 END
 
 #pragma code_page(65001)
