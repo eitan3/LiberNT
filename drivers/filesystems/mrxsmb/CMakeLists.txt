@@ -3,8 +3,10 @@ list(APPEND SOURCE
     channel.c
     ops.c
     ops_write.c
+    ops_setinfo.c
     ops_lock.c
     ops_flush.c
+    ops_notify.c
     mrxsmb.h
     mrxsmb_write.h)
 
