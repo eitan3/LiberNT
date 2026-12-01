@@ -75,6 +75,8 @@ typedef struct _SMBC_OPEN {
     UCHAR FileId[16];
     BOOL IsDirectory;
     SMB2_CREATE_RESULT Create;      /* the create reply: what QUERY_INFO answers from this round */
+    PUCHAR DirQueue;                /* QUERY_DIRECTORY: the entries a single-entry call left over */
+    ULONG DirQueueLength;           /* bytes in DirQueue */
 } SMBC_OPEN, *PSMBC_OPEN;
 
 /* the last 64 upcall/completion records, dumped by --status and on stop */
