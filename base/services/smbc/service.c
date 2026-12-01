@@ -238,7 +238,10 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
                   Params->QueryDirectory.FileInformationClass, Params->QueryDirectory.Flags);
         break;
     default:
-        Status = SMBC_STATUS_NOT_IMPLEMENTED;
+        /* Integration hook (the write path): WRITE, SET_INFO, LOCK, FLUSH and NOTIFY, the
+         * opcodes this switch does not know (engine_setinfo.c) */
+        Status = SmbcEngineWritePath(Upcall, Params, Buffer, Capacity, &DataLength, &Information,
+                                     Text, sizeof(Text));
         break;
     }
 
