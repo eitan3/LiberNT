@@ -350,6 +350,7 @@ PipeArm(SMBC_PIPE *Pipe, PSMBC_OPEN Open, PSMBC_SESSION Session, uint64_t Offset
         Chunk = SMBC_RA_MIN_CHUNK;
     if (Chunk > Pipe->MaxChunk)
         Chunk = Pipe->MaxChunk;
+    Pipe->MaxChunk = Chunk;
     SmbcRaWindowArm(&Pipe->Window, Open->Id, Chunk, Offset);
     Pipe->Ctx = Session->Ctx;
     Pipe->SessionId = Session->Id;
@@ -447,6 +448,13 @@ SmbcReadAheadServe(PSMB2_UPCALL_HEADER Upcall, PSMBC_OPEN Open, PSMBC_SESSION Se
                     else
                         Pipe->Window.Misses++;
                     Pipe->Window.LastTick = Tick;
+                    if ((Pipe->Window.Hits + Pipe->Window.Misses) % 256 == 0)
+                        SmbcLog("smbc: readahead handle %I64u: so far %I64u bytes served, %lu hits %lu misses, "
+                                "%lu in flight (max %lu), %lu chunks (%I64u bytes) answered, chunk %lu\n",
+                                Pipe->Window.OpenId, Pipe->Window.BytesServed, (ULONG)Pipe->Window.Hits,
+                                (ULONG)Pipe->Window.Misses, (ULONG)Pipe->Window.InFlight,
+                                (ULONG)Pipe->Window.MaxInFlight, (ULONG)Pipe->Window.Chunks, Pipe->Window.BytesRead,
+                                (ULONG)Pipe->Window.Chunk);
                     if (ServedFromWindow && Served < Length && !Pipe->Logged)
                         PipeLogTransfer(Pipe, "end of file"); /* the window answers the rest empty */
                 }
