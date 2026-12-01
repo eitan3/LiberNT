@@ -209,11 +209,23 @@ MrxsmbSetFileInfo(PRX_CONTEXT RxContext)
     {
         if (RxContext->Info.Length < Length)
             return STATUS_INVALID_PARAMETER;
-        status = MrxsmbSendSetInfo(RxContext, SrvOpen, Class, RxContext->Info.Buffer, Length);
+        /* the NT structure ends at FileAttributes: the four bytes of padding that follow it in
+         * its 40-byte layout are the wire's EaSize, which the Samba server refuses unless zero,
+         * and the caller's buffer holds anything there */
+        if (Class == FileBasicInformation)
+        {
+            RtlZeroMemory(&Basic, sizeof(Basic));
+            RtlCopyMemory(&Basic, Data, Length - sizeof(ULONG));
+            Data = &Basic;
+        }
+        status = MrxsmbSendSetInfo(RxContext, SrvOpen, Class, Data, Length);
     }
     else
     {
         PFILE_RENAME_INFORMATION Rename = RxContext->Info.Buffer;
+
+        FILE_BASIC_INFORMATION Basic;
+        const VOID *Data = RxContext->Info.Buffer;
 
         if (RxContext->Info.Length < FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) ||
             Rename->FileNameLength == 0 || Rename->FileNameLength > 0xFFFEu ||
