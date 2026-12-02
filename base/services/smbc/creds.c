@@ -1487,7 +1487,7 @@ SmbcCredsSessionConflict(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session)
 
 int
 SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server,
-                 SMBC_CRED_CALLBACK Callback, PVOID Private)
+                 SMBC_CRED_CALLBACK Callback, PVOID Private, PSMBC_RESOLVE Resolve)
 {
     WCHAR Server[SMBC_MAX_NAME + 1], Address[SMBC_SERVER_NAME_MAX];
     CHAR Key[SMBC_CRED_MAX_SERVER + 1], Source[32] = "", Utf8Address[SMBC_MAX_NAME * 3 + 1];
@@ -1562,6 +1562,8 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
             Decision.UseCredentials ? " as " : "", Decision.UseCredentials ? Record.User : "",
             Decision.Sign ? "required" : "off");
 
+    /* the LLMNR query engine.c started runs no longer than this: the cache it fills is read next */
+    SmbcResolveServerEnd(Resolve, SMBC_RESOLVE_JOIN_MS, Server);
     Target = SmbcCredTarget(Server, Utf8Server, Utf8Address, sizeof(Utf8Address));
     if (Target != Utf8Server)
         SmbcLog("smbc: creds: CONNECT %S: reached at %hs (the known-servers cache) instead of the resolver\n",
