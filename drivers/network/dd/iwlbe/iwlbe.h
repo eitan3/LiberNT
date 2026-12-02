@@ -421,6 +421,8 @@ typedef struct _IWL_ADAPTER
     ULONGLONG LinkQualityTime;   /* interrupt time of the last indication */
     ULONG TxRateMask;
     ULONGLONG LastBeaconTime;
+    ULONGLONG LastDataTime;       /* interrupt time of the last data frame of the BSS indicated (IwlReceiveData) */
+    BOOLEAN BeaconLossHeld;        /* the watchdog kept the link for its data and said so once */
     ULONGLONG CountersTime;      /* interrupt time of the last counters line (IwlCheckLink) */
     KEVENT MlmeEvent;
     KEVENT SaeEvent;

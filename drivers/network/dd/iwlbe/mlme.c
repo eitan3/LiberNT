@@ -407,6 +407,7 @@ IwlUpdateBss(
         RtlEqualMemory(Bss->Bssid, Adapter->ConnectedBssid, IWL_ADDRESS_LENGTH))
     {
         Adapter->LastBeaconTime = Now;
+        Adapter->BeaconLossHeld = FALSE;
     }
     NdisReleaseSpinLock(&Adapter->Lock);
 }
@@ -765,6 +766,9 @@ IwlReceiveData(
             IwlFreeRxNbl(Nbl);
         return;
     }
+    /* a data frame of the BSS on its way up: the watchdog keeps a link whose data still arrives
+     * (IwlCheckLink) */
+    Adapter->LastDataTime = KeQueryInterruptTime();
     NdisReleaseSpinLock(&Adapter->Lock);
 
     InterlockedIncrement(&Adapter->RxIndicated);
@@ -1568,6 +1572,8 @@ IwlLeave(
     Adapter->PmfActive = FALSE;
     Adapter->SoftwareCrypto = FALSE;
     Adapter->SaQueryPending = FALSE;
+    Adapter->BeaconLossHeld = FALSE;
+    Adapter->LastDataTime = 0;
     NdisReleaseSpinLock(&Adapter->Lock);
 
     IwlClearKeys(Adapter);
@@ -1705,9 +1711,11 @@ IwlLogLinkCounters(
     _In_ PIWL_ADAPTER Adapter,
     _In_ ULONG BeaconAgeMs)
 {
-    DPRINT1("IWLBE: link counters: last beacon %lu ms ago, rssi %ld, rx ok %lu kb %lu err %lu, "
+    DPRINT1("IWLBE: link counters: last beacon %lu ms ago, last data %lu ms ago, rssi %ld, rx ok %lu kb %lu err %lu, "
             "rx ring closed %u read %lu, tx ok %lu kb %lu err %lu pending %ld\n",
-            BeaconAgeMs, Adapter->ConnectedRssi,
+            BeaconAgeMs,
+            Adapter->LastDataTime ? (ULONG)((KeQueryInterruptTime() - Adapter->LastDataTime) / 10000) : 0,
+            Adapter->ConnectedRssi,
             (ULONG)Adapter->RxOk, (ULONG)(Adapter->RxBytes >> 10), (ULONG)Adapter->RxError,
             (ULONG)IwlLe16(Adapter->RxStatus.Va), Adapter->RxRead,
             (ULONG)Adapter->TxOk, (ULONG)(Adapter->TxBytes >> 10), (ULONG)Adapter->TxError,
@@ -1716,19 +1724,27 @@ IwlLogLinkCounters(
 
 /* The link's watchdog, once a pass of the command thread at most: a beacon of the BSS processed
  * within IWL_BEACON_LOSS_MS (IwlUpdateBss refreshes LastBeaconTime), the AP's deauthentication or
- * disassociation and an SA query that timed out counting as none.  The verdict goes to the log with
- * the counters before the leave (IwlLogLinkCounters), and the counters come every
- * IWL_LINK_COUNTERS_PERIOD_MS while the link stands */
+ * disassociation and an SA query that timed out counting as none; and a link whose data frames still
+ * arrive is kept, as the reference keeps one: its firmware counts the missed beacons since the last
+ * frame received, consec_missed_beacons_since_last_rx, a loss when that passes
+ * IWL_MVM_MISSED_BEACONS_THRESHOLD 8 (mvm/mac-ctxt.c:1636-1641, mvm.h:46), so data that keeps
+ * coming keeps the link, and a long run of missed beacons over IWL_MVM_MISSED_BEACONS_THRESHOLD_LONG
+ * 19 with frames still arriving is warned of and kept, "missed beacons exceeds threshold, but
+ * receiving data. Stay connected" (:1626-1635); the AP's own frame is excepted.  The verdict goes to
+ * the log with the counters before the leave (IwlLogLinkCounters), a link kept for its data is
+ * announced once per episode (Adapter->BeaconLossHeld, cleared with the next beacon), and the
+ * counters come every IWL_LINK_COUNTERS_PERIOD_MS while the link stands */
 static
 VOID
 IwlCheckLink(
     _In_ PIWL_ADAPTER Adapter)
 {
-    ULONGLONG Now = KeQueryInterruptTime(), Last;
-    BOOLEAN Lost, Counters;
+    ULONGLONG Now = KeQueryInterruptTime(), Last, Data;
+    BOOLEAN Lost, Kept, Counters;
 
     NdisAcquireSpinLock(&Adapter->Lock);
     Last = Adapter->LastBeaconTime;
+    Data = Adapter->LastDataTime;
     if (Adapter->SaQueryPending && Now > Adapter->SaQueryDeadline)
     {
         Adapter->SaQueryPending = FALSE;
@@ -1736,12 +1752,24 @@ IwlCheckLink(
     }
     Lost = Adapter->LinkState == IwlLinkAssociated &&
            (Last == 0 || Now - Last > (ULONGLONG)IWL_BEACON_LOSS_MS * 10000);
+    Kept = FALSE;
+    if (Lost && Last != 0 && Data && Now - Data <= (ULONGLONG)IWL_BEACON_LOSS_MS * 10000)
+    {
+        Lost = FALSE;
+        Kept = !Adapter->BeaconLossHeld;
+        Adapter->BeaconLossHeld = TRUE;
+    }
     Counters = !Lost && Adapter->LinkState == IwlLinkAssociated &&
                Now - Adapter->CountersTime >= (ULONGLONG)IWL_LINK_COUNTERS_PERIOD_MS * 10000;
     if (Counters)
         Adapter->CountersTime = Now;
     NdisReleaseSpinLock(&Adapter->Lock);
 
+    if (Kept)
+    {
+        DPRINT1("IWLBE: beacon watchdog: no beacon of the BSS reached the driver for %lu ms but a data frame came %lu ms ago; staying connected\n",
+                (ULONG)((Now - Last) / 10000), (ULONG)((Now - Data) / 10000));
+    }
     if (Lost)
     {
         DPRINT1("IWLBE: beacon watchdog: %s; the link is left\n",
