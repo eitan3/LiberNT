@@ -103,6 +103,7 @@ IwlTxPump(
 
     while ((Nbl = IwlDequeueNbl(Adapter)) != NULL)
     {
+        IwlWorkerPhase(Adapter, IWL_WORKER_PUMP);
         Status = NDIS_STATUS_SUCCESS;
         if (Adapter->LinkState != IwlLinkAssociated || !Adapter->DataPathRunning || Adapter->Halting)
         {
@@ -115,6 +116,7 @@ IwlTxPump(
 
             for (NetBuffer = NET_BUFFER_LIST_FIRST_NB(Nbl); NetBuffer; NetBuffer = NET_BUFFER_NEXT_NB(NetBuffer))
             {
+                IwlWorkerPhase(Adapter, IWL_WORKER_SEND);
                 if (NT_SUCCESS(IwlSendNetBuffer(Adapter, NetBuffer, SendAction)))
                 {
                     Adapter->TxOk++;
@@ -127,6 +129,7 @@ IwlTxPump(
             }
         }
 
+        IwlWorkerPhase(Adapter, IWL_WORKER_COMPLETE);
         IwlCompleteNbls(Adapter, Nbl, Status, FALSE);
         InterlockedDecrement(&Adapter->TxPending);
     }
