@@ -78,6 +78,9 @@
 /* A held DISCONNECT_REQUEST completes with a failure when no disassociation indication
  * came within this time (the command thread ticks once a second). */
 #define IWL_DISCONNECT_WATCHDOG_MS     2000
+/* the deauthentication queued at a leave waits this long for the firmware to take it before the
+ * station's teardown flushes the management queue (mlme.c IwlWaitQueueDrain) */
+#define IWL_DEAUTH_WAIT_MS             50
 #define IWL_SESSION_DURATION_TU         900
 
 #define IWL_CMD_TIMEOUT_MS              2000
