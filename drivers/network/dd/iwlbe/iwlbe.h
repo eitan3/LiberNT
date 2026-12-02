@@ -52,6 +52,25 @@
 #define IWL_BEACON_LOSS_MS              8000
 /* the link's counters, one line every this long while associated (mlme.c IwlCheckLink) */
 #define IWL_LINK_COUNTERS_PERIOD_MS     10000
+/* the worker's steps through a pass (Adapter->WorkerPhase, iwlbe.h IwlWorkerPhase), for the
+ * watchdog's stall line and the worker's own slow-pass line: the receive freeze of WIFI-20's second
+ * image showed a used ring the worker did not read for nine seconds and nothing of where it stood */
+#define IWL_WORKER_WAITING              0   /* the wait for the event or the poll */
+#define IWL_WORKER_PASS_BEGIN           1   /* the gate taken, the causes read */
+#define IWL_WORKER_SERVICE              2   /* IwlServiceRx between frames */
+#define IWL_WORKER_DISPATCH             3   /* IwlDispatchPacket, a frame's handler */
+#define IWL_WORKER_INDICATE             4   /* NdisMIndicateReceiveNetBufferLists */
+#define IWL_WORKER_RESTACK              5   /* IwlRestockRx */
+#define IWL_WORKER_REARM                6   /* the interrupts re-armed */
+#define IWL_WORKER_PUMP                 7   /* IwlTxPump, an NBL taken */
+#define IWL_WORKER_SEND                 8   /* IwlSendNetBuffer, IwlTxFrame */
+#define IWL_WORKER_COMPLETE             9   /* NdisMSendNetBufferListsComplete */
+#define IWL_WORKER_PHASE_COUNT          10
+/* the watchdog prints the ring's unread frames once they have stayed unread this long, again every
+ * IWL_RX_STALL_PRINT_MS; a pass longer than IWL_SLOW_PASS_MS prints its own line at its end */
+#define IWL_RX_STALL_MS                 2000
+#define IWL_RX_STALL_PRINT_MS           10000
+#define IWL_SLOW_PASS_MS                500
 /* the restart waits this long for the worker's pass through the device to end before it stops the
  * device (mlme.c IwlRestartFirmware) */
 #define IWL_WORKER_HOLD_MAX_MS          200
@@ -237,6 +256,15 @@ typedef struct _IWL_ADAPTER
     BOOLEAN RestartQueued;
     volatile BOOLEAN Restarting;
     volatile LONG WorkerInPass;
+    /* the worker's step through its pass: the phase, when it began, when the pass began and the
+     * longest phase of the pass (IwlWorkerPhase); the receive stall the watchdog reports on */
+    volatile LONG WorkerPhase;
+    ULONGLONG WorkerPhaseTick;
+    ULONGLONG WorkerPassTick;
+    ULONG WorkerLongestPhase;
+    ULONGLONG WorkerLongestMs;
+    ULONGLONG RxStallTick;
+    ULONGLONG RxStallPrintTick;
     IWL_RESTART_POLICY Restart;
     volatile LONG PendingCauses;
     ULONG IntMask;
@@ -801,6 +829,32 @@ IwlReclaimTx(
     _In_ PIWL_ADAPTER Adapter,
     _In_ USHORT QueueId,
     _In_ USHORT Ssn);
+
+/* trans.c: the name of a worker phase for the log lines */
+PCSTR
+IwlWorkerPhaseName(
+    _In_ ULONG Phase);
+
+/* The worker's step into a phase: the time the last phase took is kept when it was the longest of
+ * the pass (the interrupt time moves a clock tick at a time, so a phase under a tick counts as
+ * nothing), then the phase and its start are the new ones.  Called by the worker alone; the
+ * watchdog reads the phase and the pass's start without a lock, for the log line alone */
+FORCEINLINE
+VOID
+IwlWorkerPhase(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Phase)
+{
+    ULONGLONG Now = KeQueryInterruptTime();
+
+    if (Now - Adapter->WorkerPhaseTick > Adapter->WorkerLongestMs)
+    {
+        Adapter->WorkerLongestMs = Now - Adapter->WorkerPhaseTick;
+        Adapter->WorkerLongestPhase = (ULONG)Adapter->WorkerPhase;
+    }
+    Adapter->WorkerPhaseTick = Now;
+    InterlockedExchange(&Adapter->WorkerPhase, (LONG)Phase);
+}
 
 /* ucode.c */
 NTSTATUS
