@@ -60,6 +60,10 @@
 #define IWL_SESSION_DURATION_TU         900
 
 #define IWL_CMD_TIMEOUT_MS              2000
+/* a station's queues are waited for, after their flush, until the transmit responses made them empty
+ * (mac.c IwlFlushStation); the bound is the driver's own, the reference's wait of the same purpose
+ * is pcie/trans.c:2608-2668 iwl_trans_pcie_wait_txq_empty */
+#define IWL_FLUSH_WAIT_MS               200
 #define IWL_ALIVE_TIMEOUT_MS            5000
 #define IWL_INIT_TIMEOUT_MS             2000
 #define IWL_LOAD_TRACE_MAX              8
