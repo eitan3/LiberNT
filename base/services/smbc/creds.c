@@ -1031,9 +1031,9 @@ SmbcCredPipeReadExact(HANDLE Pipe, PUCHAR Buffer, ULONG Bytes, ULONGLONG Deadlin
     return ERROR_SUCCESS;
 }
 
-/* the helper's connection and its answer */
+/* the helper's connection and its answer; Launched is the tick the helper was started at (0: unknown) */
 static DWORD
-SmbcCredPipeRead(HANDLE Pipe, PSMBC_CRED_ANSWER Answer, ULONGLONG Deadline)
+SmbcCredPipeRead(HANDLE Pipe, PSMBC_CRED_ANSWER Answer, ULONGLONG Deadline, DWORD Launched)
 {
     UCHAR Header[SMBC_CRED_ANSWER_SIZE], *Message;
     SMBC_CRED_ANSWER Decoded;
@@ -1072,6 +1072,10 @@ SmbcCredPipeRead(HANDLE Pipe, PSMBC_CRED_ANSWER Answer, ULONGLONG Deadline)
     CloseHandle(Event);
     if (Error != ERROR_SUCCESS)
         return Error;
+    /* the helper opened its end: its startup (the console, its images, its arguments) is over and the
+     * dialog is next; the split of the chain's longest stage (DELAY.md) */
+    if (Launched != 0)
+        SmbcLog("smbc: creds: the helper is up after %lu ms (it opened the pipe)\n", GetTickCount() - Launched);
 
     Error = SmbcCredPipeReadExact(Pipe, Header, sizeof(Header), Deadline);
     if (Error != ERROR_SUCCESS)
@@ -1106,7 +1110,7 @@ SmbcCredLateAnswer(PVOID Context)
     DWORD Error;
 
     RtlZeroMemory(&Answer, sizeof(Answer));
-    Error = SmbcCredPipeRead(Late->Pipe, &Answer, GetTickCount64() + SMBC_CRED_LATE_WAIT_MS);
+    Error = SmbcCredPipeRead(Late->Pipe, &Answer, GetTickCount64() + SMBC_CRED_LATE_WAIT_MS, 0);
     CloseHandle(Late->Pipe);
     if (Error == ERROR_SUCCESS && Answer.Result == SMBC_CRED_ANSWER_ANSWERED && Answer.Remember)
     {
@@ -1234,7 +1238,7 @@ SmbcCredPrompt(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_A
         return SMBC_PROMPT_NONE;
     }
     RtlZeroMemory(*Answer, sizeof(**Answer));
-    Error = SmbcCredPipeRead(Pipe, *Answer, GetTickCount64() + DeadlineMs);
+    Error = SmbcCredPipeRead(Pipe, *Answer, GetTickCount64() + DeadlineMs, Started);
     if (Error == ERROR_SUCCESS)
     {
         CloseHandle(Pipe);
@@ -1480,7 +1484,7 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     SMBC_POLICY_DECISION Decision;
     PSMBC_CRED_ANSWER Answer = NULL;
     PCSTR Target;
-    DWORD Budget, PromptMs, WaitMs;
+    DWORD Budget, PromptMs, WaitMs, Started = GetTickCount();
     ULONG Quarantined = 0;
     int Found, Status, PromptResult, Refused;
 
@@ -1503,6 +1507,11 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     WaitMs = Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS;
     Budget = WaitMs < SMB2_RDR_CONNECT_BUDGET_MS ? WaitMs : SMB2_RDR_CONNECT_BUDGET_MS;
     PromptMs = Budget > SMBC_CRED_PROMPT_SLACK_MS ? Budget - SMBC_CRED_PROMPT_SLACK_MS : Budget / 2;
+    /* the lookup's share of the connect chain and which way this connect goes (DELAY.md) */
+    SmbcLog("smbc: creds: connect %S: %s after %lu ms (the prompt gets %lu ms)\n", Server,
+            Found == 1 ? "a stored record, the logon comes first" :
+            Quarantined != 0 ? "only a quarantined record, the prompt comes first" : "no record, the prompt comes first",
+            GetTickCount() - Started, PromptMs);
 
     if (!Policy.HaveCredentials)
     {
