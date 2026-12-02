@@ -24,6 +24,7 @@ enum SM2RCMD
 #ifdef REMOTE_ASSISTANCE
     SM2C_ASSIST,
 #endif
+    SM2C_RUN,
     SM2C_GAP
 };
 
@@ -93,6 +94,7 @@ HICON SM2LoadShellIcon(LPCWSTR pszPath, BOOL bLarge);
 VOID SM2LaunchItem(SM2ITEM *pItem);
 DWORD SM2ExitWindows(UINT uFlags);
 DWORD WINAPI SM2SuspendThread(LPVOID lpParameter);
+BOOL SM2ShowRun(VOID);
 BOOL SM2IsModernStandby();
 DWORD SM2Suspend(BOOL bHibernate);
 VOID SM2DoShutdownCmd(HWND hwndOwner, int nCmd);

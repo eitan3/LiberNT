@@ -169,6 +169,7 @@ list(APPEND SOURCE
     lstrcpynW.c
     lstrlen.c
     MaximumProcessorCount.c
+    MulDiv.c
     MuiResources.c
     MultiByteToWideChar.c
     NamedPipeClientComputerName.c
@@ -187,6 +188,7 @@ list(APPEND SOURCE
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
     PseudoConsoleVtInput.c
+    PseudoConsoleVtOutput.c
     PssSnapshot.c
     PssWalk.c
     PrivMoveFileIdentityW.c

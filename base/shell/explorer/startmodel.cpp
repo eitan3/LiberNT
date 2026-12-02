@@ -540,6 +540,12 @@ SM2NetworkAssistanceEnabled(VOID)
 }
 #endif
 
+BOOL
+SM2ShowRun(VOID)
+{
+    return !SHRestricted(REST_NORUN) && GetAdvancedBool(L"StartMenuRun", TRUE);
+}
+
 VOID
 SM2ExecRightCmd(int nCmd)
 {
