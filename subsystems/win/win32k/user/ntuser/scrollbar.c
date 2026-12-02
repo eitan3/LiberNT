@@ -555,6 +555,12 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
          pSBData->posMax = lpsi->nMax;
          bChangeParams = TRUE;
       }
+      else
+      {
+         /* A range never set reads as 0..100 while Info holds 0..0: setting 0..0 changes what is read, not the bar */
+         pSBData->posMin = lpsi->nMin;
+         pSBData->posMax = lpsi->nMax;
+      }
    }
 
    // Make sure the page size is valid
@@ -678,7 +684,9 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
             UpdateRect.right -= Window->rcClient.left - Window->rcWindow.left;
             UpdateRect.top -= Window->rcClient.top - Window->rcWindow.top;
             UpdateRect.bottom -= Window->rcClient.top - Window->rcWindow.top;
-            if (bChangeParams || (OldPos != pSBData->pos))
+            /* A caller that says it is the theme engine draws the window's bar itself, at once */
+            if ((nBar == SB_CTL || !(lpsi->fMask & SIF_THEMED)) &&
+                (bChangeParams || (OldPos != pSBData->pos)))
                co_UserRedrawWindow(Window, &UpdateRect, 0, RDW_INVALIDATE | RDW_FRAME);
          }
       }

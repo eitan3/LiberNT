@@ -15,6 +15,7 @@ list(APPEND SOURCE
     CallWindowProc.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
+    CaptionMetrics.c
     CharFuncs.c
     CloseWindow.c
     ClipboardAccess.c
@@ -65,6 +66,7 @@ list(APPEND SOURCE
     desktop.c
     EditCompositionForm.c
     EmptyClipboard.c
+    EditCreationTitle.c
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterHide.c
@@ -105,6 +107,7 @@ list(APPEND SOURCE
     KbdLayout.c
     LargeMessageBuffers.c
     keybd_event.c
+    ListBoxSort.c
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
@@ -145,6 +148,8 @@ list(APPEND SOURCE
     ScrollBarRedraw.c
     ScrollBarWndExtra.c
     ScrollDC.c
+    ScrollBarValueRedraw.c
+    ScrollRangeDefault.c
     ScrollWindowEx.c
     UnhookWinEvent.c
     SendMessageTimeout.c
@@ -176,6 +181,7 @@ list(APPEND SOURCE
     SystemParametersInfo.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c
+    UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c
     UpdateRegion.c
