@@ -41,6 +41,8 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_ismbcprint.c
     ../crt/_ismbcgraph.c
     ../crt/_ismbcpunct.c
+    ../crt/_mbsnbcpy_s.c
+    ../crt/_mbsncoll.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsnbset.c
     ../crt/_mbsnbcpy.c
@@ -59,6 +61,8 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbscat.c
     ../crt/_mbscpy.c
     ../crt/_mbsnbicoll.c
+    ../crt/_mbspbrk.c
+    ../crt/_mbsnbcoll.c
     ../crt/_mbsstr.c
     ../crt/_mbslwrupr.c
     ../crt/_mbsnbicmp.c
@@ -67,6 +71,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbsicmp.c
     ../crt/_read.c
     ../crt/_mbsnbcat_s.c
+    ../crt/_ismbbclass.c
     ../crt/_snprintf.c
     ../crt/_snwprintf.c
     ../crt/_stricmp.c
@@ -170,6 +175,7 @@ list(APPEND SOURCE
     legacy_exports.c
     onexit_export.c
     popen.c
+    ProcessHeap.c
     splitpath.c
     testlist.c)
 

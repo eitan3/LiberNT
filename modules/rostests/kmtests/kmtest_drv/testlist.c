@@ -415,6 +415,7 @@ KMT_TESTFUNC Test_KeTimer;
 KMT_TESTFUNC Test_KeWaitMultiple;
 KMT_TESTFUNC Test_KernelType;
 KMT_TESTFUNC Test_MmAllocateContiguousNode;
+KMT_TESTFUNC Test_MmContiguousAfterBurst;
 KMT_TESTFUNC Test_MmContiguousCacheTypes;
 KMT_TESTFUNC Test_MmMdl;
 KMT_TESTFUNC Test_MmMdlDispatch;
@@ -465,6 +466,13 @@ KMT_TESTFUNC Test_PoFxState;
 KMT_TESTFUNC Test_PoPowerLimit;
 KMT_TESTFUNC Test_TmTransactions;
 KMT_TESTFUNC Test_PoPowerSettings;
+KMT_TESTFUNC Test_PoThermalZone;
+KMT_TESTFUNC Test_PoThermalZonePolicy;
+KMT_TESTFUNC Test_PoThermalZoneHot;
+KMT_TESTFUNC Test_PoThermalZoneCritical;
+KMT_TESTFUNC Test_PoThermalZonePassive;
+KMT_TESTFUNC Test_PoEffectivePowerMode;
+KMT_TESTFUNC Test_PoEnergySaver;
 KMT_TESTFUNC Test_PoLockConsoleOnWake;
 KMT_TESTFUNC Test_PoPpmProcessor;
 KMT_TESTFUNC Test_PoKernelPowerRequest;
@@ -903,6 +911,7 @@ const KMT_TEST TestList[] =
     { "KeWaitMultiple",                     Test_KeWaitMultiple },
     { "KernelType",                         Test_KernelType },
     { "MmAllocateContiguousNode",           Test_MmAllocateContiguousNode },
+    { "MmContiguousAfterBurst",             Test_MmContiguousAfterBurst },
     { "MmContiguousCacheTypes",             Test_MmContiguousCacheTypes },
     { "MmMdl",                              Test_MmMdl },
     { "MmMdlDispatch",                      Test_MmMdlDispatch },
@@ -965,6 +974,13 @@ const KMT_TEST TestList[] =
     { "PoPowerLimit",                       Test_PoPowerLimit },
     { "TmTransactions",                     Test_TmTransactions },
     { "PoPowerSettings",                    Test_PoPowerSettings },
+    { "PoThermalZone",                      Test_PoThermalZone },
+    { "PoThermalZonePolicy",                Test_PoThermalZonePolicy },
+    { "PoThermalZoneHot",                   Test_PoThermalZoneHot },
+    { "PoThermalZoneCritical",              Test_PoThermalZoneCritical },
+    { "PoThermalZonePassive",               Test_PoThermalZonePassive },
+    { "PoEffectivePowerMode",               Test_PoEffectivePowerMode },
+    { "PoEnergySaver",                      Test_PoEnergySaver },
     { "PoLockConsoleOnWake",                Test_PoLockConsoleOnWake },
     { "PoPpmProcessor",                     Test_PoPpmProcessor },
     { "PoKernelPowerRequest",               Test_PoKernelPowerRequest },

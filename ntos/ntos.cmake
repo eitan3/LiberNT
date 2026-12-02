@@ -326,11 +326,13 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/po/pep.c
     ${REACTOS_SOURCE_DIR}/ntos/po/pobutton.c
     ${REACTOS_SOURCE_DIR}/ntos/po/pofx.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/epm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/powerlimit.c
     ${REACTOS_SOURCE_DIR}/ntos/po/hiber.c
     ${REACTOS_SOURCE_DIR}/ntos/po/sleep.c
     ${REACTOS_SOURCE_DIR}/ntos/po/standby.c
     ${REACTOS_SOURCE_DIR}/ntos/po/thermal.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/thermzone.c
     ${REACTOS_SOURCE_DIR}/ntos/po/ttm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/podevice.c
     ${REACTOS_SOURCE_DIR}/ntos/po/poshutdown.c

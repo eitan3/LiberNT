@@ -36,6 +36,8 @@ extern void func__ismbcupper(void);
 extern void func__ismbcprint(void);
 extern void func__ismbcgraph(void);
 extern void func__ismbcpunct(void);
+extern void func__mbsnbcpy_s(void);
+extern void func__mbsncoll(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsnbset(void);
 extern void func__mbsnbcpy(void);
@@ -51,9 +53,11 @@ extern void func__mbsnbicoll(void);
 extern void func__mbscmp(void);
 extern void func__mbccpy(void);
 extern void func__ismbcalpha(void);
+extern void func__mbsnbcoll(void);
 extern void func__mbsncmp(void);
 extern void func__mbsncoll_l(void);
 extern void func__mbsrchr(void);
+extern void func__mbspbrk(void);
 extern void func__mbsstr(void);
 extern void func__mbslwrupr(void);
 extern void func__mbsnbicmp(void);
@@ -62,6 +66,7 @@ extern void func__memicmp(void);
 extern void func__mbsicmp(void);
 extern void func__read(void);
 extern void func__mbsnbcat_s(void);
+extern void func__ismbbclass(void);
 extern void func__snprintf(void);
 extern void func__snwprintf(void);
 extern void func__stricmp(void);
@@ -144,6 +149,7 @@ extern void func_ExitFlush(void);
 extern void func_Msvcr120Errno(void);
 extern void func_ieee(void);
 extern void func_popen(void);
+extern void func_ProcessHeap(void);
 extern void func_splitpath(void);
 
 extern void func_legacy_exports(void);
@@ -183,6 +189,8 @@ const struct test winetest_testlist[] =
     { "_ismbcprint", func__ismbcprint },
     { "_ismbcgraph", func__ismbcgraph },
     { "_ismbcpunct", func__ismbcpunct },
+    { "_mbsnbcpy_s", func__mbsnbcpy_s },
+    { "_mbsncoll", func__mbsncoll },
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsnbset", func__mbsnbset },
     { "_mbsnbcpy", func__mbsnbcpy },
@@ -198,9 +206,11 @@ const struct test winetest_testlist[] =
     { "_mbscmp", func__mbscmp },
     { "_mbccpy", func__mbccpy },
     { "_ismbcalpha", func__ismbcalpha },
+    { "_mbsnbcoll", func__mbsnbcoll },
     { "_mbsncmp", func__mbsncmp },
     { "_mbsncoll_l", func__mbsncoll_l },
     { "_mbsrchr", func__mbsrchr },
+    { "_mbspbrk", func__mbspbrk },
     { "_mbsstr", func__mbsstr },
     { "_mbslwrupr", func__mbslwrupr },
     { "_mbsnbicmp", func__mbsnbicmp },
@@ -209,6 +219,7 @@ const struct test winetest_testlist[] =
     { "_mbsicmp", func__mbsicmp },
     { "_read", func__read },
     { "_mbsnbcat_s", func__mbsnbcat_s },
+    { "_ismbbclass", func__ismbbclass },
     { "_snprintf", func__snprintf },
     { "_snwprintf", func__snwprintf },
     { "_stricmp", func__stricmp },
@@ -287,6 +298,7 @@ const struct test winetest_testlist[] =
     { "Msvcr120Errno", func_Msvcr120Errno },
     { "ieee", func_ieee },
     { "popen", func_popen },
+    { "ProcessHeap", func_ProcessHeap },
     { "splitpath", func_splitpath },
     { "_mbstrnlen", func__mbstrnlen },
     { "_mbsstr_l", func__mbsstr_l },

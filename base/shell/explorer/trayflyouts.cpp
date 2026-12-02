@@ -9797,7 +9797,7 @@ public:
         }
         if (i >= 0 && i < (int)_countof(g_TfyPowerModes))
         {
-            if (TfyLoadPowrProf() && g_pfnPowerSetActiveScheme(NULL, &g_TfyPowerModes[i].Scheme) == ERROR_SUCCESS)
+            if (TfySetPowerMode(i))
                 m_iActive = i;
             InvalidateRect(NULL, FALSE);
         }

@@ -685,7 +685,7 @@ void CLiberControlCenter::OnControlEvent(Widget *source, ControlEvent event)
         {
             int mode = TfyActivePowerMode();
             int next = (mode + 1) % TFY_POWER_MODES;
-            if (TfyLoadPowrProf() && g_pfnPowerSetActiveScheme(NULL, &g_TfyPowerModes[next].Scheme) == ERROR_SUCCESS)
+            if (TfySetPowerMode(next))
             {
                 m_Power->SetLabel(g_TfyPowerModes[next].pszName);
                 m_Power->SetOn(next == TFY_POWER_MODES - 1);
