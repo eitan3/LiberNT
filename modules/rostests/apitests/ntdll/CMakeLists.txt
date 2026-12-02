@@ -58,6 +58,7 @@ set(ALPC_SOURCE
     TpAlpc.c)
 
 list(APPEND SOURCE
+    RtlEncodableLength.c
     ThreadLastSystemCall.c
     LdrSystemDllRelocation.c
     CurrentDirectoryBlock.c
@@ -101,6 +102,8 @@ list(APPEND SOURCE
     NtAllocateVirtualMemory.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
+    NtConvertAuxiliaryCounter.c
+    NtCopyFileChunk.c
     NtCreateFile.c
     NtCreateKey.c
     NtCreateKeyCached.c

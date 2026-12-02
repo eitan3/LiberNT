@@ -283,6 +283,10 @@ typedef struct tagLISTVIEW_INFO
   BOOL bNoItemMetrics;		/* flags if item metrics are not yet computed */
 #ifdef __REACTOS__
   BOOL bListWidthExplicit;
+  INT nExplicitListWidth;
+  BOOL bListWidthFitted;
+  INT nHoverItem;
+  INT nLabelCharWidth;
 #endif
   INT nItemHeight;
   INT nItemWidth;
@@ -436,6 +440,10 @@ typedef struct tagLISTVIEW_INFO
 
 /* default column width for items in list display mode */
 #define DEFAULT_COLUMN_WIDTH 128
+#ifdef __REACTOS__
+#define EMPTY_FITTED_COLUMN_WIDTH 8
+#define LIST_COLUMN_DEFAULT_CHARS 16
+#endif
 
 /* Size of "line" scroll for V & H scrolls */
 #define LISTVIEW_SCROLL_ICON_LINE_SIZE 37
@@ -2702,7 +2710,11 @@ static void LISTVIEW_GetItemMetrics(const LISTVIEW_INFO *infoPtr, const LVITEMW 
 	    rcText.right = infoPtr->nItemWidth - TRAILING_LABEL_PADDING;
 	    rcText.bottom = infoPtr->nItemHeight;
 	    if (infoPtr->uView == LV_VIEW_ICON)
+#ifdef __REACTOS__
+		rcText.bottom -= ICON_TOP_PADDING + (infoPtr->himlNormal ? infoPtr->iconSize.cy : 0) + ICON_BOTTOM_PADDING;
+#else
 		rcText.bottom -= ICON_TOP_PADDING + infoPtr->iconSize.cy + ICON_BOTTOM_PADDING;
+#endif
 
 	    /* now figure out the flags */
 	    if (infoPtr->uView == LV_VIEW_ICON)
@@ -2725,8 +2737,14 @@ calc_label:
 	if (infoPtr->uView == LV_VIEW_ICON)
 	{
 	    Label.left = Box.left + (infoPtr->nItemWidth - labelSize.cx) / 2;
+#ifdef __REACTOS__
+	    /* Without an image list the label comes right under the top padding, as on Windows 11 */
+	    Label.top  = Box.top + ICON_TOP_PADDING_HITABLE +
+		         (infoPtr->himlNormal ? infoPtr->iconSize.cy : 0) + ICON_BOTTOM_PADDING;
+#else
 	    Label.top  = Box.top + ICON_TOP_PADDING_HITABLE +
 		         infoPtr->iconSize.cy + ICON_BOTTOM_PADDING;
+#endif
 	    Label.right = Label.left + labelSize.cx;
 	    Label.bottom = Label.top + infoPtr->nItemHeight;
 	    if (!oversizedBox && labelSize.cy > infoPtr->ntmHeight)
@@ -3371,9 +3389,25 @@ static INT LISTVIEW_CalculateItemWidth(const LISTVIEW_INFO *infoPtr)
 	}
 
 #ifdef __REACTOS__
-        /* In list view the images come on top of the width the labels need, the default width included */
+        if (infoPtr->uView == LV_VIEW_LIST && infoPtr->bListWidthExplicit)
+            return infoPtr->nExplicitListWidth;
+        /* After a view change Windows 11 fits the list column to the labels, without the default width */
+        if (infoPtr->uView == LV_VIEW_LIST && infoPtr->bListWidthFitted)
+        {
+            /* FIXME: Windows 11 gives an item without text a width of its own (51 with the default font) */
+            nItemWidth = infoPtr->nItemCount ? nItemWidth + WIDTH_PADDING : EMPTY_FITTED_COLUMN_WIDTH;
+            if (infoPtr->himlSmall) nItemWidth += infoPtr->iconSize.cx;
+            if (infoPtr->himlState) nItemWidth += infoPtr->iconStateSize.cx;
+            return min(nItemWidth, GetSystemMetrics(SM_CXSCREEN));
+        }
+        /* In list view the default width is a number of characters, and the images come on top of it */
         if (infoPtr->uView == LV_VIEW_LIST)
-            nItemWidth = max(DEFAULT_COLUMN_WIDTH, nItemWidth + WIDTH_PADDING) - WIDTH_PADDING;
+        {
+            nItemWidth = max(LIST_COLUMN_DEFAULT_CHARS * infoPtr->nLabelCharWidth, nItemWidth + WIDTH_PADDING);
+            if (infoPtr->himlSmall) nItemWidth += infoPtr->iconSize.cx;
+            if (infoPtr->himlState) nItemWidth += infoPtr->iconStateSize.cx;
+            return min(nItemWidth, GetSystemMetrics(SM_CXSCREEN));
+        }
 #endif
         if (infoPtr->himlSmall) nItemWidth += infoPtr->iconSize.cx; 
         if (infoPtr->himlState) nItemWidth += infoPtr->iconStateSize.cx;
@@ -3411,11 +3445,14 @@ static void LISTVIEW_UpdateListWidthForItem(LISTVIEW_INFO *infoPtr,
 
     width = LISTVIEW_GetStringWidthT(infoPtr,
             item->mask & LVIF_TEXT ? item->pszText : NULL, isW);
-    width = max(DEFAULT_COLUMN_WIDTH, width + WIDTH_PADDING);
+    width += WIDTH_PADDING;
+    if (!infoPtr->bListWidthFitted)
+        width = max(LIST_COLUMN_DEFAULT_CHARS * infoPtr->nLabelCharWidth, width);
     if (infoPtr->himlSmall)
         width += infoPtr->iconSize.cx;
     if (infoPtr->himlState)
         width += infoPtr->iconStateSize.cx;
+    width = min(width, GetSystemMetrics(SM_CXSCREEN));
 
     if (width > infoPtr->nItemWidth)
         infoPtr->nItemWidth = width;
@@ -3495,7 +3532,15 @@ static void LISTVIEW_SaveTextMetrics(LISTVIEW_INFO *infoPtr)
     {
 	infoPtr->ntmHeight = tm.tmHeight;
 	infoPtr->ntmMaxCharWidth = tm.tmMaxCharWidth;
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+        infoPtr->nLabelCharWidth = tm.tmAveCharWidth;
+#endif
     }
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION != 6
+    /* Version 5 takes the width of a digit as the width of a character */
+    if (GetTextExtentPoint32A(hdc, "0", 1, &sz))
+        infoPtr->nLabelCharWidth = sz.cx;
+#endif
 
     if (GetTextExtentPoint32A(hdc, "...", 3, &sz))
 	infoPtr->nEllipsisWidth = sz.cx;
@@ -4248,6 +4293,20 @@ static inline BOOL LISTVIEW_IsHotTracking(const LISTVIEW_INFO *infoPtr)
 static LRESULT LISTVIEW_MouseHover(LISTVIEW_INFO *infoPtr, INT x, INT y)
 {
     NMHDR hdr;
+#ifdef __REACTOS__
+    HWND hwndForeground = GetForegroundWindow(), hwndFocus, hwnd;
+
+    /* Windows 11 ignores a hover while the mouse is captured, outside the foreground window,
+       and while a control that selects text, such as an edit, has the focus */
+    if (GetCapture() || !hwndForeground)
+        return 0;
+    for (hwnd = infoPtr->hwndSelf; hwnd && hwnd != hwndForeground; hwnd = GetParent(hwnd));
+    if (!hwnd)
+        return 0;
+    hwndFocus = GetFocus();
+    if (hwndFocus && (SendMessageW(hwndFocus, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL))
+        return 0;
+#endif
 
     if (notify_hdr(infoPtr, NM_HOVER, &hdr)) return 0;
 
@@ -4259,10 +4318,34 @@ static LRESULT LISTVIEW_MouseHover(LISTVIEW_INFO *infoPtr, INT x, INT y)
         pt.x = x;
         pt.y = y;
 
+#ifdef __REACTOS__
+        /* Windows 11 acts once, until the mouse moves to another item or leaves; version 5 also acts on another item */
+        LVHITTESTINFO ht;
+
+        ht.pt = pt;
+        LISTVIEW_HitTest(infoPtr, &ht, TRUE, FALSE);
+        if (LISTVIEW_GetItemAtPt(infoPtr, &item, pt) &&
+#if __WINE_COMCTL32_VERSION == 6
+            infoPtr->nHoverItem == -1)
+#else
+            item.iItem != infoPtr->nHoverItem)
+#endif
+        {
+            infoPtr->nHoverItem = item.iItem;
+            if (!(ht.flags & (LVHT_ONITEMICON | LVHT_ONITEMLABEL)))
+                return 0;
+            if (LISTVIEW_GetItemState(infoPtr, item.iItem, LVIS_SELECTED))
+                LISTVIEW_SetItemFocus(infoPtr, item.iItem);
+            else
+                LISTVIEW_SetSelection(infoPtr, item.iItem);
+            SetFocus(infoPtr->hwndSelf);
+        }
+#else
         if (LISTVIEW_GetItemAtPt(infoPtr, &item, pt))
             LISTVIEW_SetSelection(infoPtr, item.iItem);
 
         SetFocus(infoPtr->hwndSelf);
+#endif
     }
 
     return 0;
@@ -4650,6 +4733,10 @@ static LRESULT LISTVIEW_MouseMove(LISTVIEW_INFO *infoPtr, WORD fwKeys, INT x, IN
 
         ht.pt = pt;
         LISTVIEW_HitTest(infoPtr, &ht, TRUE, TRUE);
+#ifdef __REACTOS__
+        if (ht.iItem != infoPtr->nHoverItem)
+            infoPtr->nHoverItem = -1;
+#endif
 
         nmlv.iItem = ht.iItem;
         nmlv.iSubItem = ht.iSubItem;
@@ -4667,6 +4754,10 @@ static LRESULT LISTVIEW_MouseLeave(LISTVIEW_INFO *infoPtr)
 {
     HTHEME theme = GetWindowTheme(infoPtr->hwndSelf);
 
+#ifdef __REACTOS__
+    /* FIXME: Windows 11 keeps it when no mouse move over an item came before the leave */
+    infoPtr->nHoverItem = -1;
+#endif
     if (theme && IsThemePartDefined(theme, LVP_LISTITEM, 0) && infoPtr->nHotItem != -1)
     {
         INT nOldHot = infoPtr->nHotItem;
@@ -6230,6 +6321,7 @@ static BOOL LISTVIEW_DeleteAllItems(LISTVIEW_INFO *infoPtr, BOOL destroy)
     
 #ifdef __REACTOS__
     /* An emptied list goes back to its default column width, as on Windows 11 */
+    infoPtr->bListWidthFitted = FALSE;
     if (!destroy && infoPtr->uView == LV_VIEW_LIST && !infoPtr->bListWidthExplicit)
         LISTVIEW_UpdateItemSize(infoPtr);
 
@@ -9242,6 +9334,7 @@ static BOOL LISTVIEW_SetColumnWidth(LISTVIEW_INFO *infoPtr, INT nColumn, INT cx)
 #ifdef __REACTOS__
         /* Windows preserves an explicit list width across the first paint. */
         infoPtr->bListWidthExplicit = TRUE;
+        infoPtr->nExplicitListWidth = cx;
         infoPtr->bNoItemMetrics = FALSE;
 #endif
 	LISTVIEW_InvalidateList(infoPtr);
@@ -10193,6 +10286,12 @@ static INT LISTVIEW_SetView(LISTVIEW_INFO *infoPtr, DWORD nView)
       return -1;
   }
 
+#ifdef __REACTOS__
+#if __WINE_COMCTL32_VERSION != 6
+  if (infoPtr->uView == LV_VIEW_ICON)
+#endif
+      infoPtr->bListWidthFitted = TRUE;
+#endif
   infoPtr->uView = nView;
 
   SendMessageW(infoPtr->hwndEdit, WM_KILLFOCUS, 0, 0);
@@ -10484,10 +10583,14 @@ static LRESULT LISTVIEW_NCCreate(HWND hwnd, WPARAM wParam, const CREATESTRUCTW *
   infoPtr->nFocusedItem = -1;
   infoPtr->nSelectionMark = -1;
   infoPtr->nHotItem = -1;
+#ifdef __REACTOS__
+  infoPtr->nHoverItem = -1;
+#endif
   infoPtr->redraw = TRUE;
   infoPtr->bNoItemMetrics = TRUE;
 #ifdef __REACTOS__
   infoPtr->bListWidthExplicit = FALSE;
+  infoPtr->bListWidthFitted = FALSE;
 #endif
   infoPtr->notify_mask = NOTIFY_MASK_UNMASK_ALL;
   infoPtr->autoSpacing = TRUE;
@@ -12283,6 +12386,12 @@ static INT LISTVIEW_StyleChanged(LISTVIEW_INFO *infoPtr, WPARAM wStyleType,
     	HIMAGELIST himl;
 
         repaint = TRUE;
+#ifdef __REACTOS__
+#if __WINE_COMCTL32_VERSION != 6
+        if (uOldView == LVS_ICON)
+#endif
+            infoPtr->bListWidthFitted = TRUE;
+#endif
 
         /* LVM_SETVIEW doesn't change window style bits within LVS_TYPEMASK,
            changing style updates current view only when view bits change. */
@@ -13631,6 +13740,10 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 #if __WINE_COMCTL32_VERSION == 6
   case WM_MOUSELEAVE:
     return LISTVIEW_MouseLeave(infoPtr);
+#elif defined(__REACTOS__)
+  case WM_MOUSELEAVE:
+    infoPtr->nHoverItem = -1;
+    return DefWindowProcW(hwnd, uMsg, wParam, lParam);
 #endif
 
   case WM_NCDESTROY:

@@ -75,6 +75,8 @@ extern void func_NtCompareTokens(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
 extern void func_NtContinue(void);
 #endif
+extern void func_NtConvertAuxiliaryCounter(void);
+extern void func_NtCopyFileChunk(void);
 #ifdef _M_AMD64
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
@@ -291,6 +293,7 @@ extern void func_RtlWnfAndSqm(void);
 extern void func_WinSqmSession(void);
 extern void func_RtlCheckPortableOperatingSystem(void);
 
+extern void func_RtlEncodableLength(void);
 const struct test winetest_testlist[] =
 {
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
@@ -365,6 +368,8 @@ const struct test winetest_testlist[] =
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "NtContinue",                     func_NtContinue },
 #endif
+    { "NtConvertAuxiliaryCounter",      func_NtConvertAuxiliaryCounter },
+    { "NtCopyFileChunk",                func_NtCopyFileChunk },
 #ifdef _M_AMD64
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
@@ -585,5 +590,6 @@ const struct test winetest_testlist[] =
     { "RtlWnfAndSqm", func_RtlWnfAndSqm },
     { "WinSqmSession", func_WinSqmSession },
     { "RtlCheckPortableOperatingSystem", func_RtlCheckPortableOperatingSystem },
+    { "RtlEncodableLength", func_RtlEncodableLength },
     { 0, 0 }
 };

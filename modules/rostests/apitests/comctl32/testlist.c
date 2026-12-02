@@ -10,6 +10,8 @@ extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
 extern void func_ListViewActivate(void);
 extern void func_ListViewGroups(void);
+extern void func_ListViewHover(void);
+extern void func_ListViewIconLabel(void);
 extern void func_ListViewLabelEdit(void);
 extern void func_ListViewListMode(void);
 extern void func_ListViewRedrawHeader(void);
@@ -24,6 +26,7 @@ extern void func_TabControlKeys(void);
 extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
 extern void func_TaskDialogTitle(void);
+extern void func_TreeViewItemOffset(void);
 extern void func_TreeViewItemRect(void);
 extern void func_TreeViewLabelEdit(void);
 extern void func_themestate(void);
@@ -42,6 +45,8 @@ const struct test winetest_testlist[] =
     { "ImageListApi", func_ImageListApi },
     { "ListViewActivate", func_ListViewActivate },
     { "ListViewGroups", func_ListViewGroups },
+    { "ListViewHover", func_ListViewHover },
+    { "ListViewIconLabel", func_ListViewIconLabel },
     { "ListViewLabelEdit", func_ListViewLabelEdit },
     { "ListViewListMode", func_ListViewListMode },
     { "ListViewRedrawHeader", func_ListViewRedrawHeader },
@@ -56,6 +61,7 @@ const struct test winetest_testlist[] =
     { "StatusBarResize", func_StatusBarResize },
     { "SysLinkIdealSize", func_SysLinkIdealSize },
     { "TaskDialogTitle", func_TaskDialogTitle },
+    { "TreeViewItemOffset", func_TreeViewItemOffset },
     { "TreeViewItemRect", func_TreeViewItemRect },
     { "TreeViewLabelEdit", func_TreeViewLabelEdit },
     { "themestate", func_themestate },

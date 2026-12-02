@@ -3455,6 +3455,13 @@ NTSTATUS
 DxgkSwapChainInitialize(VOID);
 
 NTSTATUS
+DxgkCompositionSurfaceInitialize(VOID);
+
+NTSTATUS
+DxgkCompositionSurfaceCreate(
+    _Inout_ struct _RXGK_COMPOSITIONSURFACE_PACKET *Packet);
+
+NTSTATUS
 DxgkSwapChainDispatch(
     _Inout_ struct _RXGK_SWAPCHAIN_PACKET *Packet);
 

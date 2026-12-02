@@ -10,6 +10,8 @@ list(APPEND SOURCE
     imagelist.c
     ListViewActivate.c
     ListViewGroups.c
+    ListViewHover.c
+    ListViewIconLabel.c
     ListViewLabelEdit.c
     ListViewListMode.c
     ListViewRedrawHeader.c
@@ -24,6 +26,7 @@ list(APPEND SOURCE
     StatusBarResize.c
     SysLinkIdealSize.c
     TaskDialogTitle.c
+    TreeViewItemOffset.c
     TreeViewItemRect.c
     TreeViewLabelEdit.c
     testlist.c
