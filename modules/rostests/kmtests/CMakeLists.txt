@@ -231,6 +231,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoCreateSystemThread.c
     ntos_io/IoCsqKM.c
     ntos_io/IoCustomTargetEvent.c
+    ntos_io/IoTargetChangeAsync.c
     ntos_io/IoDeviceInterface.c
     ntos_io/IoDeviceTextProperties.c
     ntos_io/IoDeviceSecurity.c
@@ -407,6 +408,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_po/PoBatteryState.c
     ntos_po/PoFxState.c
     ntos_po/PoFxState_pnp.c
+    ntos_po/PoRequestPowerIrp.c
     ntos_po/PoPowerButton.c
     ntos_po/PoSettingSession.c
     ntos_po/PoPowerLimit.c
