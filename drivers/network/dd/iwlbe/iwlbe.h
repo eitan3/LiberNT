@@ -501,6 +501,9 @@ typedef struct _IWL_ADAPTER
 
     ULONG64 TxOk;
     ULONG64 TxError;
+    /* the places a send failed from, each logged once (iwlbe.c IwlLogSendFailure) */
+    ULONG TxFailedAt[8];
+    PCSTR TxFailedFile[8];
     ULONG64 TxBytes;
     ULONG64 RxOk;
     ULONG64 RxError;
@@ -933,7 +936,8 @@ IwlTxFrame(
     _In_ PIWL_ADAPTER Adapter,
     _In_reads_bytes_(Length) const UCHAR *Frame,
     _In_ ULONG Length,
-    _In_ BOOLEAN Management);
+    _In_ BOOLEAN Management,
+    _In_ BOOLEAN Wait);
 
 /* rx.c */
 VOID
@@ -941,6 +945,14 @@ IwlHandlePacket(
     _In_ PIWL_ADAPTER Adapter,
     _In_reads_bytes_(Length) PUCHAR Packet,
     _In_ ULONG Length);
+
+/* iwlbe.c: a send's failure logged once per place it comes from */
+VOID
+IwlLogSendFailure(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ PCSTR File,
+    _In_ ULONG Line,
+    _In_ NTSTATUS Status);
 
 NTSTATUS
 IwlSendNetBuffer(
