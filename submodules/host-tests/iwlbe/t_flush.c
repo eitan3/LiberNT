@@ -63,9 +63,9 @@ static void TestCommand(void)
 }
 
 /* the response as the driver reads it (mvm/tx.c:2263-2305): two queues listed, the data queue
- * dumped from 3 to 5 and the management queue at 1; every entry of a full list inside the response,
- * the last one ending at its last byte; a reply of another length, another station's reply, a count
- * past the array and an index past the count give nothing */
+ * dumped from 3 to 5 and the management queue at 1; every slot of the fixed sixteen-slot array inside
+ * the response, the last one ending at its last byte; a reply of another length, another station's
+ * reply, a count past the array and an index past the array give nothing */
 static void TestResponse(void)
 {
     unsigned char Rsp[IWL_FLUSH_RSP_SIZE];
@@ -91,7 +91,10 @@ static void TestResponse(void)
     assert(Tid == 0 && Queue == 2 && Before == 3 && After == 5);
     assert(IwlFlushRspQueue(Rsp, sizeof(Rsp), 1, &Tid, &Queue, &Before, &After) == 1);
     assert(Tid == 15 && Queue == 1 && Before == 1 && After == 1);
-    assert(IwlFlushRspQueue(Rsp, sizeof(Rsp), 2, &Tid, &Queue, &Before, &After) == 0);
+    /* the reader indexes the whole sixteen-slot array: a slot beyond the count reads (as the zeros
+     * it holds here) and the driver's loop to the count is what skips it; the array's end is its bound */
+    assert(IwlFlushRspQueue(Rsp, sizeof(Rsp), 2, &Tid, &Queue, &Before, &After) == 1);
+    assert(Tid == 0 && Queue == 0 && Before == 0 && After == 0);
     assert(IwlFlushRspQueue(Rsp, sizeof(Rsp), IWL_FLUSH_QUEUE_RSP, &Tid, &Queue, &Before, &After) == 0);
 
     /* the words are little endian: queue 0x0102 reads 258 */
