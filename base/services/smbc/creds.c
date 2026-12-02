@@ -21,9 +21,9 @@
  *
  * The prompt: a SYSTEM service has no desktop, so the engine starts smbcred.exe in the caller's
  * session (WTSQueryUserToken + CreateProcessAsUser, winsta0\default) and reads the answer from
- * a named pipe of its own. The CONNECT budget bounds the wait (SMB2_RDR_CONNECT_BUDGET_MS less
- * the logon's share); a late answer with "remember me" is still stored by a thread that keeps
- * the pipe open, so the next access works without typing again.
+ * a named pipe of its own. The CONNECT budget bounds the wait (SmbcCredPromptWait: what is left of the
+ * budget when the prompt starts, less the logon's reserve); a late answer with "remember me" is still stored
+ * by a thread that keeps the pipe open, so the next access works without typing again.
  *
  * The first part of this file is plain C and is compiled on the host by hosttests/creds_test.c.
  */
@@ -271,6 +271,16 @@ SmbcCredAnswerDecode(const unsigned char *Buffer, size_t Size, SMBC_CRED_ANSWER 
     return 1;
 }
 
+unsigned long
+SmbcCredPromptWait(unsigned long BudgetMs, unsigned long ElapsedMs)
+{
+    unsigned long Left = ElapsedMs < BudgetMs ? BudgetMs - ElapsedMs : 0;
+
+    if (Left > SMBC_CRED_LOGON_RESERVE_MS + SMBC_CRED_PROMPT_MIN_MS)
+        return Left - SMBC_CRED_LOGON_RESERVE_MS;
+    return Left / 2;
+}
+
 #if !defined(SMBC_CREDS_HOST_TEST) && !defined(SMBC_CREDS_CODECS_ONLY)
 /* ---- the store, the prompt and the CONNECT (the service, as SYSTEM) ---------------------------- */
 
@@ -307,13 +317,15 @@ SmbcCredAnswerDecode(const unsigned char *Buffer, size_t Size, SMBC_CRED_ANSWER 
 #define SMBC_CRED_HELPER       L"smbcred.exe"
 #define SMBC_CRED_PIPE_PREFIX  L"\\\\.\\pipe\\smbc-cred-"
 #define SMBC_CRED_LATE_WAIT_MS (10 * 60 * 1000)  /* how long a late answer is still accepted */
-#define SMBC_CRED_PROMPT_SLACK_MS 1500            /* the logon's share of the connect budget */
 #define SMBC_CRED_RECORD_MAX   (SMBC_CRED_HEADER_SIZE + SMBC_CRED_MAX_SERVER + SMBC_CRED_MAX_USER + \
                                 SMBC_CRED_MAX_DOMAIN + SMBC_CRED_MAX_PASSWORD)
 #define SMBC_CRED_PATH_CHARS   (SMBC_CRED_MAX_SERVER + 96)
 #define SMBC_CRED_SESSION_MAX   8              /* session-only accounts the engine keeps in memory */
 
 #ifndef SMBC_CREDS_STORE_ONLY
+/* the logon's reserve (creds.h) is the redirector's command budget */
+typedef char SMBC_CRED_RESERVE_IS_COMMAND_BUDGET[(SMBC_CRED_LOGON_RESERVE_MS == SMB2_RDR_COMMAND_BUDGET_MS) ? 1 : -1];
+
 /* the private data the engine hands the callback: engine.c's SMBC_CB, field for field */
 typedef struct _SMBC_CRED_CB {
     int Done;
@@ -1484,7 +1496,8 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     SMBC_POLICY_DECISION Decision;
     PSMBC_CRED_ANSWER Answer = NULL;
     PCSTR Target;
-    DWORD Budget, PromptMs, WaitMs, Started = GetTickCount();
+    DWORD PromptMs, WaitMs, Started = GetTickCount();
+    ULONGLONG Started64 = GetTickCount64();
     ULONG Quarantined = 0;
     int Found, Status, PromptResult, Refused;
 
@@ -1503,10 +1516,9 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     if (Found == 1)
         lstrcpynA(Source, "stored", sizeof(Source));
 
-    /* the connect budget bounds the prompt; the logon keeps the rest of it */
+    /* the connect budget bounds the prompt; the logon keeps its reserve of it */
     WaitMs = Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS;
-    Budget = WaitMs < SMB2_RDR_CONNECT_BUDGET_MS ? WaitMs : SMB2_RDR_CONNECT_BUDGET_MS;
-    PromptMs = Budget > SMBC_CRED_PROMPT_SLACK_MS ? Budget - SMBC_CRED_PROMPT_SLACK_MS : Budget / 2;
+    PromptMs = SmbcCredPromptWait(WaitMs, (DWORD)(GetTickCount64() - Started64));
     /* the lookup's share of the connect chain and which way this connect goes (DELAY.md) */
     SmbcLog("smbc: creds: connect %S: %s after %lu ms (the prompt gets %lu ms)\n", Server,
             Found == 1 ? "a stored record, the logon comes first" :
