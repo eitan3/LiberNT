@@ -1543,6 +1543,44 @@ IwlDisconnectCancel(
     IwlCompleteDisconnectOid(Adapter, Request, NDIS_STATUS_FAILURE);
 }
 
+/* A management frame let go before the station goes: the queue's frames are the firmware's to
+ * transmit, and the worker's pass brings their responses back (IwlHandleTxResponse -> IwlReclaimTx
+ * moves the read pointer); waited for by the interrupt time, a sleep a clock tick at least.  The
+ * reference sends its deauthentication from mac80211 and removes the station afterwards
+ * (iwl_mvm_mld_rm_sta, mvm/mld-sta.c:788-829, which flushes every TID: 0xffff at :807 and keeps
+ * no TID back, so the driver's flush keeps 0xffff too), and the driver's flush dropped the frame it
+ * had queued 20 ms before: the second image of WIFI-20 shows queue 1 tid 15 read 2 -> 3 at every
+ * leave, the AP keeping the station and answering the rejoin with status 30 */
+static
+VOID
+IwlWaitQueueDrain(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ PIWL_TXQ Queue,
+    _In_ ULONG Milliseconds,
+    _In_ PCSTR What)
+{
+    ULONGLONG Start = KeQueryInterruptTime(), Now;
+    BOOLEAN Busy;
+
+    do
+    {
+        NdisAcquireSpinLock(&Adapter->TxLock);
+        Busy = Queue->Ready && Queue->Read != Queue->Write;
+        NdisReleaseSpinLock(&Adapter->TxLock);
+        if (!Busy)
+            break;
+        IwlSleep(1);
+        Now = KeQueryInterruptTime();
+    } while (Now - Start < (ULONGLONG)Milliseconds * 10000);
+
+    Now = KeQueryInterruptTime();
+    if (Busy)
+        DPRINT1("IWLBE: %s not out after %lu ms: the station's flush takes it\n", What,
+                (ULONG)((Now - Start) / 10000));
+    else
+        DPRINT1("IWLBE: %s out after %lu ms\n", What, (ULONG)((Now - Start) / 10000));
+}
+
 static
 VOID
 IwlLeave(
@@ -1565,7 +1603,7 @@ IwlLeave(
         Frame[Length++] = 3;
         Frame[Length++] = 0;
         IwlSendManagement(Adapter, Frame, Length);
-        IwlSleep(20);
+        IwlWaitQueueDrain(Adapter, &Adapter->MgmtQueue, IWL_DEAUTH_WAIT_MS, "deauth");
     }
 
     NdisAcquireSpinLock(&Adapter->Lock);
