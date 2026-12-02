@@ -63,6 +63,7 @@ KMT_TESTFUNC Test_Dxgmms2VidMm;
 KMT_TESTFUNC Test_DxgkWddmAbi;
 #endif
 #ifdef KMT_KCSAN
+KMT_TESTFUNC Test_KernelRaceLookaside;
 KMT_TESTFUNC Test_KernelRaceSampling;
 #endif
 #ifdef KMT_KASAN
@@ -269,6 +270,7 @@ KMT_TESTFUNC Test_KdbContextCommands;
 KMT_TESTFUNC Test_KdbLocks;
 KMT_TESTFUNC Test_KdbThreadApc;
 KMT_TESTFUNC Test_KdChangeOption;
+KMT_TESTFUNC Test_KdBootDebugger;
 KMT_TESTFUNC Test_KdComPortInUse;
 KMT_TESTFUNC Test_KdbSystemBreak;
 KMT_TESTFUNC Test_KdShutdownCrash;
@@ -394,6 +396,7 @@ KMT_TESTFUNC Test_MmLargePages;
 KMT_TESTFUNC Test_MmSection;
 KMT_TESTFUNC Test_MmSectionPartition;
 KMT_TESTFUNC Test_MmSystemViewCache;
+KMT_TESTFUNC Test_MmSystemViewSpace;
 KMT_TESTFUNC Test_MmWddmRanges;
 KMT_TESTFUNC Test_MmPhysicalAddressRace;
 KMT_TESTFUNC Test_MmWddmRotate;
@@ -578,6 +581,7 @@ const KMT_TEST TestList[] =
     { "DxgkWddmAbi",                       Test_DxgkWddmAbi },
 #endif
 #ifdef KMT_KCSAN
+    { "KernelRaceLookaside",               Test_KernelRaceLookaside },
     { "KernelRaceSampling",                Test_KernelRaceSampling },
 #endif
 #ifdef KMT_KASAN
@@ -772,6 +776,7 @@ const KMT_TEST TestList[] =
     { "-KdbLocks",                          Test_KdbLocks },
     { "-KdbThreadApc",                      Test_KdbThreadApc },
     { "KdChangeOption",                     Test_KdChangeOption },
+    { "KdBootDebugger",                     Test_KdBootDebugger },
     { "KdComPortInUse",                     Test_KdComPortInUse },
     { "KdDebuggerPresent",                  Test_KdDebuggerPresent },
     { "KdPrintComponent",                   Test_KdPrintComponent },
@@ -880,6 +885,7 @@ const KMT_TEST TestList[] =
     { "MmSection",                          Test_MmSection },
     { "MmSectionPartition",                 Test_MmSectionPartition },
     { "MmSystemViewCache",                  Test_MmSystemViewCache },
+    { "MmSystemViewSpace",                  Test_MmSystemViewSpace },
     { "MmWddmRanges",                       Test_MmWddmRanges },
     { "MmPhysicalAddressRace",              Test_MmPhysicalAddressRace },
     { "MmWddmRotate",                       Test_MmWddmRotate },

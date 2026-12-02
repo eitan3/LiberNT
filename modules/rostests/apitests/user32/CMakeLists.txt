@@ -1,6 +1,7 @@
 add_subdirectory(makeimg)
 
 list(APPEND SOURCE
+    LayeredWindowAlpha.c
     TouchProximity.c
     AltTabHook.c
     AnimatedCursor.c
@@ -8,6 +9,9 @@ list(APPEND SOURCE
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c
+    CallWndProcHookThread.c
+    MinimizeSizeMessage.c
+    MinimizeZOrder.c
     CallWindowProc.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
@@ -82,6 +86,7 @@ list(APPEND SOURCE
     GetPointerDevices.c
     GetSetWindowInt.c
     GetSystemMetrics.c
+    GetTitleBarInfo.c
     GetTitleBarInfoEx.c
     GetUserObjectInformation.c
     GetWindowPlacement.c

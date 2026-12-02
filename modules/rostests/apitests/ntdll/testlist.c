@@ -2,6 +2,9 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_LdrSystemDllRelocation(void);
+extern void func_InformationClassWin11(void);
+extern void func_CurrentDirectoryBlock(void);
 extern void func_ThreadLastSystemCall(void);
 extern void func_NtNotifyChangeKey(void);
 extern void func__i64toa(void);
@@ -283,12 +286,16 @@ extern void func_ProcessUserModeIopl(void);
 extern void func_LinkReparseLimit(void);
 extern void func_ObjectQuotaLimit(void);
 extern void func_ObHandleRace(void);
+extern void func_ObjectAceInheritance(void);
 extern void func_RtlWnfAndSqm(void);
 extern void func_WinSqmSession(void);
 extern void func_RtlCheckPortableOperatingSystem(void);
 
 const struct test winetest_testlist[] =
 {
+    { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
+    { "InformationClassWin11", func_InformationClassWin11 },
+    { "CurrentDirectoryBlock", func_CurrentDirectoryBlock },
     { "ThreadLastSystemCall", func_ThreadLastSystemCall },
     { "NtNotifyChangeKey", func_NtNotifyChangeKey },
     // CRT tests from ../crt
@@ -574,6 +581,7 @@ const struct test winetest_testlist[] =
     { "LinkReparseLimit",               func_LinkReparseLimit },
     { "ObjectQuotaLimit",               func_ObjectQuotaLimit },
     { "ObHandleRace",                   func_ObHandleRace },
+    { "ObjectAceInheritance",           func_ObjectAceInheritance },
     { "RtlWnfAndSqm", func_RtlWnfAndSqm },
     { "WinSqmSession", func_WinSqmSession },
     { "RtlCheckPortableOperatingSystem", func_RtlCheckPortableOperatingSystem },

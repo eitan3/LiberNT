@@ -124,8 +124,6 @@ RdpTestStart(PRDP_TEST_SETUP Setup)
     RegSetValueExW(Setup->Key, L"fDenyTSConnections", 0, REG_DWORD, (BYTE *)&Value, sizeof(Value));
     WSAStartup(MAKEWORD(2, 2), &Data);
     Setup->Started = TRUE;
-    /* TODO: the clients use FreeRDP's own NTLM; LiberNT's Negotiate client fails CredSSP with SEC_E_INVALID_TOKEN */
-    SetEnvironmentVariableA("WINPR_NATIVE_SSPI", "0");
     ok(WaitForListener(), "Port 3389 does not listen with Remote Desktop on\n");
     Sleep(2000);
     return TRUE;
@@ -228,15 +226,20 @@ ClientThread(PVOID Parameter)
     char Routing[64];
     freerdp *Instance = Client->Instance;
     rdpSettings *Settings = Instance->context->settings;
-    DWORD Count;
+    char Computer[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD Count, Size = sizeof(Computer);
     BOOL Set;
 
-    Set = freerdp_settings_set_string(Settings, FreeRDP_ServerHostname, "127.0.0.1") &&
+    /* Windows 11 refuses explicit NTLM credentials without a domain to SYSTEM on a loopback connection */
+    Set = GetComputerNameA(Computer, &Size) &&
+          freerdp_settings_set_string(Settings, FreeRDP_Domain, Computer) &&
+          freerdp_settings_set_string(Settings, FreeRDP_ServerHostname, "127.0.0.1") &&
           freerdp_settings_set_uint32(Settings, FreeRDP_ServerPort, 3389) &&
           freerdp_settings_set_string(Settings, FreeRDP_Username, Client->User) &&
           freerdp_settings_set_string(Settings, FreeRDP_Password, Client->Password ? Client->Password : RdpTestPassword()) &&
           freerdp_settings_set_bool(Settings, FreeRDP_IgnoreCertificate, TRUE) &&
           freerdp_settings_set_bool(Settings, FreeRDP_NlaSecurity, TRUE) &&
+          freerdp_settings_set_bool(Settings, FreeRDP_ExtSecurity, TRUE) &&
           freerdp_settings_set_bool(Settings, FreeRDP_DeactivateClientDecoding, TRUE);
     if (Set && Client->RoutingUser)
     {

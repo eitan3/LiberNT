@@ -74,6 +74,7 @@ list(APPEND SOURCE
     PenDelete.c
     Rectangle.c
     RealizePalette.c
+    RegionLockRace.c
     ScreenRows.c
     SelectObject.c
     SetBoundsRect.c
@@ -88,6 +89,7 @@ list(APPEND SOURCE
     SetWindowExtEx.c
     SetWorldTransform.c
     StretchBlt.c
+    StretchDIBitsLimits.c
     TextTransform.c
     TypoMetrics.c)
 
