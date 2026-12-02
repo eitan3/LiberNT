@@ -2914,9 +2914,15 @@ DxgkCreateCddContext(
             break;
         }
     }
-    if ((!Metadata.GpuMmuSupported && !Metadata.IoMmuSupported) ||
-        !Adapter->GpuMmuCapsValid || !Adapter->PageTableLevelsValid || !HasAperture)
+    if (!DxgkContextCreateCoreCddUsesVirtualAddressing(
+            Metadata.GpuMmuSupported != FALSE,
+            Metadata.IoMmuSupported != FALSE,
+            Adapter->GpuMmuCapsValid,
+            Adapter->PageTableLevelsValid,
+            HasAperture))
+    {
         return DxgkCreateContext(CreateContext);
+    }
     /* GDI must use the node's addressing contract, just like user contexts.
      * The GPUVA context creator installs the process root page table. */
     RtlZeroMemory(&VirtualContext, sizeof(VirtualContext));

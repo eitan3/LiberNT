@@ -203,7 +203,7 @@ struct Compositor
     /* ClientCopies fences the copies Begin makes of new client publications.
      * A copy made after that fence cannot be released early. */
     BOOL CopyingClients, ClientCopiesFenced, ClientCopiesUnfenced;
-    Texture Canvas, Backdrop, Mica, PointerImage, PointerInvert, Hud;
+    Texture Canvas, Backdrop, Mica, PointerImage, PointerInvert, Hud, EmptyTexture;
     BOOL MicaValid;
     ID3D11Texture2D *BackBuffer, *Mirror;
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
@@ -424,7 +424,12 @@ BOOL Draw(Texture &Target,
     State.Context->VSSetConstantBuffers(0, 1, &Upload->Resource);
     State.Context->PSSetConstantBuffers(0, 1, &Upload->Resource);
     State.Context->PSSetSamplers(0, 1, &State.Sampler);
-    ID3D11ShaderResourceView *Views[3] = {Source, Backdrop, Buttons};
+    ID3D11ShaderResourceView *Fallback = State.EmptyTexture.View;
+    ID3D11ShaderResourceView *Views[3] = {
+        Source ? Source : Fallback,
+        Backdrop ? Backdrop : Fallback,
+        Buttons ? Buttons : Fallback,
+    };
     State.Context->PSSetShaderResources(0, ARRAYSIZE(Views), Views);
     for (ULONG Index = 0; Index < ScissorCount; ++Index)
     {
@@ -1968,9 +1973,11 @@ DwmD3dInitialize(LONG Width, LONG Height)
     if (!State.Runtime) State.Runtime = LoadLibraryW(L"d3d11.dll");
     if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
     if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
+    static const BYTE ZeroPixel[4] = {};
     IDXGIAdapter1 *Adapter = NULL;
     BOOL Success = State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) &&
-        CreateSwapChain(Adapter) && CreateShaders() && BindOutput();
+        CreateSwapChain(Adapter) && CreateShaders() &&
+        CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel)) && BindOutput();
     if (Success)
     {
         SetNativeTraceProvider(Adapter);
@@ -2030,6 +2037,7 @@ DwmD3dShutdown(void)
     State.PointerImage.Reset();
     State.PointerInvert.Reset();
     State.Hud.Reset();
+    State.EmptyTexture.Reset();
     Release(State.Mirror);
     Release(State.BackBuffer);
     Release(State.ClientCopies);
