@@ -209,7 +209,7 @@ IwlSendManagement(
      * (iwlsec.h IwlTxProtection), the firmware encrypting nothing */
     if (Length + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN > sizeof(Protected) ||
         IwlFrameProtection(Adapter, Frame, Length, DOT11_HEADER_LENGTH, IWL_EXEMPT_NONE, Tk, &Pn) != IwlTxCcmp)
-        return IwlTxFrame(Adapter, Frame, Length, TRUE);
+        return IwlTxFrame(Adapter, Frame, Length, TRUE, TRUE);
 
     RtlCopyMemory(Protected, Frame, DOT11_HEADER_LENGTH);
     Protected[1] |= DOT11_FC1_PROTECTED;
@@ -217,7 +217,7 @@ IwlSendManagement(
                     Frame + DOT11_HEADER_LENGTH, Length - DOT11_HEADER_LENGTH,
                     Protected + DOT11_HEADER_LENGTH);
     RtlSecureZeroMemory(Tk, sizeof(Tk));
-    return IwlTxFrame(Adapter, Protected, Length + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN, TRUE);
+    return IwlTxFrame(Adapter, Protected, Length + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN, TRUE, TRUE);
 }
 
 static
@@ -1151,7 +1151,7 @@ IwlSaeExchange(
         KeClearEvent(&Adapter->MlmeEvent);
         Adapter->SaeSequence = 0;
         Adapter->MlmeExpect = DOT11_SUBTYPE_AUTH;
-        IwlTxFrame(Adapter, Frame, Length, TRUE);
+        IwlTxFrame(Adapter, Frame, Length, TRUE, TRUE);
         if (IwlWaitMlme(Adapter, IWL_SAE_TIMEOUT_MS) && Adapter->SaeSequence == Sequence)
             return TRUE;
     }
@@ -1245,7 +1245,7 @@ IwlAuthenticate(
 
         KeClearEvent(&Adapter->MlmeEvent);
         Adapter->MlmeExpect = DOT11_SUBTYPE_AUTH;
-        IwlTxFrame(Adapter, Frame, Length, TRUE);
+        IwlTxFrame(Adapter, Frame, Length, TRUE, TRUE);
         if (IwlWaitMlme(Adapter, IWL_AUTH_TIMEOUT_MS))
         {
             DPRINT1("IWLBE: authentication status %u\n", Adapter->MlmeStatus);
@@ -1334,7 +1334,7 @@ IwlAssociate(
 
         KeClearEvent(&Adapter->MlmeEvent);
         Adapter->MlmeExpect = DOT11_SUBTYPE_ASSOC_RESP;
-        IwlTxFrame(Adapter, Frame, Length, TRUE);
+        IwlTxFrame(Adapter, Frame, Length, TRUE, TRUE);
         if (IwlWaitMlme(Adapter, IWL_ASSOC_TIMEOUT_MS))
         {
             const UCHAR* Timeout;
