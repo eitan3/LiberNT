@@ -24,8 +24,8 @@
 
 #define SMB2_RDR_PROTOCOL_VERSION     1
 
-/* the driver's wait (plan A5.6): connect + command + slack, in milliseconds */
-#define SMB2_RDR_CONNECT_BUDGET_MS    10000
+/* the driver's wait (plan A5.6): connect + command + slack, in milliseconds; the connect share is the prompt's (creds.c SmbcCredPromptWait) */
+#define SMB2_RDR_CONNECT_BUDGET_MS    60000
 #define SMB2_RDR_COMMAND_BUDGET_MS    30000
 #define SMB2_RDR_SLACK_MS              5000
 #define SMB2_RDR_BUDGET_MS \
