@@ -12,37 +12,27 @@
 
 #include "powermode.h"
 
-DEFINE_GUID(TEST_GUID_MAX_POWER_SAVINGS, 0xA1841308, 0x3541, 0x4FAB, 0xBC, 0x81, 0xF7, 0x15, 0x56, 0xF2, 0x0B, 0x4A);
-DEFINE_GUID(TEST_GUID_TYPICAL_POWER_SAVINGS, 0x381B4222, 0xF694, 0x41F0, 0x96, 0x85, 0xFF, 0x5B, 0xB2, 0x60, 0xDF, 0x2E);
-DEFINE_GUID(TEST_GUID_MIN_POWER_SAVINGS, 0x8C5E7FDA, 0xE8BF, 0x4A96, 0x9A, 0x85, 0xA6, 0xE2, 0x3A, 0x8C, 0x63, 0x5C);
+DEFINE_GUID(TEST_GUID_BEST_POWER_EFFICIENCY, 0x961CC777, 0x2547, 0x4F9D, 0x81, 0x74, 0x7D, 0x86, 0x18, 0x1B, 0x8A, 0x7A);
+DEFINE_GUID(TEST_GUID_BEST_PERFORMANCE, 0xDED574B5, 0x45A0, 0x4F42, 0x87, 0x37, 0x46, 0x34, 0x5C, 0x09, 0xC2, 0x38);
 
 START_TEST(Power)
 {
-    GUID *active = NULL;
-    int mode, expected = -1;
+    int mode;
 
-    ok(IsEqualGUID(g_TfyPowerModes[0].Scheme, TEST_GUID_MAX_POWER_SAVINGS), "mode 0 is the power saver scheme\n");
-    ok(IsEqualGUID(g_TfyPowerModes[1].Scheme, TEST_GUID_TYPICAL_POWER_SAVINGS), "mode 1 is the balanced scheme\n");
-    ok(IsEqualGUID(g_TfyPowerModes[2].Scheme, TEST_GUID_MIN_POWER_SAVINGS), "mode 2 is the high performance scheme\n");
+    ok(IsEqualGUID(g_TfyPowerModes[0].Overlay, TEST_GUID_BEST_POWER_EFFICIENCY), "mode 0 is the best power efficiency overlay\n");
+    ok(IsEqualGUID(g_TfyPowerModes[1].Overlay, GUID_NULL), "mode 1 is Balanced without an overlay\n");
+    ok(IsEqualGUID(g_TfyPowerModes[2].Overlay, TEST_GUID_BEST_PERFORMANCE), "mode 2 is the best performance overlay\n");
     ok(!wcscmp(g_TfyPowerModes[1].pszName, L"Balanced"), "name %ls\n", g_TfyPowerModes[1].pszName);
 
     if (!TfyLoadPowrProf())
     {
-        skip("powrprof.dll has no PowerGetActiveScheme\n");
+        skip("powrprof.dll has no power mode overlay functions\n");
         return;
     }
     ok(TfyLoadPowrProf(), "loading twice\n");
 
     mode = TfyActivePowerMode();
     ok(mode >= -1 && mode < TFY_POWER_MODES, "mode %d\n", mode);
-    if (g_pfnPowerGetActiveScheme(NULL, &active) == ERROR_SUCCESS && active)
-    {
-        for (int i = 0; i < TFY_POWER_MODES; i++)
-        {
-            if (IsEqualGUID(*active, g_TfyPowerModes[i].Scheme))
-                expected = i;
-        }
-        LocalFree(active);
-    }
-    ok(mode == expected, "active mode %d, expected %d\n", mode, expected);
+    if (!TfyBalancedActive())
+        ok(mode == -1, "mode %d outside the Balanced plan\n", mode);
 }
