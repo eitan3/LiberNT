@@ -2,6 +2,10 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_LayeredWindowAlpha(void);
+extern void func_CallWndProcHookThread(void);
+extern void func_MinimizeSizeMessage(void);
+extern void func_MinimizeZOrder(void);
 extern void func_TouchProximity(void);
 extern void func_DeleteItemMessage(void);
 extern void func_RegisterTouchWindow(void);
@@ -83,6 +87,7 @@ extern void func_GetPeekMessage(void);
 extern void func_GetPointerDevices(void);
 extern void func_GetSetWindowInt(void);
 extern void func_GetSystemMetrics(void);
+extern void func_GetTitleBarInfo(void);
 extern void func_GetTitleBarInfoEx(void);
 extern void func_GetUserObjectInformation(void);
 extern void func_GetWindowPlacement(void);
@@ -189,6 +194,10 @@ extern void func_wsprintfApi(void);
 
 const struct test winetest_testlist[] =
 {
+    { "LayeredWindowAlpha", func_LayeredWindowAlpha },
+    { "CallWndProcHookThread", func_CallWndProcHookThread },
+    { "MinimizeSizeMessage", func_MinimizeSizeMessage },
+    { "MinimizeZOrder", func_MinimizeZOrder },
     { "TouchProximity", func_TouchProximity },
     { "DeleteItemMessage", func_DeleteItemMessage },
     { "RegisterTouchWindow", func_RegisterTouchWindow },
@@ -270,6 +279,7 @@ const struct test winetest_testlist[] =
     { "GetPointerDevices", func_GetPointerDevices },
     { "GetSetWindowInt", func_GetSetWindowInt },
     { "GetSystemMetrics", func_GetSystemMetrics },
+    { "GetTitleBarInfo", func_GetTitleBarInfo },
     { "GetTitleBarInfoEx", func_GetTitleBarInfoEx },
     { "GetUserObjectInformation", func_GetUserObjectInformation },
     { "GetWindowPlacement", func_GetWindowPlacement },

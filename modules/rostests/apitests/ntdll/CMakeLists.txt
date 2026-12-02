@@ -59,6 +59,8 @@ set(ALPC_SOURCE
 
 list(APPEND SOURCE
     ThreadLastSystemCall.c
+    LdrSystemDllRelocation.c
+    CurrentDirectoryBlock.c
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
@@ -143,6 +145,7 @@ list(APPEND SOURCE
     NtQueryAttributesFile.c
     NtQueryInformationFile.c
     NtQueryDirectoryFile.c
+    InformationClassWin11.c
     NtQueryInformationProcess.c
     NtQueryInformationThread.c
     NtQueryInformationToken.c
@@ -203,6 +206,7 @@ list(APPEND SOURCE
     MemoryImageInformation.c
     PartialImageMap.c
     ObjectQuotaLimit.c
+    ObjectAceInheritance.c
     ObjectTypeIndex.c
     ObHandleRace.c
     LinkReparseLimit.c

@@ -34,6 +34,7 @@ static WCHAR RemoteLogonDomain[256];
 static WCHAR RemoteLogonPassword[256];
 static BOOL RemoteContention;
 static BOOL RemoteContentionLogon;
+static BOOL RemoteBusyQuestion;
 static ULONG RemoteContentionConnection;
 static UCHAR RemoteContentionSid[SECURITY_MAX_SID_SIZE];
 static WCHAR RemoteContentionUser[514];
@@ -44,6 +45,17 @@ NotifyWindows(
     _In_ DWORD Event)
 {
     NtUserCallTwoParam(Event, RemoteSessionId, ROS_WTS_NOTIFY);
+}
+
+/* FIXME: Windows 11 sends the windows of a session that connects WM_TIMECHANGE twice; where the second comes from is unknown */
+static
+VOID
+NotifyTimeChange(VOID)
+{
+    DWORD Recipients = BSM_APPLICATIONS | BSM_ALLDESKTOPS;
+
+    if (BroadcastSystemMessageW(BSF_POSTMESSAGE | BSF_FORCEIFHUNG, &Recipients, WM_TIMECHANGE, 0, 0) < 0)
+        ERR("WL: Cannot tell session %lu that the time may have changed: %lu\n", RemoteSessionId, GetLastError());
 }
 
 static
@@ -349,6 +361,7 @@ ConnectRemote(
         NotifyWindows(WTS_SESSION_LOCK);
     SetRemoteRecord(TRUE, TRUE, Message->Connection);
     NotifyWindows(WTS_REMOTE_CONNECT);
+    NotifyTimeChange();
     NotifyServices(WTS_REMOTE_CONNECT, RemoteSessionId);
     if (!bLocked)
         NotifyServices(WTS_SESSION_LOCK, RemoteSessionId);
@@ -552,6 +565,24 @@ HandleRemoteLogonDone(
     }
 }
 
+static
+DWORD
+AskSessionBusy(
+    _In_ PWLSESSION Session,
+    _In_ PREMOTE_CONSOLE_MESSAGE Message)
+{
+    WCHAR Minutes[16];
+    INT Answer;
+
+    if (Session->LogonState != STATE_LOGGED_OFF || RemoteConnected || !RemoteOnlySession())
+        return ERROR_INVALID_STATE;
+    RemoteBusyQuestion = TRUE;
+    StringCchPrintfW(Minutes, ARRAYSIZE(Minutes), L"%lu", Message->Status);
+    Answer = AskOnDesktop(NULL, IDS_SESSION_BUSY, IDS_CONSOLE_CONTENTION_TITLE, Minutes,
+                          MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST, 30000);
+    return Answer == IDYES ? ERROR_SUCCESS : Answer == IDNO ? ERROR_CANCELLED : ERROR_TIMEOUT;
+}
+
 LRESULT
 HandleRemoteConsoleMessage(
     _In_ PWLSESSION Session,
@@ -567,6 +598,8 @@ HandleRemoteConsoleMessage(
             return AttachUserSession(Session);
         case REMOTE_CONSOLE_LEAVE:
             return LeaveConsole(Session);
+        case REMOTE_CONSOLE_BUSY:
+            return AskSessionBusy(Session, Message);
         default:
             return ERROR_INVALID_FUNCTION;
     }
@@ -581,6 +614,7 @@ HandleConsoleSignIn(
         RemoteLeftSession = FALSE;
         SetRemoteRecord(FALSE, FALSE, 0);
         NotifyWindows(WTS_CONSOLE_CONNECT);
+        NotifyTimeChange();
         NotifyServices(WTS_CONSOLE_CONNECT, RemoteSessionId);
         NotifyServices(WTS_SESSION_UNLOCK, RemoteSessionId);
     }
@@ -671,6 +705,8 @@ RemoteConsoleThread(
                 Message.Code = REMOTE_CONSOLE_DISCONNECT;
                 SendMessageW(Session->SASWindow, WLX_WM_REMOTE_CONSOLE, 0, (LPARAM)&Message);
             }
+            if (RemoteBusyQuestion)
+                PostMessageW(Session->SASWindow, WLX_WM_REMOTE_END, 0, 0);
         }
         if (!DisconnectNamedPipe(Pipe) && GetLastError() != ERROR_PIPE_NOT_CONNECTED)
         {
@@ -704,6 +740,7 @@ TakeConsole(VOID)
         return lRet;
     }
     NotifyWindows(WTS_CONSOLE_CONNECT);
+    NotifyTimeChange();
     NotifyServices(WTS_CONSOLE_CONNECT, RemoteSessionId);
     return ERROR_SUCCESS;
 }
