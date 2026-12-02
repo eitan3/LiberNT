@@ -772,6 +772,7 @@ IwlReceiveData(
     NdisReleaseSpinLock(&Adapter->Lock);
 
     InterlockedIncrement(&Adapter->RxIndicated);
+    IwlWorkerPhase(Adapter, IWL_WORKER_INDICATE);
     NdisMIndicateReceiveNetBufferLists(Adapter->MiniportAdapterHandle,
                                        Nbl,
                                        NDIS_DEFAULT_PORT_NUMBER,
@@ -1740,6 +1741,7 @@ IwlCheckLink(
     _In_ PIWL_ADAPTER Adapter)
 {
     ULONGLONG Now = KeQueryInterruptTime(), Last, Data;
+    ULONG Closed;
     BOOLEAN Lost, Kept, Counters;
 
     NdisAcquireSpinLock(&Adapter->Lock);
@@ -1764,6 +1766,31 @@ IwlCheckLink(
     if (Counters)
         Adapter->CountersTime = Now;
     NdisReleaseSpinLock(&Adapter->Lock);
+
+    /* the receive side as the watchdog sees it: frames the firmware closed and the worker did not
+     * read for IWL_RX_STALL_MS, with the worker's phase and the pass it is in (the receive freeze of
+     * WIFI-20's second image: closed 1196, read 962, for seven seconds, and nothing said where the
+     * worker stood); once, then again every IWL_RX_STALL_PRINT_MS while it lasts */
+    Closed = IwlLe16(Adapter->RxStatus.Va) & (IWL_RX_RING_SIZE - 1);
+    if (Closed != Adapter->RxRead)
+    {
+        if (!Adapter->RxStallTick)
+            Adapter->RxStallTick = Now;
+        else if (Now - Adapter->RxStallTick >= (ULONGLONG)IWL_RX_STALL_MS * 10000 &&
+                 Now - Adapter->RxStallPrintTick >= (ULONGLONG)IWL_RX_STALL_PRINT_MS * 10000)
+        {
+            Adapter->RxStallPrintTick = Now;
+            DPRINT1("IWLBE: rx stalled: closed %lu read %lu for %lu ms, worker phase %s, in pass %d, "
+                    "pass %lu ms old (longest phase %s %lu ms), rx indicated %d, tx pending %d, tx err %lu\n",
+                    Closed, Adapter->RxRead, (ULONG)((Now - Adapter->RxStallTick) / 10000),
+                    IwlWorkerPhaseName((ULONG)Adapter->WorkerPhase), Adapter->WorkerInPass,
+                    (ULONG)((Now - Adapter->WorkerPassTick) / 10000),
+                    IwlWorkerPhaseName(Adapter->WorkerLongestPhase), (ULONG)(Adapter->WorkerLongestMs / 10000),
+                    Adapter->RxIndicated, Adapter->TxPending, (ULONG)Adapter->TxError);
+        }
+    }
+    else
+        Adapter->RxStallTick = 0;
 
     if (Kept)
     {
