@@ -333,11 +333,28 @@ typedef struct _SMBC_CRED_CB {
     void *Data;
 } SMBC_CRED_CB, *PSMBC_CRED_CB;
 
-/* what the late-answer thread keeps: the pipe and the server the answer belongs to */
+/* what the late-answer thread keeps: the pipe, the server, and the prompt slot it completes */
 typedef struct _SMBC_CRED_LATE {
     HANDLE Pipe;
     CHAR Key[SMBC_CRED_MAX_SERVER + 1];
+    struct _SMBC_CRED_PROMPT *Slot;
 } SMBC_CRED_LATE, *PSMBC_CRED_LATE;
+
+/* one prompt per (server, logon) while it is outstanding: a connect that comes while the user is
+ * being asked joins that prompt instead of asking again; a cancelled prompt is remembered briefly */
+#define SMBC_CRED_PROMPT_SLOTS  8
+#define SMBC_CRED_CANCEL_MS     5000   /* the shell's creates already waiting on that server fail at once instead of asking again; a later, deliberate access prompts */
+#define SMBC_CRED_PROMPT_PENDING 0     /* the slot's own state while the helper is out */
+
+typedef struct _SMBC_CRED_PROMPT {
+    BOOL InUse;
+    CHAR Key[SMBC_CRED_MAX_SERVER + 1];
+    LUID LogonId;
+    HANDLE Event;                 /* set when State leaves PENDING */
+    int State;                    /* SMBC_CRED_PROMPT_PENDING, else a policy.h SMBC_PROMPT_* */
+    ULONGLONG Done;               /* GetTickCount64() when State left PENDING */
+    SMBC_CRED_ANSWER Answer;      /* the account with ANSWERED and GUEST */
+} SMBC_CRED_PROMPT, *PSMBC_CRED_PROMPT;
 #endif
 
 static const char g_CredEntropy[] = "LiberNT SmbClient credential record, version 1";
@@ -346,6 +363,8 @@ static int g_SessionCount = 0;
 #ifndef SMBC_CREDS_STORE_ONLY
 static CHAR g_LastReason[64] = "";    /* what the ring prints after "connect <server>" */
 static ULONG g_PromptSerial = 0;
+static SMBC_CRED_PROMPT g_Prompts[SMBC_CRED_PROMPT_SLOTS];   /* the callers hold g_SessionsLock; the late thread completes a PENDING slot and touches nothing else */
+static VOID SmbcPromptComplete(PSMBC_CRED_PROMPT Slot, int State, const SMBC_CRED_ANSWER *Answer);
 #endif
 
 /* ---- conversions ------------------------------------------------------------------------------- */
@@ -1137,6 +1156,12 @@ SmbcCredLateAnswer(PVOID Context)
             SmbcLog("smbc: creds: late answer for %s\\%s stored (remember me)\n", Record.Server, Record.User);
         RtlZeroMemory(&Record, sizeof(Record));
     }
+    /* the connect that opened this prompt is gone; one that joined it (or joins it) takes the answer */
+    if (Error == ERROR_SUCCESS)
+        SmbcPromptComplete(Late->Slot, Answer.Result == SMBC_CRED_ANSWER_ANSWERED ? SMBC_PROMPT_ANSWERED :
+                           Answer.Result == SMBC_CRED_ANSWER_GUEST ? SMBC_PROMPT_GUEST : SMBC_PROMPT_CANCELLED, &Answer);
+    else
+        SmbcPromptComplete(Late->Slot, SMBC_PROMPT_NONE, NULL);
     RtlZeroMemory(&Answer, sizeof(Answer));
     free(Late);
     return 0;
@@ -1151,12 +1176,87 @@ SmbcCredSessionOfLogon(const LUID *LogonId)
     return WTSGetActiveConsoleSessionId();
 }
 
+/* the prompt's slot of a (server, logon): the one that is outstanding or was answered last */
+static PSMBC_CRED_PROMPT
+SmbcPromptFind(const LUID *LogonId, const char *Key)
+{
+    int i;
+
+    for (i = 0; i < SMBC_CRED_PROMPT_SLOTS; i++)
+        if (g_Prompts[i].InUse && g_Prompts[i].LogonId.LowPart == LogonId->LowPart &&
+            g_Prompts[i].LogonId.HighPart == LogonId->HighPart && strcmp(g_Prompts[i].Key, Key) == 0)
+            return &g_Prompts[i];
+    return NULL;
+}
+
+/* a slot for a new prompt of (server, logon): the one that prompt used last, else a free one, else
+ * the oldest that is not pending (a pending one belongs to the late-answer thread) */
+static PSMBC_CRED_PROMPT
+SmbcPromptAcquire(const LUID *LogonId, const char *Key)
+{
+    PSMBC_CRED_PROMPT Slot = NULL, Free = NULL, Oldest = NULL;
+    int i;
+
+    for (i = 0; i < SMBC_CRED_PROMPT_SLOTS; i++)
+    {
+        if (g_Prompts[i].InUse && g_Prompts[i].LogonId.LowPart == LogonId->LowPart &&
+            g_Prompts[i].LogonId.HighPart == LogonId->HighPart && strcmp(g_Prompts[i].Key, Key) == 0)
+            Slot = &g_Prompts[i];
+        else if (!g_Prompts[i].InUse)
+        {
+            if (Free == NULL)
+                Free = &g_Prompts[i];
+        }
+        else if (g_Prompts[i].State != SMBC_CRED_PROMPT_PENDING &&
+                 (Oldest == NULL || g_Prompts[i].Done < Oldest->Done))
+            Oldest = &g_Prompts[i];
+    }
+    if (Slot != NULL && Slot->State == SMBC_CRED_PROMPT_PENDING)
+        Slot = NULL;   /* never the one the late-answer thread still owns */
+    if (Slot == NULL)
+        Slot = Free;
+    if (Slot == NULL)
+        Slot = Oldest;
+    if (Slot == NULL)
+        return NULL;
+    if (Slot->Event == NULL)
+        Slot->Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Slot->Event == NULL)
+        return NULL;
+    Slot->InUse = TRUE;
+    Slot->LogonId = *LogonId;
+    lstrcpynA(Slot->Key, Key, sizeof(Slot->Key));
+    RtlZeroMemory(&Slot->Answer, sizeof(Slot->Answer));
+    Slot->Done = 0;
+    Slot->State = SMBC_CRED_PROMPT_PENDING;
+    ResetEvent(Slot->Event);
+    return Slot;
+}
+
+/* a prompt is over: the state (and the account) for a connect waiting on the slot. Without the lock:
+ * a PENDING slot is never reused, so the pointer the late thread kept is still the slot. */
+static VOID
+SmbcPromptComplete(PSMBC_CRED_PROMPT Slot, int State, const SMBC_CRED_ANSWER *Answer)
+{
+    if (Slot == NULL)
+        return;
+    if (Answer != NULL && (State == SMBC_PROMPT_ANSWERED || State == SMBC_PROMPT_GUEST))
+        Slot->Answer = *Answer;
+    else
+        RtlZeroMemory(&Slot->Answer, sizeof(Slot->Answer));
+    Slot->Done = GetTickCount64();
+    Slot->State = State;
+    MemoryBarrier();
+    SetEvent(Slot->Event);
+}
+
 /* start the helper in the caller's session and read its answer within DeadlineMs; the
  * prompt's result, with *Answer filled when a record came back (the caller frees it).
- * OwnSession: the caller is a console, the helper starts in its own session (no token switch) */
+ * OwnSession: the caller is a console, the helper starts in its own session (no token switch).
+ * Slot: the prompt's slot; a timeout leaves it PENDING for the late-answer thread */
 static int
-SmbcCredPrompt(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_ANSWER *Answer, DWORD DeadlineMs,
-               int OwnSession)
+SmbcCredPromptRun(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_ANSWER *Answer, DWORD DeadlineMs,
+                  int OwnSession, PSMBC_CRED_PROMPT Slot)
 {
     WCHAR PipeName[96], CommandLine[1024], AnswerFile[MAX_PATH], SystemDirectory[MAX_PATH];
     TOKEN_STATISTICS Statistics;
@@ -1273,9 +1373,11 @@ SmbcCredPrompt(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_A
         {
             Late->Pipe = Pipe;
             lstrcpynA(Late->Key, Key, sizeof(Late->Key));
+            Late->Slot = Slot;
             if (CreateThread(NULL, 0, SmbcCredLateAnswer, Late, 0, NULL) != NULL)
             {
-                SmbcLog("smbc: creds: no answer within %lu ms; a late answer is still taken\n", DeadlineMs);
+                SmbcLog("smbc: creds: no answer within %lu ms; a late answer is still taken and a later connect joins this prompt\n",
+                        DeadlineMs);
                 free(*Answer);
                 *Answer = NULL;
                 return SMBC_PROMPT_TIMEOUT;
@@ -1289,6 +1391,62 @@ SmbcCredPrompt(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_A
     free(*Answer);
     *Answer = NULL;
     return SMBC_PROMPT_NONE;
+}
+
+/* the helper's prompt with its slot: every end but a timeout completes the slot here */
+static int
+SmbcCredPrompt(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_ANSWER *Answer, DWORD DeadlineMs,
+               int OwnSession, PSMBC_CRED_PROMPT Slot)
+{
+    int Result = SmbcCredPromptRun(LogonId, Key, Server, Answer, DeadlineMs, OwnSession, Slot);
+
+    if (Result != SMBC_PROMPT_TIMEOUT)
+        SmbcPromptComplete(Slot, Result, Result == SMBC_PROMPT_ANSWERED || Result == SMBC_PROMPT_GUEST ? *Answer : NULL);
+    return Result;
+}
+
+/* the prompt of (server, logon), one at a time: the one already open is joined; a recent cancel
+ * stands; otherwise the helper is asked and the slot follows what came of it */
+static int
+SmbcPromptShared(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_ANSWER *Answer, DWORD PromptMs)
+{
+    PSMBC_CRED_PROMPT Slot;
+    int Result;
+
+    *Answer = NULL;
+    Slot = SmbcPromptFind(LogonId, Key);
+    if (Slot != NULL && Slot->State == SMBC_CRED_PROMPT_PENDING)
+    {
+        /* the user is being asked already: this connect waits for that answer within its own budget */
+        SmbcLog("smbc: creds: %S: a prompt is already open for this logon: joining it for up to %lu ms\n", Server, PromptMs);
+        if (WaitForSingleObject(Slot->Event, PromptMs) != WAIT_OBJECT_0 || Slot->State == SMBC_CRED_PROMPT_PENDING)
+        {
+            SmbcLog("smbc: creds: %S: the open prompt has no answer yet\n", Server);
+            return SMBC_PROMPT_TIMEOUT;
+        }
+        Result = Slot->State;
+        if (Result == SMBC_PROMPT_ANSWERED || Result == SMBC_PROMPT_GUEST)
+        {
+            *Answer = malloc(sizeof(**Answer));
+            if (*Answer != NULL)
+                **Answer = Slot->Answer;
+            else
+                Result = SMBC_PROMPT_NONE;
+        }
+        SmbcLog("smbc: creds: %S: the open prompt %s\n", Server,
+                Result == SMBC_PROMPT_ANSWERED ? "answered an account" : Result == SMBC_PROMPT_GUEST ? "chose guest" :
+                Result == SMBC_PROMPT_CANCELLED ? "was cancelled" : "ended without an answer");
+        return Result;
+    }
+    if (Slot != NULL && Slot->State == SMBC_PROMPT_CANCELLED && GetTickCount64() - Slot->Done < SMBC_CRED_CANCEL_MS)
+    {
+        SmbcLog("smbc: creds: %S: the user cancelled this prompt %lu ms ago: failing at once\n", Server,
+                (ULONG)(GetTickCount64() - Slot->Done));
+        return SMBC_PROMPT_CANCELLED;
+    }
+    Slot = SmbcPromptAcquire(LogonId, Key);
+    Result = SmbcCredPrompt(LogonId, Key, Server, Answer, PromptMs, 0, Slot);
+    return Result;
 }
 
 /* ---- the logon on a context and its wait (the engine's loop, over the context) ------------------- */
@@ -1525,63 +1683,83 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
             Quarantined != 0 ? "only a quarantined record, the prompt comes first" : "no record, the prompt comes first",
             GetTickCount() - Started, PromptMs);
 
-    if (!Policy.HaveCredentials)
+    for (;;)
     {
-        PromptResult = SmbcCredPrompt(&Upcall->LogonId, Key, Server, &Answer, PromptMs, 0);
-        Policy.PromptResult = PromptResult;
-        if (PromptResult == SMBC_PROMPT_ANSWERED)
+        if (!Policy.HaveCredentials)
         {
-            lstrcpynA(Record.Server, Key, sizeof(Record.Server));
-            lstrcpynA(Record.User, Answer->User, sizeof(Record.User));
-            lstrcpynA(Record.Domain, Answer->Domain, sizeof(Record.Domain));
-            memcpy(Record.Password, Answer->Password, Answer->PasswordLength);
-            Record.PasswordLength = Answer->PasswordLength;
-            Record.Flags = Answer->Remember ? SMBC_CRED_FLAG_REMEMBER : 0;
-            lstrcpynA(Source, "the prompt", sizeof(Source));
-            if (Answer->Remember && SmbcCredsStore(&Record))
-                lstrcpynA(Source, "the prompt, remembered", sizeof(Source));
-            Policy.HaveCredentials = 1;
+            PromptResult = SmbcPromptShared(&Upcall->LogonId, Key, Server, &Answer, PromptMs);
+            Policy.PromptResult = PromptResult;
+            if (PromptResult == SMBC_PROMPT_ANSWERED)
+            {
+                lstrcpynA(Record.Server, Key, sizeof(Record.Server));
+                lstrcpynA(Record.User, Answer->User, sizeof(Record.User));
+                lstrcpynA(Record.Domain, Answer->Domain, sizeof(Record.Domain));
+                memcpy(Record.Password, Answer->Password, Answer->PasswordLength);
+                Record.PasswordLength = Answer->PasswordLength;
+                Record.Flags = Answer->Remember ? SMBC_CRED_FLAG_REMEMBER : 0;
+                lstrcpynA(Source, "the prompt", sizeof(Source));
+                if (Answer->Remember && SmbcCredsStore(&Record))
+                    lstrcpynA(Source, "the prompt, remembered", sizeof(Source));
+                Policy.HaveCredentials = 1;
+            }
+            free(Answer);
+            Answer = NULL;
         }
-        free(Answer);
-        Answer = NULL;
-    }
 
-    if (SmbcPolicyDecide(&Policy, &Decision) != 0)
-        return (int)(LONG)SMBC_STATUS_INVALID_PARAMETER;
-    if (Decision.Deny != SMBC_POLICY_STATUS_SUCCESS)
-    {
-        lstrcpynA(g_LastReason, Policy.PromptResult == SMBC_PROMPT_CANCELLED ? "prompt cancelled" :
-                  Decision.Deny == SMBC_POLICY_STATUS_CANCELLED ? "prompt cancelled" :
-                  Decision.Deny == SMBC_POLICY_STATUS_NETWORK_ACCESS_DENIED ? "guest refused by policy" :
-                  "credentials required: no record and no answer", sizeof(g_LastReason));
-        SmbcLog("smbc: creds: CONNECT %S refused %08lX: %s (%lu quarantined record(s))\n", Server,
-                Decision.Deny, g_LastReason, Quarantined);
-        return (int)(LONG)Decision.Deny;
-    }
-    SmbcLog("smbc: creds: CONNECT %S: %s%s%s, signing %s\n", Server, Source,
-            Decision.UseCredentials ? " as " : "", Decision.UseCredentials ? Record.User : "",
-            Decision.Sign ? "required" : "off");
+        if (SmbcPolicyDecide(&Policy, &Decision) != 0)
+            return (int)(LONG)SMBC_STATUS_INVALID_PARAMETER;
+        if (Decision.Deny != SMBC_POLICY_STATUS_SUCCESS)
+        {
+            lstrcpynA(g_LastReason, Policy.PromptResult == SMBC_PROMPT_CANCELLED ? "prompt cancelled" :
+                      Decision.Deny == SMBC_POLICY_STATUS_CANCELLED ? "prompt cancelled" :
+                      Decision.Deny == SMBC_POLICY_STATUS_NETWORK_ACCESS_DENIED ? "guest refused by policy" :
+                      "credentials required: no record and no answer", sizeof(g_LastReason));
+            SmbcLog("smbc: creds: CONNECT %S refused %08lX: %s (%lu quarantined record(s))\n", Server,
+                    Decision.Deny, g_LastReason, Quarantined);
+            return (int)(LONG)Decision.Deny;
+        }
+        SmbcLog("smbc: creds: CONNECT %S: %s%s%s, signing %s\n", Server, Source,
+                Decision.UseCredentials ? " as " : "", Decision.UseCredentials ? Record.User : "",
+                Decision.Sign ? "required" : "off");
 
-    /* the LLMNR query engine.c started runs no longer than this: the cache it fills is read next */
-    SmbcResolveServerEnd(Resolve, SMBC_RESOLVE_JOIN_MS, Server);
-    Target = SmbcCredTarget(Server, Utf8Server, Utf8Address, sizeof(Utf8Address));
-    if (Target != Utf8Server)
-        SmbcLog("smbc: creds: CONNECT %S: reached at %hs (the known-servers cache) instead of the resolver\n",
-                Server, Target);
-    Status = SmbcCredLogOn(Session, Target, &Record, Decision.UseCredentials, Decision.Sign, Callback,
-                           Private, WaitMs);
-    Refused = SmbcCredLogonRefused(Session->Ctx, Status);
-    if (Status != 0)
-    {
-        /* only a record the store keeps is quarantined: an unremembered prompt is not */
-        if (Refused && (Found == 1 || (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION))))
-            SmbcCredsLogonFailed(&Record);
-        _snprintf(g_LastReason, sizeof(g_LastReason) - 1, "%s%s%s%s", Refused ? "logon refused" :
-                  Status == -WSAETIMEDOUT ? "timed out" : "connect failed",
-                  Decision.UseCredentials ? " as " : " (guest)", Decision.UseCredentials ? Record.User : "",
-                  Refused ? " (wrong password?)" : "");
-        RtlZeroMemory(&Record, sizeof(Record));
-        return Status;
+        /* the LLMNR query engine.c started runs no longer than this: the cache it fills is read next */
+        SmbcResolveServerEnd(Resolve, SMBC_RESOLVE_JOIN_MS, Server);
+        Target = SmbcCredTarget(Server, Utf8Server, Utf8Address, sizeof(Utf8Address));
+        if (Target != Utf8Server)
+            SmbcLog("smbc: creds: CONNECT %S: reached at %hs (the known-servers cache) instead of the resolver\n",
+                    Server, Target);
+        Status = SmbcCredLogOn(Session, Target, &Record, Decision.UseCredentials, Decision.Sign, Callback,
+                               Private, WaitMs);
+        Refused = SmbcCredLogonRefused(Session->Ctx, Status);
+        if (Status != 0)
+        {
+            /* only a record the store keeps is quarantined: an unremembered prompt is not */
+            if (Refused && (Found == 1 || (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION))))
+                SmbcCredsLogonFailed(&Record);
+            _snprintf(g_LastReason, sizeof(g_LastReason) - 1, "%s%s%s%s", Refused ? "logon refused" :
+                      Status == -WSAETIMEDOUT ? "timed out" : "connect failed",
+                      Decision.UseCredentials ? " as " : " (guest)", Decision.UseCredentials ? Record.User : "",
+                      Refused ? " (wrong password?)" : "");
+            /* the stored account was refused: the user is asked on this same connect with what is left of the budget */
+            if (Refused && Found == 1)
+            {
+                Quarantined++;
+                PromptMs = SmbcCredPromptWait(WaitMs, (DWORD)(GetTickCount64() - Started64));
+                SmbcLog("smbc: creds: CONNECT %S: the stored record %s was refused: prompting on the same connect (the prompt gets %lu ms)\n",
+                        Server, Record.User, PromptMs);
+                RtlZeroMemory(&Record, sizeof(Record));
+                if (PromptMs == 0)
+                    return Status;
+                Found = 0;
+                Source[0] = 0;
+                Policy.HaveCredentials = 0;
+                Policy.PromptResult = SMBC_PROMPT_NONE;
+                continue;
+            }
+            RtlZeroMemory(&Record, sizeof(Record));
+            return Status;
+        }
+        break;
     }
     if (Found == 1 || (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION)))
         SmbcCredsLogonSucceeded(&Record);
@@ -1678,7 +1856,7 @@ SmbcCredsPromptSelf(const char *Server, unsigned long PromptMs, SMBC_CRED_RECORD
     RtlZeroMemory(Record, sizeof(*Record));
     if (SmbcCredServerWide(Server, Wide, ARRAYSIZE(Wide)) == NULL || !SmbcCredServerKey(Wide, Key, sizeof(Key)))
         return SMBC_PROMPT_NONE;
-    Result = SmbcCredPrompt(&LogonId, Key, Wide, &Answer, (DWORD)PromptMs, 1);
+    Result = SmbcCredPrompt(&LogonId, Key, Wide, &Answer, (DWORD)PromptMs, 1, NULL);
     if (Result == SMBC_PROMPT_ANSWERED)
     {
         lstrcpynA(Record->Server, Key, sizeof(Record->Server));
