@@ -9,13 +9,23 @@
  * CreateProcessAsUser, winsta0\default) as:
  *     smbcred --pipe \\.\pipe\smbc-cred-<pid>-<n> --server <server> [--test <answer file>]
  * and reads one SMBC_CRED_ANSWER (creds.h) from the pipe. The dialog is what the tree's credui
- * offers: CredUIPromptForCredentialsW with the save box (CredUI_FLAGS_SHOW_SAVE_CHECK_BOX), which is
+ * offers: CredUIPromptForCredentialsW with the save box (CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX), which is
  * the "remember me" of this round (CredUIPromptForWindowsCredentialsW is a stub on this tree).
  *
  * The test mode answers from a file instead of the dialog, so a proof boot needs no click: three
  * lines in UTF-8, the user name, the password, and one of remember | session | guest | cancel.
  * Without --pipe the program only prints what it would answer (a self-test of the file).
+ *
+ * The command line is split here (SplitCommandLine) with the rules of CommandLineToArgvW: that
+ * one lives in shell32, whose load is the larger part of this program's startup. The splitter is
+ * plain C and is compiled on the host by hosttests/args_test.c (SMBCRED_HOST_TEST).
  */
+#ifdef SMBCRED_HOST_TEST
+#include <wchar.h>
+typedef wchar_t WCHAR;
+typedef WCHAR *LPWSTR;
+typedef const WCHAR *LPCWSTR;
+#else
 #include <windows.h>
 #include <wincred.h>
 #include <stdio.h>
@@ -23,15 +33,105 @@
 #include <string.h>
 
 #include "creds.h"
+#endif
 
+#define SMBCRED_MAX_ARGS 16
+#define SMBCRED_MAX_COMMAND 2048
+
+/* CommandLineToArgvW's split of a command line, into Copy: a program name in quotes ends at the
+ * next quote, one without at the first blank, backslashes plain in both; every other argument is
+ * blank-delimited, a double quote toggles and is dropped, two quotes inside a quoted argument
+ * are a literal quote, and before a quote 2n backslashes are n backslashes while 2n+1 are n
+ * backslashes and a literal quote. The count, or 0 when the line has none. */
 static int
-WriteAnswer(PCWSTR PipeName, const SMBC_CRED_ANSWER *Answer)
+SplitCommandLine(LPCWSTR Src, LPWSTR Copy, LPWSTR *Args, int Max)
+{
+    LPWSTR Dst = Copy;
+    int Count = 0, Backslashes, InQuotes;
+
+    while (*Src != 0)
+    {
+        while (*Src == L' ' || *Src == L'\t')
+            Src++;
+        if (*Src == 0 || Count >= Max)
+            break;
+        Args[Count++] = Dst;
+        if (Count == 1)
+        {
+            if (*Src == L'"')
+            {
+                for (Src++; *Src != 0 && *Src != L'"'; Src++)
+                    *Dst++ = *Src;
+                if (*Src != 0)
+                    Src++;
+            }
+            else
+                while (*Src != 0 && *Src != L' ' && *Src != L'\t')
+                    *Dst++ = *Src++;
+            *Dst++ = 0;
+            continue;
+        }
+        Backslashes = InQuotes = 0;
+        for (;;)
+        {
+            if (*Src == 0)
+                break;
+            if (*Src == L'\\')
+            {
+                Backslashes++;
+                Src++;
+                continue;
+            }
+            if (*Src == L'"')
+            {
+                while (Backslashes > 1)
+                {
+                    *Dst++ = L'\\';
+                    Backslashes -= 2;
+                }
+                Src++;
+                if (Backslashes)
+                {
+                    *Dst++ = L'"';
+                    Backslashes = 0;
+                    continue;
+                }
+                if (InQuotes && *Src == L'"')
+                {
+                    *Dst++ = L'"';
+                    Src++;
+                    continue;
+                }
+                InQuotes = !InQuotes;
+                continue;
+            }
+            if (!InQuotes && (*Src == L' ' || *Src == L'\t'))
+                break;
+            while (Backslashes > 0)
+            {
+                *Dst++ = L'\\';
+                Backslashes--;
+            }
+            *Dst++ = *Src++;
+        }
+        while (Backslashes > 0)
+        {
+            *Dst++ = L'\\';
+            Backslashes--;
+        }
+        *Dst++ = 0;
+    }
+    return Count;
+}
+
+#ifndef SMBCRED_HOST_TEST
+static int
+WriteAnswer(HANDLE Pipe, const SMBC_CRED_ANSWER *Answer)
 {
     unsigned char Message[SMBC_CRED_ANSWER_SIZE + SMBC_CRED_MAX_USER + SMBC_CRED_MAX_DOMAIN + SMBC_CRED_MAX_PASSWORD];
-    HANDLE Pipe = INVALID_HANDLE_VALUE;
-    DWORD Written, Error;
+    DWORD Written;
     size_t Size;
-    int Try;
+    int Rc = 0;
 
     Size = SmbcCredAnswerEncode(Answer, Message, sizeof(Message));
     if (Size == 0)
@@ -39,31 +139,35 @@ WriteAnswer(PCWSTR PipeName, const SMBC_CRED_ANSWER *Answer)
         fprintf(stderr, "smbcred: the answer does not fit\n");
         return 1;
     }
+    if (!WriteFile(Pipe, Message, (DWORD)Size, &Written, NULL) || Written != Size)
+    {
+        fprintf(stderr, "smbcred: cannot write the answer, error %lu\n", GetLastError());
+        Rc = 1;
+    }
+    RtlZeroMemory(Message, sizeof(Message));
+    return Rc;
+}
+
+/* the engine's end of the pipe, opened as soon as the program runs: the engine logs the moment
+ * as the end of this program's startup */
+static HANDLE
+OpenPipe(PCWSTR PipeName)
+{
+    HANDLE Pipe = INVALID_HANDLE_VALUE;
+    int Try;
+
     for (Try = 0; Try < 20; Try++)
     {
         Pipe = CreateFileW(PipeName, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
         if (Pipe != INVALID_HANDLE_VALUE)
             break;
-        Error = GetLastError();
-        if (Error != ERROR_PIPE_BUSY)
+        if (GetLastError() != ERROR_PIPE_BUSY)
             break;
         Sleep(50);
     }
     if (Pipe == INVALID_HANDLE_VALUE)
-    {
         fprintf(stderr, "smbcred: cannot open %S, error %lu\n", PipeName, GetLastError());
-        return 1;
-    }
-    if (!WriteFile(Pipe, Message, (DWORD)Size, &Written, NULL) || Written != Size)
-    {
-        fprintf(stderr, "smbcred: cannot write the answer, error %lu\n", GetLastError());
-        CloseHandle(Pipe);
-        RtlZeroMemory(Message, sizeof(Message));
-        return 1;
-    }
-    CloseHandle(Pipe);
-    RtlZeroMemory(Message, sizeof(Message));
-    return 0;
+    return Pipe;
 }
 
 /* a line of the answer file: the end of line dropped, at most Size - 1 characters */
@@ -167,6 +271,7 @@ AnswerFromDialog(PCWSTR Server, SMBC_CRED_ANSWER *Answer)
     Answer->Result = SMBC_CRED_ANSWER_ANSWERED;
 }
 
+/* what the program would answer from a file, as a line */
 static VOID
 PrintAnswer(const SMBC_CRED_ANSWER *Answer)
 {
@@ -187,16 +292,17 @@ PrintAnswer(const SMBC_CRED_ANSWER *Answer)
 
 int main(int argc, char **argv)
 {
-    LPWSTR *Args;
     SMBC_CRED_ANSWER Answer;
+    WCHAR Copy[SMBCRED_MAX_COMMAND], *Args[SMBCRED_MAX_ARGS];
     PCWSTR PipeName = NULL, Server = NULL, AnswerFile = NULL;
     WCHAR ServerBuffer[SMBC_CRED_MAX_SERVER + 1];
     int Count, i, Rc;
+    HANDLE Pipe = INVALID_HANDLE_VALUE;
 
     UNREFERENCED_PARAMETER(argc);
     UNREFERENCED_PARAMETER(argv);
-    Args = CommandLineToArgvW(GetCommandLineW(), &Count);
-    for (i = 1; Args != NULL && i + 1 < Count; i++)
+    Count = SplitCommandLine(GetCommandLineW(), Copy, Args, ARRAYSIZE(Args));
+    for (i = 1; i + 1 < Count; i++)
     {
         if (wcscmp(Args[i], L"--pipe") == 0)
             PipeName = Args[++i];
@@ -224,11 +330,16 @@ int main(int argc, char **argv)
         RtlZeroMemory(&Answer, sizeof(Answer));
         return 0;
     }
+    Pipe = OpenPipe(PipeName);
+    if (Pipe == INVALID_HANDLE_VALUE)
+        return 1;
     if (AnswerFile != NULL)
         AnswerFromFile(AnswerFile, &Answer);
     else
         AnswerFromDialog(Server, &Answer);
-    Rc = WriteAnswer(PipeName, &Answer);
+    Rc = WriteAnswer(Pipe, &Answer);
+    CloseHandle(Pipe);
     RtlZeroMemory(&Answer, sizeof(Answer));
     return Rc;
 }
+#endif /* !SMBCRED_HOST_TEST */
