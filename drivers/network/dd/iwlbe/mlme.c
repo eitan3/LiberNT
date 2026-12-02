@@ -1692,13 +1692,40 @@ IwlDoConnect(
     IwlIndicateConnectionCompletion(Adapter, DOT11_ASSOC_STATUS_FAILURE);
 }
 
+/* One line of the link's counters: at the beacon watchdog's verdict and every
+ * IWL_LINK_COUNTERS_PERIOD_MS while associated (IwlCheckLink).  The receive and transmit counts the
+ * data path keeps and the receive ring's cursors, so that a slow download and a watchdog that fires
+ * are read from the log: the log of WIFI-20 had neither, the frame log ending after 24 frames and the
+ * watchdog saying only its reason code, and why no beacon reached the driver for its last eight
+ * seconds could not be told.  The reference's beacon-filter notification carries its own counts,
+ * consec_missed_beacons and consec_missed_beacons_since_last_rx (mvm/mac-ctxt.c:1604-1619) */
+static
+VOID
+IwlLogLinkCounters(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG BeaconAgeMs)
+{
+    DPRINT1("IWLBE: link counters: last beacon %lu ms ago, rssi %ld, rx ok %lu kb %lu err %lu, "
+            "rx ring closed %u read %lu, tx ok %lu kb %lu err %lu pending %ld\n",
+            BeaconAgeMs, Adapter->ConnectedRssi,
+            (ULONG)Adapter->RxOk, (ULONG)(Adapter->RxBytes >> 10), (ULONG)Adapter->RxError,
+            (ULONG)IwlLe16(Adapter->RxStatus.Va), Adapter->RxRead,
+            (ULONG)Adapter->TxOk, (ULONG)(Adapter->TxBytes >> 10), (ULONG)Adapter->TxError,
+            (LONG)Adapter->TxPending);
+}
+
+/* The link's watchdog, once a pass of the command thread at most: a beacon of the BSS processed
+ * within IWL_BEACON_LOSS_MS (IwlUpdateBss refreshes LastBeaconTime), the AP's deauthentication or
+ * disassociation and an SA query that timed out counting as none.  The verdict goes to the log with
+ * the counters before the leave (IwlLogLinkCounters), and the counters come every
+ * IWL_LINK_COUNTERS_PERIOD_MS while the link stands */
 static
 VOID
 IwlCheckLink(
     _In_ PIWL_ADAPTER Adapter)
 {
     ULONGLONG Now = KeQueryInterruptTime(), Last;
-    BOOLEAN Lost;
+    BOOLEAN Lost, Counters;
 
     NdisAcquireSpinLock(&Adapter->Lock);
     Last = Adapter->LastBeaconTime;
@@ -1709,11 +1736,22 @@ IwlCheckLink(
     }
     Lost = Adapter->LinkState == IwlLinkAssociated &&
            (Last == 0 || Now - Last > (ULONGLONG)IWL_BEACON_LOSS_MS * 10000);
+    Counters = !Lost && Adapter->LinkState == IwlLinkAssociated &&
+               Now - Adapter->CountersTime >= (ULONGLONG)IWL_LINK_COUNTERS_PERIOD_MS * 10000;
+    if (Counters)
+        Adapter->CountersTime = Now;
     NdisReleaseSpinLock(&Adapter->Lock);
 
     if (Lost)
+    {
+        DPRINT1("IWLBE: beacon watchdog: %s; the link is left\n",
+                Last ? "no beacon of the BSS reached the driver in time" :
+                       "the AP deauthenticated or disassociated us, or the SA query timed out");
+        IwlLogLinkCounters(Adapter, Last ? (ULONG)((Now - Last) / 10000) : 0);
         IwlLeave(Adapter, Last != 0, Last == 0 ? DOT11_ASSOC_STATUS_PEER_DEAUTHENTICATED : DOT11_ASSOC_STATUS_UNREACHABLE);
-
+    }
+    else if (Counters)
+        IwlLogLinkCounters(Adapter, (ULONG)((Now - Last) / 10000));
 }
 
 /* The firmware restarted after an assert, on the command thread (IwlMarkFirmwareDead queued it): the
