@@ -402,8 +402,8 @@
  * struct iwl_remove_sta_cmd, the station id alone in 4 bytes (mvm/mld-sta.c:76-94
  * iwl_mvm_mld_rm_sta_from_fw, 0 flags: no reply waited for), which the image declares no version for
  * (firmware-gl-c0-fm-c0-c109-cmd-versions.txt). IWL_CMD_TXPATH_FLUSH 0x1E is a legacy command
- * (fw/api/commands.h:56, :156): struct iwl_tx_path_flush_cmd of fw/api/tx.h:902-925 at the offsets
- * of iwlflush.h; the image declares the command at 2 and its response at 1 */
+ * (fw/api/commands.h:56, :156): struct iwl_tx_path_flush_cmd and its response of fw/api/tx.h:902-934
+ * at the offsets of iwlflush.h; the image declares the command at 2 and its response at 1 */
 #define IWL_GRP_LEGACY                  0x0
 #define IWL_GRP_LONG                    0x1
 #define IWL_GRP_SYSTEM                  0x2
@@ -649,16 +649,18 @@
 
 /* TXPATH_FLUSH, 8 bytes: struct iwl_tx_path_flush_cmd (fw/api/tx.h:902-906, TX_PATH_FLUSH_CMD_API_S_VER_2,
  * the version the image declares): sta_id 0, tid_mask 4, reserved 6. The response
- * (TX_PATH_FLUSH_CMD_RSP_API_S_VER_1, :920-925): sta_id 0, num_flushed_queues 2, then
- * IWL_TX_FLUSH_QUEUE_RSP 16 entries of struct iwl_flush_queue_info (:914-919: tid 0, queue_num 2,
- * read_before_flush 4, read_after_flush 6): 68 bytes. The builders and readers are in iwlflush.h */
+ * (TX_PATH_FLUSH_CMD_RSP_API_S_VER_1, :930-934): sta_id 0, num_flushed_queues 2, then
+ * IWL_TX_FLUSH_QUEUE_RSP 16 entries (:908) of struct iwl_flush_queue_info (:917-922: tid 0,
+ * queue_num 2, read_before_flush 4, read_after_flush 6, 8 bytes each): 4 + 16 * 8 = 132 bytes, and
+ * the reference takes no other length for it (mvm/tx.c:2266-2269). The builders and readers are in
+ * iwlflush.h */
 #define IWL_FLUSH_CMD_SIZE              8
-#define IWL_FLUSH_RSP_SIZE              68
 #define IWL_FLUSH_QUEUE_RSP             16
 #define IWL_FLUSH_Q_SIZE                8
 #define IWL_FLUSH_RSP_STA_ID            0
 #define IWL_FLUSH_RSP_COUNT             2
 #define IWL_FLUSH_RSP_QUEUES            4
+#define IWL_FLUSH_RSP_SIZE              (IWL_FLUSH_RSP_QUEUES + IWL_FLUSH_QUEUE_RSP * IWL_FLUSH_Q_SIZE)
 #define IWL_FLUSH_Q_TID                 0
 #define IWL_FLUSH_Q_QUEUE               2
 #define IWL_FLUSH_Q_BEFORE              4
