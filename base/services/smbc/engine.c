@@ -609,11 +609,21 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
     NTSTATUS Status;
     ULONG i;
     int Length;
+    DWORD Started = GetTickCount();
+    BOOL Cached, Resolved;
+    WCHAR Address[SMBC_SERVER_NAME_MAX];
 
     RtlZeroMemory(Result, sizeof(SMB2_CONNECT_RESULT));
     if (!SmbcRecordString(Upcall, &Upcall->Server, Server, ARRAYSIZE(Server)) || Server[0] == 0)
         return SMBC_STATUS_INVALID_PARAMETER;
+    Cached = SmbcServersAddress(Server, Address, ARRAYSIZE(Address));
     SmbcResolveServer(Server);
+    Resolved = Cached || SmbcServersAddress(Server, Address, ARRAYSIZE(Address));
+    /* the resolve's share of the connect chain (DELAY.md): before the prompt, bounded by the LLMNR query */
+    SmbcLog("smbc: connect %S: %s after %lu ms (upcall budget %lu ms)\n", Server,
+            Cached ? "the known-servers cache has an address" :
+            Resolved ? "an address before the logon (LLMNR)" : "no address yet, the resolver is asked at the logon",
+            GetTickCount() - Started, Upcall->TimeoutMs);
 
     /* the whole connect sequence under the table lock: one context per (server, LUID) */
     EnterCriticalSection(&g_SessionsLock);
