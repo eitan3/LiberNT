@@ -579,7 +579,8 @@ IwlTxFrame(
     _In_ PIWL_ADAPTER Adapter,
     _In_reads_bytes_(Length) const UCHAR *Frame,
     _In_ ULONG Length,
-    _In_ BOOLEAN Management)
+    _In_ BOOLEAN Management,
+    _In_ BOOLEAN Wait)
 {
     UCHAR Header[40];
     ULONG HeaderLength, Waited;
@@ -601,13 +602,18 @@ IwlTxFrame(
     IwlPutLe16(Header + 22, (ULONG)(Sequence & 0xFFF) << 4);
 
     Group = (Frame[4] & 0x01) != 0;
+    /* The room of a full queue is made by the transmit responses, which the worker dispatches in the
+     * pass before every pump: a caller on another thread may wait for them (the command thread's
+     * management frames), the worker's own pump (iwlbe.c IwlTxPump, through IwlSendNetBuffer) must
+     * not, it is the one to dispatch them next.  A sleep is a clock tick at least */
     for (Waited = 0;; Waited++)
     {
         Status = IwlQueueFrame(Adapter, Management ? &Adapter->MgmtQueue : &Adapter->DataQueue,
                                Header, HeaderLength, Frame + HeaderLength, Length - HeaderLength,
                                IwlRateFlags(Adapter, Management || Group),
                                IWL_TX_FLAGS_CMD_RATE | IWL_TX_FLAGS_ENCRYPT_DIS);
-        if (Status != STATUS_DEVICE_BUSY || Waited >= IWL_TX_RETRY_MS || KeGetCurrentIrql() > PASSIVE_LEVEL)
+        if (Status != STATUS_DEVICE_BUSY || !Wait || Waited >= IWL_TX_RETRY_MS ||
+           KeGetCurrentIrql() > PASSIVE_LEVEL)
             break;
         IwlSleep(1);
     }

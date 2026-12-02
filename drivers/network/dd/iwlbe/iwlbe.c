@@ -91,46 +91,146 @@ IwlDequeueNbl(
     return Nbl;
 }
 
+/* The head of the send queue, left there: the pump sends an NBL from the head and takes it only
+ * once all its buffers went, so a queue that fills up leaves the NBL and the queue behind it as
+ * they were */
+static
+PNET_BUFFER_LIST
+IwlHeadNbl(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    PNET_BUFFER_LIST Nbl;
+
+    NdisAcquireSpinLock(&Adapter->TxQueueLock);
+    Nbl = Adapter->TxQueueHead;
+    NdisReleaseSpinLock(&Adapter->TxQueueLock);
+
+    return Nbl;
+}
+
+/* The NBL taken when it still is the head; 0 when another taker (the pause's flush) had it */
+static
+PNET_BUFFER_LIST
+IwlTakeNbl(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ PNET_BUFFER_LIST Nbl)
+{
+    PNET_BUFFER_LIST Head = NULL;
+
+    NdisAcquireSpinLock(&Adapter->TxQueueLock);
+    if (Adapter->TxQueueHead == Nbl)
+    {
+        Head = Nbl;
+        Adapter->TxQueueHead = NET_BUFFER_LIST_NEXT_NBL(Nbl);
+        if (!Adapter->TxQueueHead)
+            Adapter->TxQueueTail = NULL;
+        NET_BUFFER_LIST_NEXT_NBL(Head) = NULL;
+    }
+    NdisReleaseSpinLock(&Adapter->TxQueueLock);
+
+    return Head;
+}
+
+/* A send's failure, once per place it comes from: the pump counted 56 of them in the second image
+ * of WIFI-20 (78 before the link went) without a word of why */
+VOID
+IwlLogSendFailure(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ PCSTR File,
+    _In_ ULONG Line,
+    _In_ NTSTATUS Status)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Adapter->TxFailedAt); i++)
+    {
+        if (Adapter->TxFailedAt[i] == Line && Adapter->TxFailedFile[i] == File)
+            return;
+        if (!Adapter->TxFailedAt[i])
+        {
+            Adapter->TxFailedAt[i] = Line;
+            Adapter->TxFailedFile[i] = File;
+            DPRINT1("IWLBE: send failed 0x%08lx at %s:%lu (once per place)\n", Status, File, Line);
+            return;
+        }
+    }
+}
+
+/* The driver's send queue emptied into the firmware, an NBL at a time from the head.  The queue
+ * fills at IWL_TXQ_BUFFERS frames outstanding, and the room comes from the transmit responses, which
+ * this worker alone dispatches (IwlServiceRx -> IwlHandleTxResponse -> IwlReclaimTx) in the pass
+ * that runs before every pump.  The pump that waited for the room waited on itself: IwlTxFrame's
+ * twenty sleeps of a clock tick each (mac.c) spent 20 ticks per frame failing every frame in turn,
+ * and in the second image of WIFI-20 it did so for nine seconds (tx err 56 -> 78, pending 28 -> 8)
+ * while the firmware's receive frames went unread (closed 1196, read 962) and the watchdog left
+ * the link.  A full queue now ends the pump with the NBL at the head, its next buffer remembered;
+ * the transmit responses' interrupt or the poll starts the next pass and the pump comes back.
+ * A frame the queue cannot take is dropped and its NBL completed with the failure, as before */
 VOID
 IwlTxPump(
     _In_ PIWL_ADAPTER Adapter)
 {
     PDOT11_EXTSTA_SEND_CONTEXT SendContext;
-    PNET_BUFFER_LIST Nbl;
+    PNET_BUFFER_LIST Nbl, Done;
     PNET_BUFFER NetBuffer;
     NDIS_STATUS Status;
+    NTSTATUS Sent;
     USHORT SendAction;
+    BOOLEAN Full;
 
-    while ((Nbl = IwlDequeueNbl(Adapter)) != NULL)
+    for (;;)
     {
+        Nbl = IwlHeadNbl(Adapter);
+        if (!Nbl)
+            return;
         IwlWorkerPhase(Adapter, IWL_WORKER_PUMP);
-        Status = NDIS_STATUS_SUCCESS;
         if (Adapter->LinkState != IwlLinkAssociated || !Adapter->DataPathRunning || Adapter->Halting)
         {
-            Status = NDIS_STATUS_MEDIA_DISCONNECTED;
+            Done = IwlTakeNbl(Adapter, Nbl);
+            if (!Done)
+                continue;
+            IwlWorkerPhase(Adapter, IWL_WORKER_COMPLETE);
+            IwlCompleteNbls(Adapter, Done, NDIS_STATUS_MEDIA_DISCONNECTED, FALSE);
+            InterlockedDecrement(&Adapter->TxPending);
+            continue;
         }
-        else
-        {
-            SendContext = NET_BUFFER_LIST_INFO(Nbl, MediaSpecificInformation);
-            SendAction = SendContext ? SendContext->usExemptionActionType : IWL_EXEMPT_NONE;
 
-            for (NetBuffer = NET_BUFFER_LIST_FIRST_NB(Nbl); NetBuffer; NetBuffer = NET_BUFFER_NEXT_NB(NetBuffer))
+        SendContext = NET_BUFFER_LIST_INFO(Nbl, MediaSpecificInformation);
+        SendAction = SendContext ? SendContext->usExemptionActionType : IWL_EXEMPT_NONE;
+        Status = NDIS_STATUS_SUCCESS;
+        Full = FALSE;
+        NetBuffer = Nbl->MiniportReserved[1] ? (PNET_BUFFER)Nbl->MiniportReserved[1] : NET_BUFFER_LIST_FIRST_NB(Nbl);
+        for (; NetBuffer; NetBuffer = NET_BUFFER_NEXT_NB(NetBuffer))
+        {
+            IwlWorkerPhase(Adapter, IWL_WORKER_SEND);
+            Sent = IwlSendNetBuffer(Adapter, NetBuffer, SendAction);
+            if (Sent == STATUS_DEVICE_BUSY)
             {
-                IwlWorkerPhase(Adapter, IWL_WORKER_SEND);
-                if (NT_SUCCESS(IwlSendNetBuffer(Adapter, NetBuffer, SendAction)))
-                {
-                    Adapter->TxOk++;
-                }
-                else
-                {
-                    Adapter->TxError++;
-                    Status = NDIS_STATUS_FAILURE;
-                }
+                Full = TRUE;
+                break;
+            }
+            if (NT_SUCCESS(Sent))
+            {
+                Adapter->TxOk++;
+            }
+            else
+            {
+                Adapter->TxError++;
+                Status = NDIS_STATUS_FAILURE;
             }
         }
 
+        if (Full)
+        {
+            Nbl->MiniportReserved[1] = NetBuffer;
+            return;
+        }
+        Nbl->MiniportReserved[1] = NULL;
+        Done = IwlTakeNbl(Adapter, Nbl);
+        if (!Done)
+            continue;
         IwlWorkerPhase(Adapter, IWL_WORKER_COMPLETE);
-        IwlCompleteNbls(Adapter, Nbl, Status, FALSE);
+        IwlCompleteNbls(Adapter, Done, Status, FALSE);
         InterlockedDecrement(&Adapter->TxPending);
     }
 }
