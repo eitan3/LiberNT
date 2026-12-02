@@ -51,6 +51,14 @@ target_include_directories(iwlbe_cmds PRIVATE ${IWLBE_DIR})
 target_compile_options(iwlbe_cmds PRIVATE -Wall -Wextra)
 add_test(NAME iwlbe.cmds COMMAND iwlbe_cmds)
 
+# the TXPATH_FLUSH command the leave sends for a station and the response it reads (iwlflush.h)
+# against the reference's structures at the versions the image declares: the bytes of the command,
+# the listed queues with their read pointers, and the replies that give nothing
+add_executable(iwlbe_flush t_flush.c)
+target_include_directories(iwlbe_flush PRIVATE ${IWLBE_DIR})
+target_compile_options(iwlbe_flush PRIVATE -Wall -Wextra)
+add_test(NAME iwlbe.flush COMMAND iwlbe_flush)
+
 # the ExtSTA capability's sizes, in windot11.h's order, against vwifi's answer
 add_executable(iwlbe_cap t_cap.c)
 target_include_directories(iwlbe_cap PRIVATE ${IWLBE_DIR})
