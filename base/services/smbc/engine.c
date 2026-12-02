@@ -610,20 +610,17 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
     ULONG i;
     int Length;
     DWORD Started = GetTickCount();
-    BOOL Cached, Resolved;
-    WCHAR Address[SMBC_SERVER_NAME_MAX];
+    SMBC_RESOLVE Resolve;
 
     RtlZeroMemory(Result, sizeof(SMB2_CONNECT_RESULT));
     if (!SmbcRecordString(Upcall, &Upcall->Server, Server, ARRAYSIZE(Server)) || Server[0] == 0)
         return SMBC_STATUS_INVALID_PARAMETER;
-    Cached = SmbcServersAddress(Server, Address, ARRAYSIZE(Address));
-    SmbcResolveServer(Server);
-    Resolved = Cached || SmbcServersAddress(Server, Address, ARRAYSIZE(Address));
-    /* the resolve's share of the connect chain (DELAY.md): before the prompt, bounded by the LLMNR query */
+    SmbcResolveServerBegin(Server, &Resolve);
+    /* the resolve's share of the connect chain (DELAY.md): asked in the background, joined before the logon */
     SmbcLog("smbc: connect %S: %s after %lu ms (upcall budget %lu ms)\n", Server,
-            Cached ? "the known-servers cache has an address" :
-            Resolved ? "an address before the logon (LLMNR)" : "no address yet, the resolver is asked at the logon",
-            GetTickCount() - Started, Upcall->TimeoutMs);
+            Resolve.Way == SMBC_RESOLVE_CACHED ? "the known-servers cache has an address" :
+            Resolve.Way == SMBC_RESOLVE_ASKING ? "LLMNR asked in the background" :
+            "nothing to ask, an address or a dotted name", GetTickCount() - Started, Upcall->TimeoutMs);
 
     /* the whole connect sequence under the table lock: one context per (server, LUID) */
     EnterCriticalSection(&g_SessionsLock);
@@ -637,11 +634,13 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
             SmbcLog("smbc: CONNECT %S luid %08lX.%08lX: other credentials for a live session, refused\n", Server,
                     Upcall->LogonId.HighPart, Upcall->LogonId.LowPart);
             LeaveCriticalSection(&g_SessionsLock);
+            SmbcResolveServerEnd(&Resolve, 0, Server);
             return SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT;
         }
         Result->Session = Session->Id;
         Result->MaxReadSize = Session->MaxReadSize;
         LeaveCriticalSection(&g_SessionsLock);
+        SmbcResolveServerEnd(&Resolve, 0, Server);
         return SMBC_STATUS_SUCCESS;
     }
     for (i = 0; i < SMBC_MAX_SESSIONS && Session == NULL; i++)
@@ -650,6 +649,7 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
     if (Session == NULL)
     {
         LeaveCriticalSection(&g_SessionsLock);
+        SmbcResolveServerEnd(&Resolve, 0, Server);
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -661,6 +661,7 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
     if (Session->Ctx == NULL)
     {
         LeaveCriticalSection(&g_SessionsLock);
+        SmbcResolveServerEnd(&Resolve, 0, Server);
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
     smb2_set_sign(Session->Ctx, 1);          /* signing required (B1 policy) unless a switch of the server's says otherwise */
@@ -675,7 +676,7 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
      * smb2_connect_share_async (libsmb2.c:1442-1528), which also tree-connects a share. IPC$ is
      * the share every server has; the shares the driver names are tree connects on this session. */
     /* lane C: the store, the policy and the prompt decide who logs on; the logon and its wait run inside */
-    Length = SmbcCredsConnect(Upcall, Session, Utf8, SmbcLibCallback, &Cb);
+    Length = SmbcCredsConnect(Upcall, Session, Utf8, SmbcLibCallback, &Cb, &Resolve);
     Status = Length < 0 ? SmbcStatusFromLib(Session, Length) : SMBC_STATUS_SUCCESS;
     if (Status != SMBC_STATUS_SUCCESS)
     {
