@@ -1710,6 +1710,14 @@ IwlKickFirmware(
         InterlockedExchange(&Adapter->MsixFirstTaken[i], 0);
     Adapter->RfhSeen = 0xA5A5A5A5;
     Adapter->RxRestocked = FALSE;
+    /* the first restock belongs to this load alone: the latch that hands it to one side
+     * (IwlRestockRx, IwlRestockRxFromIsr) starts clear, or the ring the kick just zeroed is
+     * never filled again and the firmware has no buffer for its ALIVE notification.  The reference
+     * rebuilds the free list at every firmware load (pcie/rx.c:1081-1165 _iwl_pcie_rx_init, from
+     * iwl_mvm_up), so its alive restock posts every buffer (pcie/rx.c:246-288
+     * iwl_pcie_rxmq_restock, called at :2008-2015).  Measured on the BZ device: the restart after
+     * an assert wrote 0 buffers against the first boot's 504, three times, and never came alive */
+    InterlockedExchange(&Adapter->RxRestockTaken, 0);
     Adapter->RxRestockMs = 0;
     Adapter->RxWrptrValue = 0;
     InterlockedExchange(&Adapter->RxWrptrAgain, 0);
