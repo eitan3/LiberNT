@@ -309,18 +309,29 @@ IwlSendNetBuffer(
 {
     ULONG Length = NET_BUFFER_DATA_LENGTH(NetBuffer);
     PUCHAR Storage = Adapter->TxFrame, Data;
+    NTSTATUS Status;
 
     if (Length < DOT11_HEADER_LENGTH || Length > IWL_MAX_80211_FRAME)
+    {
+        IwlLogSendFailure(Adapter, __FILE__, __LINE__, STATUS_INVALID_PARAMETER);
         return STATUS_INVALID_PARAMETER;
+    }
 
     Data = NdisGetDataBuffer(NetBuffer, Length, Storage, 1, 0);
     if (!Data)
+    {
+        IwlLogSendFailure(Adapter, __FILE__, __LINE__, STATUS_INVALID_PARAMETER);
         return STATUS_INVALID_PARAMETER;
+    }
     if (Data != Storage)
         RtlCopyMemory(Storage, Data, Length);
 
     IwlEncryptData(Adapter, Storage, &Length, SendAction);
 
-    Adapter->TxBytes += Length;
-    return IwlTxFrame(Adapter, Storage, Length, FALSE);
+    /* no wait for a full queue: the pump is the worker's own, the next pass makes the room
+     * (iwlbe.c IwlTxPump); the bytes are counted by IwlTxFrame when the frame is queued */
+    Status = IwlTxFrame(Adapter, Storage, Length, FALSE, FALSE);
+    if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
+        IwlLogSendFailure(Adapter, __FILE__, __LINE__, Status);
+    return Status;
 }
