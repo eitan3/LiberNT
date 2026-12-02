@@ -2642,6 +2642,7 @@ IwlServiceRx(
      * service walked the ring's unwritten entries */
     Closed = IwlLe16(Adapter->RxStatus.Va) & (IWL_RX_RING_SIZE - 1);
     KeMemoryBarrier();
+    IwlWorkerPhase(Adapter, IWL_WORKER_SERVICE);
 
     while (Adapter->RxRead != Closed)
     {
@@ -2668,6 +2669,7 @@ IwlServiceRx(
         else
         {
             IwlLogRxFrame(Adapter, Slot, Vid, Flag);
+            IwlWorkerPhase(Adapter, IWL_WORKER_DISPATCH);
             IwlDispatchPacket(Adapter, Adapter->RbVa[Vid - 1], IWL_RB_SIZE);
         }
 
@@ -2678,7 +2680,10 @@ IwlServiceRx(
     }
 
     if (Posted && Adapter->FirmwareAlive)
+    {
+        IwlWorkerPhase(Adapter, IWL_WORKER_RESTACK);
         IwlRestockRx(Adapter);
+    }
 }
 
 /* The first restock goes out from the service routine when the ALIVE cause arrives, as the
@@ -3384,6 +3389,18 @@ IwlLogMsixFirst(
     }
 }
 
+static const PCSTR IwlWorkerPhaseNames[IWL_WORKER_PHASE_COUNT] =
+{
+    "waiting", "pass begin", "service", "dispatch", "indicate", "restock", "re-arm", "pump", "send", "complete"
+};
+
+PCSTR
+IwlWorkerPhaseName(
+    _In_ ULONG Phase)
+{
+    return Phase < IWL_WORKER_PHASE_COUNT ? IwlWorkerPhaseNames[Phase] : "?";
+}
+
 static
 VOID
 NTAPI
@@ -3397,9 +3414,18 @@ IwlWorkerThread(
     Timeout.QuadPart = -(LONGLONG)IWL_WORKER_POLL_MS * 10000;
     while (!Adapter->WorkerStop)
     {
+        IwlWorkerPhase(Adapter, IWL_WORKER_WAITING);
         KeWaitForSingleObject(&Adapter->WorkerEvent, Executive, KernelMode, FALSE, &Timeout);
         if (Adapter->WorkerStop)
             break;
+
+        /* the pass from here to the end of the pump: its length and its longest phase go to the
+         * log when it ran past IWL_SLOW_PASS_MS (the receive side is not served while it runs) */
+        Now.QuadPart = KeQueryInterruptTime();
+        Adapter->WorkerPassTick = Now.QuadPart;
+        Adapter->WorkerLongestMs = 0;
+        Adapter->WorkerLongestPhase = IWL_WORKER_WAITING;
+        IwlWorkerPhase(Adapter, IWL_WORKER_PASS_BEGIN);
 
         Causes = (ULONG)InterlockedExchange(&Adapter->PendingCauses, 0);
         if (Adapter->Registers && Adapter->DeviceEnabled && !Adapter->Restarting)
@@ -3516,11 +3542,23 @@ IwlWorkerThread(
 
             /* the phase's mask again, in the registers of the mode */
             if (Adapter->IntMask)
+            {
+                IwlWorkerPhase(Adapter, IWL_WORKER_REARM);
                 IwlEnableInterrupts(Adapter, Adapter->IntMask);
+            }
             InterlockedDecrement(&Adapter->WorkerInPass);
         }
 
         IwlTxPump(Adapter);
+
+        Now.QuadPart = KeQueryInterruptTime();
+        if (Now.QuadPart - Adapter->WorkerPassTick >= (ULONGLONG)IWL_SLOW_PASS_MS * 10000)
+        {
+            DPRINT1("IWLBE: pass took %lu ms, longest phase %s %lu ms, ended in %s\n",
+                    (ULONG)((Now.QuadPart - Adapter->WorkerPassTick) / 10000),
+                    IwlWorkerPhaseName(Adapter->WorkerLongestPhase), (ULONG)(Adapter->WorkerLongestMs / 10000),
+                    IwlWorkerPhaseName((ULONG)Adapter->WorkerPhase));
+        }
     }
 
     KeSetEvent(&Adapter->WorkerStopped, IO_NO_INCREMENT, FALSE);
