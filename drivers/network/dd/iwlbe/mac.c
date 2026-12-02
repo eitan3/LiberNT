@@ -7,6 +7,7 @@
 
 #include "iwlbe.h"
 #include "iwlctx.h"
+#include "iwlflush.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -185,6 +186,82 @@ IwlSetRxFilter(
     Adapter->AllBeacons = AllBeacons;
 }
 
+/* The station's queues flushed and drained before the firmware removes them, the reference's order
+ * for a station that goes (mvm/mld-sta.c:795-829 iwl_mvm_mld_rm_sta: iwl_mvm_flush_sta_tids for
+ * every TID, iwl_mvm_wait_sta_queues_empty, and only then the SCD_QUEUE_CONFIG of each queue and
+ * STA_REMOVE): the driver released the queues as they stood, and the firmware asserted on the
+ * STA_REMOVE of a station whose data queue could still hold the download's acknowledgments and
+ * whose management queue held the deauthentication frame the leave had queued 20 ms before (the
+ * log of WIFI-20: umac ADVANCED_SYSASSERT with 03:0c as its last command, lmac
+ * NMI_INTERRUPT_UMAC_FATAL).  TXPATH_FLUSH for the station and every TID (mvm/tx.c:2233-2256; the
+ * command and the response in iwlflush.h): the response lists every queue the firmware dumped with
+ * its read pointer after the dump, which the driver takes as its own through IwlReclaimTx
+ * (mvm/tx.c:2289-2305 iwl_mvm_tx_reclaim).  A reply without the list, or none at all, leaves the
+ * queues to their transmit responses: each waited for until it is empty or IWL_FLUSH_WAIT_MS
+ * passed (pcie/trans.c:2608-2668 iwl_trans_pcie_wait_txq_empty, the driver's own read and write
+ * pointers as that wait reads them).  A frame the flush dumped is a frame the firmware did not
+ * transmit: the deauthentication went out before it, or is lost with the link */
+static
+VOID
+IwlFlushStation(
+    _In_ PIWL_ADAPTER Adapter)
+{
+    UCHAR Cmd[IWL_FLUSH_CMD_SIZE], Resp[IWL_FLUSH_RSP_SIZE];
+    PIWL_TXQ Queues[2] = { &Adapter->DataQueue, &Adapter->MgmtQueue };
+    USHORT Tid, Queue, Before, After, DataRead, DataWrite, MgmtRead, MgmtWrite;
+    ULONG Returned = 0, Count, i, Waited;
+    BOOLEAN Busy;
+    NTSTATUS Status;
+
+    IwlFlushCmdBuild(Cmd, sizeof(Cmd), IWL_STA_ID_AP, 0xffff);
+    Status = IwlSendCommand(Adapter, IWL_GRP_LONG, IWL_CMD_TXPATH_FLUSH, Cmd, sizeof(Cmd),
+                            Resp, sizeof(Resp), &Returned);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("IWLBE: flush of station %u failed 0x%08lx: the queues drain by their responses alone\n",
+                (ULONG)IWL_STA_ID_AP, Status);
+        Returned = 0;
+    }
+
+    Count = IwlFlushRspCount(Resp, Returned, IWL_STA_ID_AP);
+    DPRINT1("IWLBE: flush station %u: %lu queues dumped\n", (ULONG)IWL_STA_ID_AP, Count);
+    for (i = 0; i < Count; i++)
+    {
+        if (!IwlFlushRspQueue(Resp, Returned, i, &Tid, &Queue, &Before, &After))
+            break;
+        DPRINT1("IWLBE: flush: queue %u tid %u read %u -> %u\n",
+                (ULONG)Queue, (ULONG)Tid, (ULONG)Before, (ULONG)After);
+        IwlReclaimTx(Adapter, Queue, After);
+    }
+
+    for (Waited = 0; Waited < IWL_FLUSH_WAIT_MS; Waited++)
+    {
+        NdisAcquireSpinLock(&Adapter->TxLock);
+        Busy = FALSE;
+        for (i = 0; i < RTL_NUMBER_OF(Queues); i++)
+        {
+            if (Queues[i]->Ready && Queues[i]->Read != Queues[i]->Write)
+                Busy = TRUE;
+        }
+        NdisReleaseSpinLock(&Adapter->TxLock);
+        if (!Busy)
+            break;
+        IwlSleep(1);
+    }
+
+    NdisAcquireSpinLock(&Adapter->TxLock);
+    Busy = (Queues[0]->Ready && Queues[0]->Read != Queues[0]->Write) ||
+           (Queues[1]->Ready && Queues[1]->Read != Queues[1]->Write);
+    DataRead = Queues[0]->Read;
+    DataWrite = Queues[0]->Write;
+    MgmtRead = Queues[1]->Read;
+    MgmtWrite = Queues[1]->Write;
+    NdisReleaseSpinLock(&Adapter->TxLock);
+    DPRINT1("IWLBE: flush: the station's queues %s after %lu ms (data read %u write %u, mgmt read %u write %u)\n",
+            Busy ? "still busy" : "empty", Waited, (ULONG)DataRead, (ULONG)DataWrite,
+            (ULONG)MgmtRead, (ULONG)MgmtWrite);
+}
+
 static
 VOID
 IwlTearDownStation(
@@ -194,6 +271,7 @@ IwlTearDownStation(
 
     if (Adapter->StationAdded)
     {
+        IwlFlushStation(Adapter);
         IwlReleaseTxQueue(Adapter, &Adapter->DataQueue, 0, TRUE);
         IwlReleaseTxQueue(Adapter, &Adapter->MgmtQueue, IWL_MGMT_TID, TRUE);
         IwlPutLe32(Cmd, IWL_STA_ID_AP);
@@ -210,19 +288,23 @@ IwlTearDownStation(
     }
 }
 
-/* The link taken down: the station and its queues, the link inactive (mvm/link.c:272-279
- * iwl_mvm_disable_link deactivates before it removes; the driver keeps its link, inactive), the MAC
- * context not associated */
+/* The link taken down in the reference's order for a disassociation: the MAC context not associated
+ * first, as the reference changes it at BSS_CHANGED_ASSOC before mac80211 removes the station
+ * (mvm/mld-mac80211.c:609-611 iwl_mvm_mld_mac_ctxt_changed, then the station's state change through
+ * mvm/mac80211.c:4060-4066), so the station never goes while the MAC context still claims the
+ * association with it; then the station, flushed and drained (IwlFlushStation) and removed with its
+ * queues, the link inactive (mvm/link.c:272-279 iwl_mvm_disable_link deactivates before it removes;
+ * the driver keeps its link, inactive) */
 VOID
 IwlVifClearLink(
     _In_ PIWL_ADAPTER Adapter)
 {
-    IwlTearDownStation(Adapter);
     if (Adapter->Aid)
     {
         Adapter->Aid = 0;
         IwlSendMac(Adapter, IWL_FW_CTXT_ACTION_MODIFY);
     }
+    IwlTearDownStation(Adapter);
     RtlZeroMemory(Adapter->Bssid, IWL_ADDRESS_LENGTH);
 }
 
