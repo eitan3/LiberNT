@@ -12,9 +12,14 @@
  * offers: CredUIPromptForCredentialsW with the save box (CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX), which is
  * the "remember me" of this round (CredUIPromptForWindowsCredentialsW is a stub on this tree).
  *
+ * A GUI-subsystem program: a console subsystem one showed a console window beside the dialog (the
+ * owner's black cmd window). Diagnostics go to OutputDebugString; the engine's log keeps the
+ * service's side (the pipe opening marks this program's startup, the answer its end).
+ *
  * The test mode answers from a file instead of the dialog, so a proof boot needs no click: three
  * lines in UTF-8, the user name, the password, and one of remember | session | guest | cancel.
- * Without --pipe the program only prints what it would answer (a self-test of the file).
+ * Without --pipe the program only reports what it would answer (a self-test of the file): to the
+ * console of the process that started it when there is one, and to OutputDebugString.
  *
  * The command line is split here (SplitCommandLine) with the rules of CommandLineToArgvW: that
  * one lives in shell32, whose load is the larger part of this program's startup. The splitter is
@@ -29,6 +34,7 @@ typedef const WCHAR *LPCWSTR;
 #include <windows.h>
 #include <wincred.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -125,6 +131,43 @@ SplitCommandLine(LPCWSTR Src, LPWSTR Copy, LPWSTR *Args, int Max)
 }
 
 #ifndef SMBCRED_HOST_TEST
+/* one line to the debugger, with the tick: the engine's log lines are ticked the same way */
+static void
+Trace(const char *Format, ...)
+{
+    char Text[512];
+    va_list Args;
+    int Length;
+
+    Length = _snprintf(Text, sizeof(Text) - 1, "smbcred: %lu ", (ULONG)GetTickCount());
+    va_start(Args, Format);
+    _vsnprintf(Text + Length, sizeof(Text) - 1 - Length, Format, Args);
+    va_end(Args);
+    Text[sizeof(Text) - 1] = 0;
+    OutputDebugStringA(Text);
+}
+
+/* a line for the user who ran the self-test from a console: attached to the console of the
+ * process that started this one when it has one (a GUI program owns no console of its own) */
+static void
+Report(const char *Text)
+{
+    HANDLE Console;
+
+    OutputDebugStringA(Text);
+    if (!AttachConsole(ATTACH_PARENT_PROCESS))
+        return;
+    Console = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (Console != INVALID_HANDLE_VALUE)
+    {
+        DWORD Written;
+
+        WriteFile(Console, Text, (DWORD)strlen(Text), &Written, NULL);
+        CloseHandle(Console);
+    }
+    FreeConsole();
+}
+
 static int
 WriteAnswer(HANDLE Pipe, const SMBC_CRED_ANSWER *Answer)
 {
@@ -136,12 +179,12 @@ WriteAnswer(HANDLE Pipe, const SMBC_CRED_ANSWER *Answer)
     Size = SmbcCredAnswerEncode(Answer, Message, sizeof(Message));
     if (Size == 0)
     {
-        fprintf(stderr, "smbcred: the answer does not fit\n");
+        Trace("the answer does not fit\n");
         return 1;
     }
     if (!WriteFile(Pipe, Message, (DWORD)Size, &Written, NULL) || Written != Size)
     {
-        fprintf(stderr, "smbcred: cannot write the answer, error %lu\n", GetLastError());
+        Trace("cannot write the answer, error %lu\n", GetLastError());
         Rc = 1;
     }
     RtlZeroMemory(Message, sizeof(Message));
@@ -166,7 +209,7 @@ OpenPipe(PCWSTR PipeName)
         Sleep(50);
     }
     if (Pipe == INVALID_HANDLE_VALUE)
-        fprintf(stderr, "smbcred: cannot open %S, error %lu\n", PipeName, GetLastError());
+        Trace("cannot open %S, error %lu\n", PipeName, GetLastError());
     return Pipe;
 }
 
@@ -196,7 +239,7 @@ AnswerFromFile(PCWSTR Path, SMBC_CRED_ANSWER *Answer)
     File = _wfopen(Path, L"rb");
     if (File == NULL)
     {
-        fprintf(stderr, "smbcred: no answer file %S: cancelled\n", Path);
+        Trace("no answer file %S: cancelled\n", Path);
         return;
     }
     if (!ReadLine(File, Answer->User, sizeof(Answer->User)) ||
@@ -247,15 +290,14 @@ AnswerFromDialog(PCWSTR Server, SMBC_CRED_ANSWER *Answer)
     Info.pszMessageText = Target;
     User[0] = 0;
     Password[0] = 0;
+    Trace("asking for \\\\%S\n", Server);
     Rc = CredUIPromptForCredentialsW(&Info, Target, NULL, 0, User, ARRAYSIZE(User) - 1, Password,
                                      ARRAYSIZE(Password) - 1, &Save,
                                      CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX | CREDUI_FLAGS_DO_NOT_PERSIST);
     RtlZeroMemory(&Info, sizeof(Info));
+    Trace("the credentials dialog ended with %lu\n", Rc);
     if (Rc != ERROR_SUCCESS)
-    {
-        fprintf(stderr, "smbcred: the credentials dialog ended with %lu\n", Rc);
         return;
-    }
     Length = WideCharToMultiByte(CP_UTF8, 0, User, -1, Answer->User, sizeof(Answer->User) - 1, NULL, NULL);
     if (Length <= 0 || Answer->User[0] == 0)
     {
@@ -272,25 +314,30 @@ AnswerFromDialog(PCWSTR Server, SMBC_CRED_ANSWER *Answer)
 }
 
 /* what the program would answer from a file, as a line */
-static VOID
-PrintAnswer(const SMBC_CRED_ANSWER *Answer)
+static void
+ReportAnswer(const SMBC_CRED_ANSWER *Answer)
 {
+    char Text[SMBC_CRED_MAX_USER + SMBC_CRED_MAX_DOMAIN + 64];
+
     switch (Answer->Result)
     {
     case SMBC_CRED_ANSWER_ANSWERED:
-        printf("smbcred: would answer %s as %s%s%s\n", Answer->Remember ? "remember" : "session", Answer->User,
-               Answer->Domain[0] ? "@" : "", Answer->Domain);
+        _snprintf(Text, sizeof(Text) - 1, "smbcred: would answer %s as %s%s%s\n", Answer->Remember ? "remember" : "session",
+                  Answer->User, Answer->Domain[0] ? "@" : "", Answer->Domain);
         break;
     case SMBC_CRED_ANSWER_GUEST:
-        printf("smbcred: would answer guest\n");
+        _snprintf(Text, sizeof(Text) - 1, "smbcred: would answer guest\n");
         break;
     default:
-        printf("smbcred: would answer cancelled\n");
+        _snprintf(Text, sizeof(Text) - 1, "smbcred: would answer cancelled\n");
         break;
     }
+    Text[sizeof(Text) - 1] = 0;
+    Report(Text);
 }
 
-int main(int argc, char **argv)
+int WINAPI
+WinMain(HINSTANCE Instance, HINSTANCE Previous, LPSTR CommandLine, int Show)
 {
     SMBC_CRED_ANSWER Answer;
     WCHAR Copy[SMBCRED_MAX_COMMAND], *Args[SMBCRED_MAX_ARGS];
@@ -299,8 +346,11 @@ int main(int argc, char **argv)
     int Count, i, Rc;
     HANDLE Pipe = INVALID_HANDLE_VALUE;
 
-    UNREFERENCED_PARAMETER(argc);
-    UNREFERENCED_PARAMETER(argv);
+    UNREFERENCED_PARAMETER(Instance);
+    UNREFERENCED_PARAMETER(Previous);
+    UNREFERENCED_PARAMETER(CommandLine);
+    UNREFERENCED_PARAMETER(Show);
+    Trace("started\n");
     Count = SplitCommandLine(GetCommandLineW(), Copy, Args, ARRAYSIZE(Args));
     for (i = 1; i + 1 < Count; i++)
     {
@@ -321,18 +371,19 @@ int main(int argc, char **argv)
     {
         if (AnswerFile == NULL)
         {
-            printf("smbcred: usage: --pipe \\\\.\\pipe\\<name> --server <server> [--test <answer file>]\n"
-                   "           --test <answer file>  (prints the answer the file gives)\n");
+            Report("smbcred: usage: --pipe \\\\.\\pipe\\<name> --server <server> [--test <answer file>]\n"
+                   "           --test <answer file>  (reports the answer the file gives)\n");
             return 2;
         }
         AnswerFromFile(AnswerFile, &Answer);
-        PrintAnswer(&Answer);
+        ReportAnswer(&Answer);
         RtlZeroMemory(&Answer, sizeof(Answer));
         return 0;
     }
     Pipe = OpenPipe(PipeName);
     if (Pipe == INVALID_HANDLE_VALUE)
         return 1;
+    Trace("the pipe is open\n");
     if (AnswerFile != NULL)
         AnswerFromFile(AnswerFile, &Answer);
     else
