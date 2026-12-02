@@ -50,6 +50,8 @@
 #define IWL_SAE_PARAMS_TIMEOUT_MS       3000
 #define IWL_SAE_ROUNDS                  8
 #define IWL_BEACON_LOSS_MS              8000
+/* the link's counters, one line every this long while associated (mlme.c IwlCheckLink) */
+#define IWL_LINK_COUNTERS_PERIOD_MS     10000
 /* the restart waits this long for the worker's pass through the device to end before it stops the
  * device (mlme.c IwlRestartFirmware) */
 #define IWL_WORKER_HOLD_MAX_MS          200
@@ -419,6 +421,7 @@ typedef struct _IWL_ADAPTER
     ULONGLONG LinkQualityTime;   /* interrupt time of the last indication */
     ULONG TxRateMask;
     ULONGLONG LastBeaconTime;
+    ULONGLONG CountersTime;      /* interrupt time of the last counters line (IwlCheckLink) */
     KEVENT MlmeEvent;
     KEVENT SaeEvent;
     BOOLEAN SaeParamsValid;
