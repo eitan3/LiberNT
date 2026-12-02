@@ -66,21 +66,30 @@ else()
 endif()
 string(JOIN " " _mesa_arch_flags ${_mesa_arch_flags})
 
-set(_mesa_llvmpipe_from_source ON)
+set(_mesa_llvmpipe_from_source OFF)
+if(ENABLE_MESA_LLVMPIPE AND NOT ARCH STREQUAL "i386")
+    set(_mesa_llvmpipe_from_source ON)
+endif()
 set(_mesa_lavapipe_enabled OFF)
-if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND NOT ARM64EC_RUNTIME)
+if(_mesa_llvmpipe_from_source AND (ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND NOT ARM64EC_RUNTIME)
     set(_mesa_lavapipe_enabled ON)
 endif()
-set(MESA_LLVM_ROOT "" CACHE PATH "Optional prebuilt Windows static LLVM installation for the selected architecture")
-if(MESA_LLVM_ROOT)
-    get_filename_component(MESA_LLVM_PREFIX "${MESA_LLVM_ROOT}" ABSOLUTE)
+if(_mesa_llvmpipe_from_source)
+    set(MESA_LLVM_ROOT "" CACHE PATH "Optional prebuilt Windows static LLVM installation for the selected architecture")
+    if(MESA_LLVM_ROOT)
+        get_filename_component(MESA_LLVM_PREFIX "${MESA_LLVM_ROOT}" ABSOLUTE)
+    else()
+        set(MESA_LLVM_PREFIX "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install")
+    endif()
+    list(APPEND _mesa_features
+        -DMESA_LLVMPIPE:BOOL=ON
+        -DMESA_LAVAPIPE:BOOL=${_mesa_lavapipe_enabled}
+        -DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX})
 else()
-    set(MESA_LLVM_PREFIX "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install")
+    list(APPEND _mesa_features
+        -DMESA_LLVMPIPE:BOOL=OFF
+        -DMESA_LAVAPIPE:BOOL=OFF)
 endif()
-list(APPEND _mesa_features
-    -DMESA_LLVMPIPE:BOOL=ON
-    -DMESA_LAVAPIPE:BOOL=${_mesa_lavapipe_enabled}
-    -DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX})
 if(_mesa_lavapipe_enabled)
     list(APPEND _mesa_features
         -DMESA_DIRECTX_HEADERS_ROOT:PATH=${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/directx-headers-install)
