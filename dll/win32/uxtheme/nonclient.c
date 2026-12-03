@@ -9,6 +9,7 @@
 #include "uxthemep.h"
 #include <winreg.h>
 #include <libernt/dwmframe.h>
+#include <libernt/colorscheme.h>
 #include <math.h>
 
 #define NC_PREVIEW_MSGBOX_HALF_WIDTH 75
@@ -1183,7 +1184,12 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
         ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
                                     &pwndData->rcCaptionButtons[buttonId],
                                     RGB(243, 243, 243), FALSE, ThemeCaptionDpi(pcontext));
-    else if (ThemeUseCaptionGlyphs(pcontext->theme, iPartId, iStateId, &background))
+    else if (ThemeUseCaptionGlyphs(pcontext->theme, iPartId, iStateId, &background) ||
+             (iPartId == WP_CLOSEBUTTON &&
+              !IsRectEmpty(&pwndData->rcCaptionButtons[HELPBUTTON]) &&
+              ThemeHasCompositedFrame() &&
+              !ThemeCaptionIsLight(pcontext->theme) &&
+              SUCCEEDED(GetThemeColor(pcontext->theme, WP_CAPTION, FS_ACTIVE, TMT_FILLCOLORHINT, &background))))
         ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
                                     &pwndData->rcCaptionButtons[buttonId], background, FALSE,
                                     ThemeCaptionDpi(pcontext));
@@ -1572,7 +1578,9 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
     RECT rcPart;
     BOOL active = pcontext->Active ||
                   (GetPropW(pcontext->hWnd, immersive_dark_mode_propW) &&
-                   GetPropW(pcontext->hWnd, DWM_PROP_CONTENT_BACKDROP));
+                   GetPropW(pcontext->hWnd, DWM_PROP_CONTENT_BACKDROP)) ||
+                  (GetPropW(pcontext->hWnd, UXTHEME_PROP_STABLE_DARK_FRAME) &&
+                   DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK);
     int iState = active ? FS_ACTIVE : FS_INACTIVE;
     COLORREF darkFrameColor = pcontext->DarkMode ? ThemeDarkCaptionColor(active) : 0;
 
