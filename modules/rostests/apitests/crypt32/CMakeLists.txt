@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     CertControlStore.c
     CertEnumSystemStoreLocation.c
+    CertSystemStores.c
     CertUpdateStore.c
     ChainNotBefore.c
     ChainRevocation.c
@@ -11,6 +12,7 @@ list(APPEND SOURCE
     CryptStringToBinary.c
     CryptStringToBinaryHex.c
     CryptStringToBinaryHexDump.c
+    FileStoreOpen.c
     FindOIDInfo.c
     GeneralizedTime.c
     MessageKeys.c
