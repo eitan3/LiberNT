@@ -9,6 +9,30 @@ set(MESA_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/mesa")
 if(NOT EXISTS "${MESA_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "The vendored Mesa source is missing at ${MESA_SOURCE_DIR}")
 endif()
+
+set(_mesa_patch "${REACTOS_SOURCE_DIR}/submodules/mesa-d3d12-pso-failure.patch")
+find_program(MESA_GIT_EXECUTABLE git)
+if(NOT MESA_GIT_EXECUTABLE)
+    message(FATAL_ERROR "The Mesa source build needs Git to apply ${_mesa_patch}")
+endif()
+execute_process(
+    COMMAND "${MESA_GIT_EXECUTABLE}" apply --reverse --check "${_mesa_patch}"
+    WORKING_DIRECTORY "${MESA_SOURCE_DIR}"
+    RESULT_VARIABLE _mesa_patch_applied
+    OUTPUT_QUIET
+    ERROR_QUIET)
+if(NOT _mesa_patch_applied EQUAL 0)
+    execute_process(
+        COMMAND "${MESA_GIT_EXECUTABLE}" apply "${_mesa_patch}"
+        WORKING_DIRECTORY "${MESA_SOURCE_DIR}"
+        RESULT_VARIABLE _mesa_patch_result
+        OUTPUT_VARIABLE _mesa_patch_output
+        ERROR_VARIABLE _mesa_patch_error)
+    if(NOT _mesa_patch_result EQUAL 0)
+        message(FATAL_ERROR "Failed to apply ${_mesa_patch}: ${_mesa_patch_output}${_mesa_patch_error}")
+    endif()
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_mesa_patch}")
 # Parallelism is inherited at build time; discard the old fixed job limit.
 unset(MESA_BUILD_JOBS CACHE)
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
