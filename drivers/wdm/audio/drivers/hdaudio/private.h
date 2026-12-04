@@ -17,12 +17,17 @@
 
 #include "hda_verbs.h"
 #include "hdaudio_format.h"
+#include "hdaudio_jack.h"
 #include "tables.h"
 #include "capture_amps.h"
 
 #define TAG_HDAUDIO 'UADH'
 #define HDAUDIO_MAX_FORMAT_RANGES 3
 #define HDAUDIO_SUBDEVICE_HDMI_OUT 0x10
+#define HDAUDIO_TOPOLOGY_JACK_PIN 1
+#define HDAUDIO_MAX_JACK_TOPOLOGIES 16
+
+class CMiniportTopology;
 
 PVOID
 __cdecl
@@ -98,23 +103,6 @@ typedef struct
     UCHAR HdmiCapable : 1;
     UCHAR DisplayPortCapable : 1;
 } PIN_CAPABILITIES, *PPIN_CAPABILITIES;
-
-class CFunctionGroupNode;
-
-/* A pin complex with presence detect, followed by the driver while the device runs (LEG-1) */
-typedef struct
-{
-    CFunctionGroupNode *Node;
-    UCHAR CodecAddress;
-    UCHAR PinId;
-    UCHAR Tag;
-    UCHAR Present;
-    UCHAR Registered;
-} HDAUDIO_JACK, *PHDAUDIO_JACK;
-
-#define HDAUDIO_MAX_JACKS             16
-#define HDAUDIO_MAX_JACK_TOPOLOGIES   8
-#define HDAUDIO_UNSOLICITED_SLOTS     8
 
 template <typename... Interfaces> class CUnknownImpl : public Interfaces...
 {
@@ -296,28 +284,26 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
     NTSTATUS NTAPI
     GetInterface(PHDAUDIO_BUS_INTERFACE_V2 Interface);
 
+    VOID NTAPI EnableJackEvents(IN PVOID Node, IN ULONG PinNodeId);
+    NTSTATUS NTAPI RegisterJackTopology(IN CMiniportTopology *Miniport);
+    VOID NTAPI UnregisterJackTopology(IN CMiniportTopology *Miniport);
+    VOID NTAPI JackChanged(IN UCHAR Tag);
+
     UCHAR
     GetCodecAddress()
     {
         return m_CodecAddress;
     }
 
-    /* The jack pins' presence (LEG-1) */
-    VOID NTAPI RegisterJackPortEvents(PPORTEVENTS PortEvents);
-    BOOLEAN NTAPI RegisterJackPin(IN PVOID Node, IN ULONG PinId, IN PIN_CAPABILITIES PinCaps);
-    VOID NTAPI StopJacks();
-    VOID NTAPI RecordUnsolicited(HDAUDIO_CODEC_RESPONSE Response);
-
     IMP_IAdapterPowerManagement;
     CAdapterCommon(IUnknown* OuterUnknown) :
-        Interface(), m_CodecAddress(0), m_FunctionGroupStartNode(0), RevisionId(0), VendorId(0), m_Jacks(),
-        m_JackCount(0), m_JackPortEvents(), m_JackWorkItem(NULL), m_Unsolicited(), m_UnsolicitedIndex(0),
-        m_UnsolicitedTold(0), m_JackPending(0), m_JackWorkActive(0), m_JackCallbacks(0), m_JackStopping(FALSE),
-        m_WaveRTOutPortUnknown(NULL), m_WaveRTInPortUnknown(NULL), m_TopoOutPortUnknown(NULL),
+        Interface(), m_CodecAddress(0), m_FunctionGroupStartNode(0), RevisionId(0), VendorId(0), m_Tags(),
+        m_TagIndex(0), m_WaveRTOutPortUnknown(NULL), m_WaveRTInPortUnknown(NULL), m_TopoOutPortUnknown(NULL),
         m_TopoInPortUnknown(NULL), m_WaveInDataRange(), m_WaveInDataRanges(), m_WaveOutDataRange(),
         m_WaveOutDataRanges(), m_ClaimedConverters(), m_ClaimedConverterCount(0), m_SubdeviceNames(),
-        m_PowerState(PowerDeviceUnspecified)
+        m_PowerState(PowerDeviceUnspecified), m_JackTagPin(), m_JackTopologies()
     {
+        KeInitializeSpinLock(&m_JackLock);
         RtlCopyMemory(m_WaveInPins, WaveInPins, sizeof(m_WaveInPins));
         RtlCopyMemory(m_WaveOutPins, WaveOutPins, sizeof(m_WaveOutPins));
 
@@ -331,9 +317,7 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
         m_WaveOutPins[0].KsPinDescriptor.DataRanges = m_WaveOutDataRanges;
         m_WaveOutPins[0].KsPinDescriptor.DataRangesCount = 0;
     }
-    virtual ~CAdapterCommon()
-    {
-    }
+    virtual ~CAdapterCommon();
 
     friend NTSTATUS NTAPI PropertyHandler_JackDescription(IN PPCPROPERTY_REQUEST PropertyRequest);
     friend NTSTATUS NTAPI PropertyHandler_ChannelConfig(IN PPCPROPERTY_REQUEST PropertyRequest);
@@ -343,26 +327,13 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
     friend NTSTATUS NTAPI EventHandler_Volume(IN PPCEVENT_REQUEST EventRequest);
 
   private:
-    static VOID NTAPI JackWorkRoutine(PDEVICE_OBJECT DeviceObject, PVOID Context);
-    VOID NTAPI ProcessJackChanges();
-    friend VOID NTAPI HDAUDIO_UnsolicitedResponseCallback(HDAUDIO_CODEC_RESPONSE Param, PVOID Context);
-
     HDAUDIO_BUS_INTERFACE_V2 Interface;
     UCHAR m_CodecAddress;
     UCHAR m_FunctionGroupStartNode;
     UINT16 RevisionId;
     UINT16 VendorId;
-    HDAUDIO_JACK m_Jacks[HDAUDIO_MAX_JACKS];
-    ULONG m_JackCount;
-    PPORTEVENTS m_JackPortEvents[HDAUDIO_MAX_JACK_TOPOLOGIES];
-    PIO_WORKITEM m_JackWorkItem;
-    HDAUDIO_CODEC_RESPONSE m_Unsolicited[HDAUDIO_UNSOLICITED_SLOTS];
-    volatile LONG m_UnsolicitedIndex;
-    LONG m_UnsolicitedTold;
-    volatile LONG m_JackPending;
-    volatile LONG m_JackWorkActive;
-    volatile LONG m_JackCallbacks;
-    BOOLEAN m_JackStopping;
+    UCHAR m_Tags[64];
+    ULONG m_TagIndex;
     PUNKNOWN m_WaveRTOutPortUnknown;
     PUNKNOWN m_WaveRTInPortUnknown;
     PUNKNOWN m_TopoOutPortUnknown;
@@ -379,6 +350,9 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
     ULONG m_ClaimedConverterCount;
     UCHAR m_SubdeviceNames[2][HDAUDIO_SUBDEVICE_HDMI_OUT + 1];
     DEVICE_POWER_STATE m_PowerState;
+    KSPIN_LOCK m_JackLock;
+    UCHAR m_JackTagPin[64];
+    CMiniportTopology *m_JackTopologies[HDAUDIO_MAX_JACK_TOPOLOGIES];
 };
 
 class CFunctionGroupNode
@@ -430,6 +404,12 @@ class CFunctionGroupNode
         IN ULONG NodeId,
         OUT PUCHAR UnsolCapable,
         OUT PUCHAR NodeType);
+
+    NTSTATUS
+    NTAPI
+    GetUnsolicitedCapable(
+        IN ULONG NodeId,
+        OUT PBOOLEAN Capable);
 
     NTSTATUS
     NTAPI
@@ -536,16 +516,17 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
         BOOLEAN Capture)
         : m_Port(0), m_PortEvents(NULL), m_Node(Node), m_Adapter(Adapter), m_FilterDescription(Filter), m_PinCount(0), mAmps(), m_Capture(Capture), m_Levels()
     {
+        ASSERT(Adapter != NULL);
+        m_Adapter->AddRef();
         KeInitializeMutex(&m_LevelLock, 0);
         for (ULONG Index = 0; Index < AssociatedPinCount && Index < ARRAYSIZE(m_PinIds); Index++)
             m_PinIds[m_PinCount++] = AssociatedPinIds[Index];
     }
-    virtual ~CMiniportTopology()
-    {
-        HdaFreeAmpSet(&mAmps);
-        if (m_PortEvents)
-            m_PortEvents->Release();
-    }
+    virtual ~CMiniportTopology();
+
+    BOOLEAN HasPinNode(IN ULONG PinNodeId);
+    VOID GenerateJackEvent();
+    NTSTATUS AddJackEvent(IN PKSEVENT_ENTRY EventEntry);
 
     CFunctionGroupNode*
     GetNode()
@@ -563,14 +544,6 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
     GetPort()
     {
         return m_Port;
-    }
-
-    /* The jack change event a client enabled on this topology goes to the port's event list, where the adapter's telling finds it (LEG-1) */
-    VOID
-    AddJackEvent(PKSEVENT_ENTRY EventEntry)
-    {
-        if (m_PortEvents)
-            m_PortEvents->AddEventToEventList(EventEntry);
     }
 
     ULONG
@@ -654,24 +627,14 @@ class CMiniportWaveRT : public CUnknownImpl<IMiniportWaveRT>
         CFunctionGroupNode *Node,
         CAdapterCommon *Adapter,
         PPCFILTER_DESCRIPTOR Filter)
-        : m_Port(0), m_PortEvents(NULL), m_AssociatedPinCount(AssociatedPinCount), m_AssociatedPins(AssociatedPinIds), m_Node(Node),
+        : m_Port(0), m_AssociatedPinCount(AssociatedPinCount), m_AssociatedPins(AssociatedPinIds), m_Node(Node),
           m_Adapter(Adapter), m_FilterDescription(Filter)
     {
     }
     virtual ~CMiniportWaveRT()
     {
-        if (m_PortEvents)
-            m_PortEvents->Release();
         if (m_AssociatedPins)
             ExFreePoolWithTag(m_AssociatedPins, TAG_HDAUDIO);
-    }
-
-    /* The jack change event a client enabled on this wave filter goes to the port's event list, where the adapter's telling finds it (LEG-1) */
-    VOID
-    AddJackEvent(PKSEVENT_ENTRY EventEntry)
-    {
-        if (m_PortEvents)
-            m_PortEvents->AddEventToEventList(EventEntry);
     }
 
     CFunctionGroupNode*
@@ -682,7 +645,6 @@ class CMiniportWaveRT : public CUnknownImpl<IMiniportWaveRT>
 
   private:
     PPORTWAVERT m_Port;
-    PPORTEVENTS m_PortEvents;
     ULONG m_AssociatedPinCount;
     PULONG m_AssociatedPins;
     CFunctionGroupNode *m_Node;

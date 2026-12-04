@@ -792,6 +792,27 @@ CFunctionGroupNode::ActivateAmplifier(
 
 NTSTATUS
 NTAPI
+CFunctionGroupNode::GetUnsolicitedCapable(
+    IN ULONG NodeId,
+    OUT PBOOLEAN Capable)
+{
+    ULONG Response = 0;
+    NTSTATUS Status;
+
+    *Capable = FALSE;
+    Status = m_Adapter->TransferVerb(HdaCodecVerb(m_CodecAddress, NodeId, AC_VERB_PARAMETERS, AC_PAR_AUDIO_WIDGET_CAP),
+                                     &Response);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("HDAUDIO: reading the widget capabilities of node %u failed with %x\n", NodeId, Status);
+        return Status;
+    }
+    *Capable = HdaWidgetUnsolicitedCapable(Response);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
 CFunctionGroupNode::EnableUnsolicitedResponse(
     IN ULONG NodeId,
     IN UCHAR Enable,
@@ -801,8 +822,7 @@ CFunctionGroupNode::EnableUnsolicitedResponse(
     ULONG Response = 0;
     NTSTATUS Status;
 
-    Verb = (m_CodecAddress << 28) | (NodeId << 20) | (AC_VERB_SET_UNSOLICITED_ENABLE << 8) |
-           (Enable ? AC_UNSOL_ENABLED : 0) | (Tag & AC_UNSOL_TAG);
+    Verb = HdaUnsolicitedEnableVerb(m_CodecAddress, NodeId, Enable != 0, Tag);
     Status = m_Adapter->TransferVerb(Verb, &Response);
     if (!NT_SUCCESS(Status))
     {
@@ -987,7 +1007,7 @@ CFunctionGroupNode::GetPinSense(
 
     Status = GetPinSenseRaw(NodeId, &RawSense);
     if (NT_SUCCESS(Status))
-        *DevicePresent = (RawSense >> 31) & 0x1;
+        *DevicePresent = HdaPinSensePresent(RawSense);
     return Status;
 }
 

@@ -62,14 +62,77 @@ CMiniportTopology::Init(
     IN PRESOURCELIST ResourceList,
     IN PPORTTOPOLOGY Port)
 {
+    NTSTATUS Status;
+
     m_Port = Port;
     m_Port->AddRef();
-    /* the port's event list carries the jack change event to the clients that enabled it on this topology (LEG-1) */
-    if (NT_SUCCESS(m_Port->QueryInterface(IID_IPortEvents, (PVOID *)&m_PortEvents)) && m_Adapter)
-        m_Adapter->RegisterJackPortEvents(m_PortEvents);
     /* the amplifiers of the volume and mute are found once, then the saved levels go into them (R1-11, R1-12) */
     HDAUDIO_InitAmplifiers(this);
     HDAUDIO_RestoreMasterSettings(this);
+
+    ASSERT(m_PortEvents == NULL);
+    Status = m_Port->QueryInterface(IID_IPortEvents, (PVOID*)&m_PortEvents);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("HDAUDIO: the topology port has no IPortEvents, status %x\n", Status);
+        m_PortEvents = NULL;
+        return STATUS_SUCCESS;
+    }
+
+    Status = m_Adapter->RegisterJackTopology(this);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("HDAUDIO: RegisterJackTopology failed with %x\n", Status);
+        m_PortEvents->Release();
+        m_PortEvents = NULL;
+    }
+    return STATUS_SUCCESS;
+}
+
+CMiniportTopology::~CMiniportTopology()
+{
+    HdaFreeAmpSet(&mAmps);
+    if (m_PortEvents)
+    {
+        m_Adapter->UnregisterJackTopology(this);
+        m_PortEvents->Release();
+        m_PortEvents = NULL;
+    }
+    m_Adapter->Release();
+}
+
+BOOLEAN
+CMiniportTopology::HasPinNode(IN ULONG PinNodeId)
+{
+    ASSERT(m_PinCount <= RTL_NUMBER_OF(m_PinIds));
+
+    for (ULONG Index = 0; Index < m_PinCount; Index++)
+    {
+        if (m_PinIds[Index] == PinNodeId)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+VOID
+CMiniportTopology::GenerateJackEvent()
+{
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(m_PortEvents != NULL);
+
+    m_PortEvents->GenerateEventList(const_cast<GUID *>(&KSEVENTSETID_PinCapsChange), KSEVENT_PINCAPS_JACKINFOCHANGE, TRUE,
+                                    HDAUDIO_TOPOLOGY_JACK_PIN, FALSE, MAXULONG);
+}
+
+NTSTATUS
+CMiniportTopology::AddJackEvent(IN PKSEVENT_ENTRY EventEntry)
+{
+    ASSERT(EventEntry != NULL);
+
+    if (!m_PortEvents)
+        return STATUS_NOT_SUPPORTED;
+
+    m_PortEvents->AddEventToEventList(EventEntry);
     return STATUS_SUCCESS;
 }
 

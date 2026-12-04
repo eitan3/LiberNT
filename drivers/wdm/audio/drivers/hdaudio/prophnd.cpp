@@ -14,8 +14,8 @@
 
 /*
  * The last jack description told of an endpoint (its node and its pin). The
- * line comes once for an endpoint and then only when the answer changes: the
- * jack watcher asks again every 30 s, and every enumeration does.
+ * line comes once for an endpoint and then only when the answer changes:
+ * every enumeration asks again.
  */
 #define HDAUDIO_JACK_ANSWERS_TOLD 16
 
@@ -226,53 +226,6 @@ PropertyHandler_JackDescription(IN PPCPROPERTY_REQUEST PropertyRequest)
 
     Miniport->Release();
     return Status;
-}
-
-/*
- * The jack change event of a topology or of a wave filter (LEG-1): enabled,
- * its entry goes to that port's event list, where the adapter's telling of a
- * change finds it, and the list's disable takes it from. Its removal and its
- * support need nothing here.
- */
-NTSTATUS
-NTAPI
-EventHandler_JackChange(IN PPCEVENT_REQUEST EventRequest)
-{
-    if (!EventRequest || !EventRequest->MajorTarget)
-        return STATUS_INVALID_PARAMETER;
-
-    switch (EventRequest->Verb)
-    {
-        case PCEVENT_VERB_ADD:
-        {
-            PUNKNOWN Miniport = (PUNKNOWN)EventRequest->MajorTarget;
-            CMiniportTopology *Topology = NULL;
-            CMiniportWaveRT *Wave = NULL;
-
-            if (!EventRequest->EventEntry)
-                return STATUS_INVALID_PARAMETER;
-            if (NT_SUCCESS(Miniport->QueryInterface(IID_IMiniportTopology, (PVOID *)&Topology)) && Topology)
-            {
-                Topology->AddJackEvent(EventRequest->EventEntry);
-                Topology->Release();
-            }
-            else if (NT_SUCCESS(Miniport->QueryInterface(IID_IMiniportWaveRT, (PVOID *)&Wave)) && Wave)
-            {
-                Wave->AddJackEvent(EventRequest->EventEntry);
-                Wave->Release();
-            }
-            else
-                return STATUS_INVALID_PARAMETER;
-            return STATUS_SUCCESS;
-        }
-
-        case PCEVENT_VERB_REMOVE:
-        case PCEVENT_VERB_SUPPORT:
-            return STATUS_SUCCESS;
-
-        default:
-            return STATUS_INVALID_PARAMETER;
-    }
 }
 
 NTSTATUS
@@ -975,6 +928,40 @@ PropertyHandler_Mute(IN PPCPROPERTY_REQUEST PropertyRequest)
 
     Miniport->Release();
     return Status;
+}
+
+NTSTATUS
+NTAPI
+EventHandler_JackInfoChange(IN PPCEVENT_REQUEST EventRequest)
+{
+    PAGED_CODE();
+    ASSERT(EventRequest != NULL);
+
+    switch (EventRequest->Verb)
+    {
+        case PCEVENT_VERB_ADD:
+        {
+            PUNKNOWN UnknownMiniport = (PUNKNOWN)EventRequest->MajorTarget;
+            CMiniportTopology *Miniport = NULL;
+            NTSTATUS Status;
+
+            if (!UnknownMiniport || !EventRequest->EventEntry)
+                return STATUS_INVALID_PARAMETER;
+
+            Status = UnknownMiniport->QueryInterface(IID_IMiniportTopology, (PVOID*)&Miniport);
+            if (!NT_SUCCESS(Status) || !Miniport)
+                return Status;
+
+            Status = Miniport->AddJackEvent(EventRequest->EventEntry);
+            Miniport->Release();
+            return Status;
+        }
+        case PCEVENT_VERB_REMOVE:
+        case PCEVENT_VERB_SUPPORT:
+            return STATUS_SUCCESS;
+        default:
+            return STATUS_INVALID_PARAMETER;
+    }
 }
 
 NTSTATUS

@@ -9,12 +9,12 @@
 #define _TABLES_H_
 
 NTSTATUS NTAPI PropertyHandler_JackDescription(IN PPCPROPERTY_REQUEST PropertyRequest);
-NTSTATUS NTAPI EventHandler_JackChange(IN PPCEVENT_REQUEST EventRequest);
 NTSTATUS NTAPI PropertyHandler_ChannelConfig(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_SpeakerGeometry(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_Mute(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI EventHandler_Volume(IN PPCEVENT_REQUEST EventRequest);
+NTSTATUS NTAPI EventHandler_JackInfoChange(IN PPCEVENT_REQUEST EventRequest);
 
 static PCPROPERTY_ITEM WaveProperty[] = 
 {
@@ -32,30 +32,7 @@ static PCPROPERTY_ITEM WaveProperty[] =
     }
 };
 
-/* The jack change event (LEG-1): the adapter tells it on every change of a pin's presence, to the clients that enabled it on a topology or on a wave filter */
-static PCEVENT_ITEM JackEvent[] =
-{
-    {
-        &KSEVENTSETID_PinCapsChange,
-        KSEVENT_PINCAPS_JACKINFOCHANGE,
-        KSEVENT_TYPE_ENABLE | KSEVENT_TYPE_BASICSUPPORT,
-        EventHandler_JackChange
-    }
-};
-
-static const PCAUTOMATION_TABLE WaveAutomationTable =
-{
-    sizeof(PCPROPERTY_ITEM),
-    1,
-    WaveProperty,
-    sizeof(PCMETHOD_ITEM),
-    0,
-    NULL,
-    sizeof(PCEVENT_ITEM),
-    1,
-    JackEvent,
-    0
-};
+DEFINE_PCAUTOMATION_TABLE_PROP(WaveAutomationTable, WaveProperty);
 
 static PCPROPERTY_ITEM VolumeProperty[] = 
 {
@@ -129,19 +106,19 @@ static PCPROPERTY_ITEM TopologyProperty[] =
     }
 };
 
-static const PCAUTOMATION_TABLE TopologyAutomationTable =
+DEFINE_PCAUTOMATION_TABLE_PROP(TopologyAutomationTable, TopologyProperty);
+
+static PCEVENT_ITEM JackEvent[] =
 {
-    sizeof(PCPROPERTY_ITEM),
-    1,
-    TopologyProperty,
-    sizeof(PCMETHOD_ITEM),
-    0,
-    NULL,
-    sizeof(PCEVENT_ITEM),
-    1,
-    JackEvent,
-    0
+    {
+        &KSEVENTSETID_PinCapsChange,
+        KSEVENT_PINCAPS_JACKINFOCHANGE,
+        PCEVENT_ITEM_FLAG_ENABLE | PCEVENT_ITEM_FLAG_BASICSUPPORT,
+        EventHandler_JackInfoChange
+    }
 };
+
+DEFINE_PCAUTOMATION_TABLE_PROP_EVENT(JackAutomationTable, TopologyProperty, JackEvent);
 
 static PCNODE_DESCRIPTOR DacNode[] = {{0, &WaveAutomationTable, &KSNODETYPE_DAC, NULL}};
 
@@ -274,7 +251,7 @@ static PCPIN_DESCRIPTOR TopoInPins[] =
     },
     {   // Pin 1 -- Mic Source
         0,0,0,  // InstanceCount
-        NULL,   // AutomationTable
+        &JackAutomationTable,   // AutomationTable
         {       // KsPinDescriptor
             0,                                          // InterfacesCount
             NULL,                                       // Interfaces
@@ -312,7 +289,7 @@ static PCPIN_DESCRIPTOR TopoOutPins[] =
     },
     {   // Pin 1 -- Speakers Dest
         0,0,0,  // InstanceCount
-        NULL,   // AutomationTable
+        &JackAutomationTable,   // AutomationTable
         {       // KsPinDescriptor
             0,                                          // InterfacesCount
             NULL,                                       // Interfaces

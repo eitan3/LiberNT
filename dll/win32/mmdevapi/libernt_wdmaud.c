@@ -423,6 +423,45 @@ HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin)
     return S_OK;
 }
 
+HANDLE reactos_jack_watch(const GUID *guid, HANDLE event)
+{
+    static const GUID pin_caps_change = {STATIC_KSEVENTSETID_PinCapsChange};
+    KSE_PIN request;
+    KSEVENTDATA data;
+    HANDLE filter;
+    WCHAR *path;
+    ULONG pin;
+    DWORD bytes;
+
+    assert(guid && event);
+
+    if (FAILED(reactos_wave_connector(guid, &path, &pin)))
+        return INVALID_HANDLE_VALUE;
+
+    filter = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(path);
+    if (filter == INVALID_HANDLE_VALUE)
+        return INVALID_HANDLE_VALUE;
+
+    ZeroMemory(&request, sizeof(request));
+    request.Event.Set = pin_caps_change;
+    request.Event.Id = KSEVENT_PINCAPS_JACKINFOCHANGE;
+    request.Event.Flags = KSEVENT_TYPE_ENABLE;
+    request.PinId = pin;
+
+    ZeroMemory(&data, sizeof(data));
+    data.NotificationType = KSEVENTF_EVENT_HANDLE;
+    data.EventHandle.Event = event;
+
+    if (!DeviceIoControl(filter, IOCTL_KS_ENABLE_EVENT, &request, sizeof(request), &data, sizeof(data), &bytes, NULL))
+    {
+        TRACE("endpoint %s takes no jack event: %lu\n", debugstr_guid(guid), GetLastError());
+        CloseHandle(filter);
+        return INVALID_HANDLE_VALUE;
+    }
+    return filter;
+}
+
 static BOOL topology_property(HANDLE filter, void *request, ULONG request_size, void *data, ULONG data_size,
                               ULONG *returned)
 {
