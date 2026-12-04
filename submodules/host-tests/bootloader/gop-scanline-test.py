@@ -95,6 +95,15 @@ static PFW_GOP_TRANSFORM FwGetGopTransform(EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop)
     return NULL;
 }
 
+static EFI_GRAPHICS_OUTPUT_PROTOCOL* FwGetConsoleGop(VOID)
+{
+    VOID* Gop = NULL;
+
+    if (EFI_ERROR(GlobalSystemTable->BootServices->LocateProtocol(&FwGraphicsOutputGuid, NULL, &Gop)))
+        return NULL;
+    return Gop;
+}
+
 static EFI_GRAPHICS_OUTPUT_PROTOCOL* LocatedGop;
 
 static VOID FwGetGopPciLocation(EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop, PCM_FRAMEBUF_DEVICE_DATA Data)
