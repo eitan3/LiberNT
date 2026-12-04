@@ -127,6 +127,32 @@ FwGetFirmwareResource(
     return TRUE;
 }
 
+EFI_GRAPHICS_OUTPUT_PROTOCOL*
+FwGetConsoleGop(VOID)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_HANDLE ConsoleHandle = GlobalSystemTable->ConsoleOutHandle;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop = NULL;
+    EFI_DEVICE_PATH_PROTOCOL* Path = NULL;
+
+    if (ConsoleHandle &&
+        !EFI_ERROR(BootServices->HandleProtocol(ConsoleHandle, &FwGraphicsOutputGuid, (VOID**)&Gop)) &&
+        Gop && Gop->Mode && Gop->Mode->Info &&
+        !EFI_ERROR(BootServices->HandleProtocol(ConsoleHandle, &FwDevicePathGuid, (VOID**)&Path)) &&
+        Path)
+    {
+        return Gop;
+    }
+
+    Gop = NULL;
+    if (EFI_ERROR(BootServices->LocateProtocol(&FwGraphicsOutputGuid, NULL, (VOID**)&Gop)) ||
+        !Gop || !Gop->Mode || !Gop->Mode->Info)
+    {
+        return NULL;
+    }
+    return Gop;
+}
+
 static
 PFW_GOP_TRANSFORM
 FwGetGopTransform(
@@ -571,10 +597,8 @@ FwGetFrameBuffer(
 {
     EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop;
 
-    if (EFI_ERROR(GlobalSystemTable->BootServices->LocateProtocol(&FwGraphicsOutputGuid, NULL, (VOID**)&Gop)))
-        return FALSE;
-
-    return FwDescribeGop(Gop, Data, Base, Size) || FwFindFrameBuffer(Data, Base, Size);
+    Gop = FwGetConsoleGop();
+    return (Gop && FwDescribeGop(Gop, Data, Base, Size)) || FwFindFrameBuffer(Data, Base, Size);
 }
 
 BOOLEAN

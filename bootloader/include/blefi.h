@@ -26,6 +26,9 @@ extern volatile BOOLEAN BootServicesExitedFlag;
 EFI_HANDLE
 FwGetBootDeviceHandle(VOID);
 
+EFI_GRAPHICS_OUTPUT_PROTOCOL*
+FwGetConsoleGop(VOID);
+
 VOID
 UefiExitBootServices(VOID);
 
