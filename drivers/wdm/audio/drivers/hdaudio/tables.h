@@ -14,6 +14,7 @@ NTSTATUS NTAPI PropertyHandler_SpeakerGeometry(IN PPCPROPERTY_REQUEST PropertyRe
 NTSTATUS NTAPI PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_Mute(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI EventHandler_Volume(IN PPCEVENT_REQUEST EventRequest);
+NTSTATUS NTAPI EventHandler_JackInfoChange(IN PPCEVENT_REQUEST EventRequest);
 
 static PCPROPERTY_ITEM WaveProperty[] = 
 {
@@ -106,6 +107,18 @@ static PCPROPERTY_ITEM TopologyProperty[] =
 };
 
 DEFINE_PCAUTOMATION_TABLE_PROP(TopologyAutomationTable, TopologyProperty);
+
+static PCEVENT_ITEM JackEvent[] =
+{
+    {
+        &KSEVENTSETID_PinCapsChange,
+        KSEVENT_PINCAPS_JACKINFOCHANGE,
+        PCEVENT_ITEM_FLAG_ENABLE | PCEVENT_ITEM_FLAG_BASICSUPPORT,
+        EventHandler_JackInfoChange
+    }
+};
+
+DEFINE_PCAUTOMATION_TABLE_PROP_EVENT(JackAutomationTable, TopologyProperty, JackEvent);
 
 static PCNODE_DESCRIPTOR DacNode[] = {{0, &WaveAutomationTable, &KSNODETYPE_DAC, NULL}};
 
@@ -238,7 +251,7 @@ static PCPIN_DESCRIPTOR TopoInPins[] =
     },
     {   // Pin 1 -- Mic Source
         0,0,0,  // InstanceCount
-        NULL,   // AutomationTable
+        &JackAutomationTable,   // AutomationTable
         {       // KsPinDescriptor
             0,                                          // InterfacesCount
             NULL,                                       // Interfaces
@@ -276,7 +289,7 @@ static PCPIN_DESCRIPTOR TopoOutPins[] =
     },
     {   // Pin 1 -- Speakers Dest
         0,0,0,  // InstanceCount
-        NULL,   // AutomationTable
+        &JackAutomationTable,   // AutomationTable
         {       // KsPinDescriptor
             0,                                          // InterfacesCount
             NULL,                                       // Interfaces

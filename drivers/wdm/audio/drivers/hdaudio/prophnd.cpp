@@ -666,6 +666,40 @@ PropertyHandler_Mute(IN PPCPROPERTY_REQUEST PropertyRequest)
 
 NTSTATUS
 NTAPI
+EventHandler_JackInfoChange(IN PPCEVENT_REQUEST EventRequest)
+{
+    PAGED_CODE();
+    ASSERT(EventRequest != NULL);
+
+    switch (EventRequest->Verb)
+    {
+        case PCEVENT_VERB_ADD:
+        {
+            PUNKNOWN UnknownMiniport = (PUNKNOWN)EventRequest->MajorTarget;
+            CMiniportTopology *Miniport = NULL;
+            NTSTATUS Status;
+
+            if (!UnknownMiniport || !EventRequest->EventEntry)
+                return STATUS_INVALID_PARAMETER;
+
+            Status = UnknownMiniport->QueryInterface(IID_IMiniportTopology, (PVOID*)&Miniport);
+            if (!NT_SUCCESS(Status) || !Miniport)
+                return Status;
+
+            Status = Miniport->AddJackEvent(EventRequest->EventEntry);
+            Miniport->Release();
+            return Status;
+        }
+        case PCEVENT_VERB_REMOVE:
+        case PCEVENT_VERB_SUPPORT:
+            return STATUS_SUCCESS;
+        default:
+            return STATUS_INVALID_PARAMETER;
+    }
+}
+
+NTSTATUS
+NTAPI
 EventHandler_Volume(IN PPCEVENT_REQUEST EventRequest)
 {
     UNIMPLEMENTED;

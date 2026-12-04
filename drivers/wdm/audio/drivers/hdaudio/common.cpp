@@ -1317,7 +1317,152 @@ CAdapterCommon::ProcessAdcNodes(
 VOID NTAPI
 HDAUDIO_UnsolicitedResponseCallback(HDAUDIO_CODEC_RESPONSE Param, PVOID Context)
 {
-    UNIMPLEMENTED;
+    CAdapterCommon *Adapter = (CAdapterCommon *)Context;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Adapter != NULL);
+
+    if (!Param.IsValid || !Param.IsUnsolicitedResponse)
+        return;
+
+    Adapter->JackChanged(HdaUnsolicitedResponseTag(Param.Response));
+}
+
+CAdapterCommon::~CAdapterCommon()
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(m_TagIndex <= RTL_NUMBER_OF(m_Tags));
+
+    for (ULONG Index = 0; Index < m_TagIndex; Index++)
+        Interface.UnregisterEventCallback(Interface.Context, m_Tags[Index]);
+
+    for (ULONG Index = 0; Index < RTL_NUMBER_OF(m_JackTopologies); Index++)
+        ASSERT(m_JackTopologies[Index] == NULL);
+}
+
+NTSTATUS
+NTAPI
+CAdapterCommon::RegisterJackTopology(IN CMiniportTopology *Miniport)
+{
+    KIRQL OldIrql;
+
+    ASSERT(Miniport != NULL);
+
+    KeAcquireSpinLock(&m_JackLock, &OldIrql);
+    for (ULONG Index = 0; Index < RTL_NUMBER_OF(m_JackTopologies); Index++)
+    {
+        ASSERT(m_JackTopologies[Index] != Miniport);
+        if (!m_JackTopologies[Index])
+        {
+            m_JackTopologies[Index] = Miniport;
+            KeReleaseSpinLock(&m_JackLock, OldIrql);
+            return STATUS_SUCCESS;
+        }
+    }
+    KeReleaseSpinLock(&m_JackLock, OldIrql);
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+VOID
+NTAPI
+CAdapterCommon::UnregisterJackTopology(IN CMiniportTopology *Miniport)
+{
+    KIRQL OldIrql;
+    BOOLEAN Found = FALSE;
+
+    ASSERT(Miniport != NULL);
+
+    KeAcquireSpinLock(&m_JackLock, &OldIrql);
+    for (ULONG Index = 0; Index < RTL_NUMBER_OF(m_JackTopologies); Index++)
+    {
+        if (m_JackTopologies[Index] == Miniport)
+        {
+            m_JackTopologies[Index] = NULL;
+            Found = TRUE;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&m_JackLock, OldIrql);
+    ASSERT(Found);
+}
+
+VOID
+NTAPI
+CAdapterCommon::JackChanged(IN UCHAR Tag)
+{
+    KIRQL OldIrql;
+    ULONG PinNodeId;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Tag < RTL_NUMBER_OF(m_JackTagPin));
+
+    PinNodeId = ReadUCharAcquire(&m_JackTagPin[Tag]);
+    if (!PinNodeId)
+    {
+        DPRINT1("HDAUDIO: unsolicited response with unknown tag %u\n", Tag);
+        return;
+    }
+
+    DPRINT1("HDAUDIO: jack of pin node %u changed\n", PinNodeId);
+    KeAcquireSpinLock(&m_JackLock, &OldIrql);
+    for (ULONG Index = 0; Index < RTL_NUMBER_OF(m_JackTopologies); Index++)
+    {
+        CMiniportTopology *Miniport = m_JackTopologies[Index];
+        if (Miniport && Miniport->HasPinNode(PinNodeId))
+            Miniport->GenerateJackEvent();
+    }
+    KeReleaseSpinLock(&m_JackLock, OldIrql);
+}
+
+VOID
+NTAPI
+CAdapterCommon::EnableJackEvents(IN PVOID Node, IN ULONG PinNodeId)
+{
+    CFunctionGroupNode *OutNode = (CFunctionGroupNode *)Node;
+    BOOLEAN Capable;
+    UCHAR Tag;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(OutNode != NULL);
+    ASSERT(m_TagIndex <= RTL_NUMBER_OF(m_Tags));
+
+    Status = OutNode->GetUnsolicitedCapable(PinNodeId, &Capable);
+    if (!NT_SUCCESS(Status) || !Capable)
+    {
+        DPRINT1("HDAUDIO: pin node %u cannot report jack changes\n", PinNodeId);
+        return;
+    }
+
+    if (m_TagIndex >= RTL_NUMBER_OF(m_Tags))
+    {
+        DPRINT1("HDAUDIO: no unsolicited response tag left for pin node %u\n", PinNodeId);
+        return;
+    }
+
+    Status = Interface.RegisterEventCallback(Interface.Context, HDAUDIO_UnsolicitedResponseCallback, (PVOID)this, &Tag);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("HDAUDIO: RegisterEventCallback for pin node %u failed with %x\n", PinNodeId, Status);
+        return;
+    }
+    ASSERT(Tag <= AC_UNSOL_TAG);
+    ASSERT(Tag < RTL_NUMBER_OF(m_JackTagPin));
+    ASSERT(PinNodeId != 0 && PinNodeId <= MAXUCHAR);
+    ASSERT(m_JackTagPin[Tag] == 0);
+    WriteUCharRelease(&m_JackTagPin[Tag], (UCHAR)PinNodeId);
+
+    Status = OutNode->EnableUnsolicitedResponse(PinNodeId, TRUE, Tag);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("HDAUDIO: EnableUnsolicitedResponse for pin node %u failed with %x\n", PinNodeId, Status);
+        Interface.UnregisterEventCallback(Interface.Context, Tag);
+        WriteUCharRelease(&m_JackTagPin[Tag], 0);
+        return;
+    }
+
+    DPRINT1("HDAUDIO: pin node %u reports jack changes with tag %u\n", PinNodeId, Tag);
+    m_Tags[m_TagIndex++] = Tag;
 }
 
 NTSTATUS
@@ -1405,35 +1550,8 @@ CAdapterCommon::ProcessOutputNodes(
             {
                 Status = OutNode->GetPinSense(PinNodes[NodeIndex], &DevicePresent);
                 if (NT_SUCCESS(Status))
-                {
                     DPRINT("HDAUDIO: PinNode %u DevicePresent %x\n", PinNodes[NodeIndex], DevicePresent);
-                    if (!DevicePresent)
-                    {
-                        UCHAR UnsolCapable, NodeType;
-                        Status = OutNode->GetFunctionGroupType(PinNodes[NodeIndex], &UnsolCapable, &NodeType);
-                        DPRINT("HDAUDIO: GetFunctionGroupType Status %x Unsolicited %x, NodeType %x\n", Status, UnsolCapable, NodeType);
-                        if (NT_SUCCESS(Status) && UnsolCapable)
-                        {
-                            Status = Interface.RegisterEventCallback(
-                            Interface.Context, HDAUDIO_UnsolicitedResponseCallback, (PVOID)this, &m_Tags[m_TagIndex]);
-                            if (!NT_SUCCESS(Status))
-                            {
-                                DPRINT1("Warning: RegisterEventCallback failed with %x\n", Status);
-                                continue;
-                            }
-
-                            // enable Unsolicited Response
-                            DPRINT("Enable Unsolicited Response...\n");
-                            Status = OutNode->EnableUnsolicitedResponse(PinNodes[NodeIndex], 1, m_Tags[m_TagIndex]);
-                            if (!NT_SUCCESS(Status))
-                            {
-                                DPRINT1("Warning: EnableUnsolicitedResponse failed with %x\n", Status);
-                                continue;
-                            }
-                            m_TagIndex++;
-                        }
-                    }
-                }
+                EnableJackEvents(OutNode, PinNodes[NodeIndex]);
             }
 
             if (PinCaps.EAPDCapable)
@@ -1694,35 +1812,8 @@ CAdapterCommon::ProcessInputNodes(
             ULONG DevicePresent = 0;
             Status = OutNode->GetPinSense(PinNodes[NodeIndex], &DevicePresent);
             if (NT_SUCCESS(Status))
-            {
                 DPRINT("HDAUDIO: PinNode %u DevicePresent %x\n", PinNodes[NodeIndex], DevicePresent);
-                if (!DevicePresent)
-                {
-                    UCHAR UnsolCapable, NodeType;
-                    Status = OutNode->GetFunctionGroupType(PinNodes[NodeIndex], &UnsolCapable, &NodeType);
-                    DPRINT("HDAUDIO: GetFunctionGroupType Status %x Unsolicited %x, NodeType %x\n", Status, UnsolCapable, NodeType);
-                    if (NT_SUCCESS(Status) && UnsolCapable)
-                    {
-                        Status = Interface.RegisterEventCallback(
-                        Interface.Context, HDAUDIO_UnsolicitedResponseCallback, (PVOID)this, &m_Tags[m_TagIndex]);
-                        if (!NT_SUCCESS(Status))
-                        {
-                            DPRINT1("Warning: RegisterEventCallback failed with %x\n", Status);
-                            continue;
-                        }
-
-                        // enable Unsolicited Response
-                        DPRINT("Enable Unsolicited Response...\n");
-                        Status = OutNode->EnableUnsolicitedResponse(PinNodes[NodeIndex], 1, m_Tags[m_TagIndex]);
-                        if (!NT_SUCCESS(Status))
-                        {
-                            DPRINT1("Warning: EnableUnsolicitedResponse failed with %x\n", Status);
-                            continue;
-                        }
-                        m_TagIndex++;
-                    }
-                }
-            }
+            EnableJackEvents(OutNode, PinNodes[NodeIndex]);
         }
 
         if (PinCaps.EAPDCapable)
