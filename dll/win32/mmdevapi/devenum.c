@@ -77,6 +77,17 @@ static const IMMEndpointVtbl MMEndpointVtbl;
 static MMDevEnumImpl enumerator;
 static struct list device_list = LIST_INIT(device_list);
 
+#ifdef __REACTOS__
+static CRITICAL_SECTION g_devices_lock;
+static CRITICAL_SECTION_DEBUG g_devices_lock_debug =
+{
+    0, 0, &g_devices_lock,
+    { &g_devices_lock_debug.ProcessLocksList, &g_devices_lock_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": g_devices_lock") }
+};
+static CRITICAL_SECTION g_devices_lock = { &g_devices_lock_debug, -1, 0, 0, 0, 0 };
+#endif
+
 typedef struct MMDevColImpl
 {
     IMMDeviceCollection IMMDeviceCollection_iface;
@@ -844,14 +855,17 @@ static void reactos_refresh_devices(EDataFlow flow)
     if (!drvs.module && !reactos_ensure_driver())
         return;
 
+    EnterCriticalSection(&g_devices_lock);
     if (flow == eRender || flow == eCapture)
     {
         load_driver_devices(flow);
-        return;
     }
-
-    load_driver_devices(eRender);
-    load_driver_devices(eCapture);
+    else
+    {
+        load_driver_devices(eRender);
+        load_driver_devices(eCapture);
+    }
+    LeaveCriticalSection(&g_devices_lock);
 }
 #endif
 
@@ -1132,6 +1146,9 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD 
     This->devices_count = 0;
     *ppv = &This->IMMDeviceCollection_iface;
 
+#ifdef __REACTOS__
+    EnterCriticalSection(&g_devices_lock);
+#endif
     LIST_FOR_EACH_ENTRY(cur, &device_list, MMDevice, entry)
     {
         if ((cur->flow == flow || flow == eAll) && (cur->state & state))
@@ -1143,6 +1160,9 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD 
         This->devices = malloc(This->devices_count * sizeof(IMMDevice *));
         if (!This->devices)
         {
+#ifdef __REACTOS__
+            LeaveCriticalSection(&g_devices_lock);
+#endif
             *ppv = NULL;
             free(This);
             return E_OUTOFMEMORY;
@@ -1158,6 +1178,9 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD 
             }
         }
     }
+#ifdef __REACTOS__
+    LeaveCriticalSection(&g_devices_lock);
+#endif
 
     return S_OK;
 }
@@ -1320,29 +1343,13 @@ static HRESULT WINAPI MMDevEnum_EnumAudioEndpoints(IMMDeviceEnumerator *iface, E
     return MMDevCol_Create(devices, flow, mask);
 }
 
-static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *iface, EDataFlow flow, ERole role, IMMDevice **device)
+static HRESULT get_default_endpoint(IMMDeviceEnumerator *iface, EDataFlow flow, ERole role, IMMDevice **device)
 {
-    MMDevEnumImpl *This = impl_from_IMMDeviceEnumerator(iface);
     WCHAR reg_key[256];
     HKEY key;
     HRESULT hr;
 
-    TRACE("(%p)->(%u,%u,%p)\n", This, flow, role, device);
-
-    if (!device)
-        return E_POINTER;
-
-    if((flow != eRender && flow != eCapture) ||
-            (role != eConsole && role != eMultimedia && role != eCommunications)){
-        WARN("Unknown flow (%u) or role (%u)\n", flow, role);
-        return E_INVALIDARG;
-    }
-
     *device = NULL;
-
-#ifdef __REACTOS__
-    reactos_refresh_devices(flow);
-#endif
 
     if(!drvs.module_name[0])
         return E_NOTFOUND;
@@ -1415,6 +1422,33 @@ static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *ifa
     return S_OK;
 }
 
+static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *iface, EDataFlow flow, ERole role, IMMDevice **device)
+{
+    MMDevEnumImpl *This = impl_from_IMMDeviceEnumerator(iface);
+    HRESULT hr;
+
+    TRACE("(%p)->(%u,%u,%p)\n", This, flow, role, device);
+
+    if (!device)
+        return E_POINTER;
+
+    if((flow != eRender && flow != eCapture) ||
+            (role != eConsole && role != eMultimedia && role != eCommunications)){
+        WARN("Unknown flow (%u) or role (%u)\n", flow, role);
+        return E_INVALIDARG;
+    }
+
+#ifdef __REACTOS__
+    reactos_refresh_devices(flow);
+    EnterCriticalSection(&g_devices_lock);
+#endif
+    hr = get_default_endpoint(iface, flow, role, device);
+#ifdef __REACTOS__
+    LeaveCriticalSection(&g_devices_lock);
+#endif
+    return hr;
+}
+
 static HRESULT WINAPI MMDevEnum_GetDevice(IMMDeviceEnumerator *iface, const WCHAR *name, IMMDevice **device)
 {
     MMDevEnumImpl *This = impl_from_IMMDeviceEnumerator(iface);
@@ -1431,6 +1465,9 @@ static HRESULT WINAPI MMDevEnum_GetDevice(IMMDeviceEnumerator *iface, const WCHA
         return reactos_filter_device_get(name, device);
 #endif
 
+#ifdef __REACTOS__
+    EnterCriticalSection(&g_devices_lock);
+#endif
     LIST_FOR_EACH_ENTRY(impl, &device_list, MMDevice, entry)
     {
         HRESULT hr;
@@ -1448,10 +1485,16 @@ static HRESULT WINAPI MMDevEnum_GetDevice(IMMDeviceEnumerator *iface, const WCHA
             CoTaskMemFree(str);
             IMMDevice_AddRef(dev);
             *device = dev;
+#ifdef __REACTOS__
+            LeaveCriticalSection(&g_devices_lock);
+#endif
             return S_OK;
         }
         CoTaskMemFree(str);
     }
+#ifdef __REACTOS__
+    LeaveCriticalSection(&g_devices_lock);
+#endif
     TRACE("Could not find device %s\n", debugstr_w(name));
     return E_INVALIDARG;
 }
@@ -1459,10 +1502,15 @@ static HRESULT WINAPI MMDevEnum_GetDevice(IMMDeviceEnumerator *iface, const WCHA
 struct NotificationClientWrapper {
     IMMNotificationClient *client;
     struct list entry;
+    LONG ref;
+    LONG busy;
+    BOOL removed;
 };
 
 static struct list g_notif_clients = LIST_INIT(g_notif_clients);
 static HANDLE g_notif_thread;
+static DWORD g_notif_thread_id;
+static CONDITION_VARIABLE g_notif_idle = CONDITION_VARIABLE_INIT;
 
 static CRITICAL_SECTION g_notif_lock;
 static CRITICAL_SECTION_DEBUG g_notif_lock_debug =
@@ -1473,20 +1521,261 @@ static CRITICAL_SECTION_DEBUG g_notif_lock_debug =
 };
 static CRITICAL_SECTION g_notif_lock = { &g_notif_lock_debug, -1, 0, 0, 0, 0 };
 
-static void notify_clients(EDataFlow flow, ERole role, const WCHAR *id)
+enum notif_kind
 {
-    struct NotificationClientWrapper *wrapper;
-    LIST_FOR_EACH_ENTRY(wrapper, &g_notif_clients,
-            struct NotificationClientWrapper, entry)
-        IMMNotificationClient_OnDefaultDeviceChanged(wrapper->client, flow,
-                role, id);
+    NOTIF_DEFAULT,
+    NOTIF_STATE
+};
+
+struct notif_event
+{
+    enum notif_kind kind;
+    EDataFlow flow;
+    ERole role;
+    DWORD state;
+    BOOL has_id;
+    WCHAR id[64];
+};
+
+struct notif_queue
+{
+    struct notif_event events[64];
+    UINT count;
+};
+
+static void notif_queue_add(struct notif_queue *queue, enum notif_kind kind, EDataFlow flow, ERole role,
+                            DWORD state, const WCHAR *id)
+{
+    struct notif_event *event;
+
+    if (queue->count >= ARRAY_SIZE(queue->events))
+    {
+        ERR("dropping an endpoint notification\n");
+        return;
+    }
+    event = &queue->events[queue->count++];
+    event->kind = kind;
+    event->flow = flow;
+    event->role = role;
+    event->state = state;
+    event->has_id = id != NULL;
+    event->id[0] = 0;
+    if (id)
+        lstrcpynW(event->id, id, ARRAY_SIZE(event->id));
+}
+
+static void notify_clients(struct notif_queue *queue, EDataFlow flow, ERole role, const WCHAR *id)
+{
+    notif_queue_add(queue, NOTIF_DEFAULT, flow, role, 0, id);
 
     /* Windows 7 treats changes to eConsole as changes to eMultimedia */
     if(role == eConsole)
-        notify_clients(flow, eMultimedia, id);
+        notif_queue_add(queue, NOTIF_DEFAULT, flow, eMultimedia, 0, id);
 }
 
-static BOOL notify_if_changed(EDataFlow flow, ERole role, HKEY key,
+static void notif_deliver(const struct notif_queue *queue)
+{
+    struct NotificationClientWrapper *wrapper, **clients = NULL;
+    UINT count = 0, i, j;
+
+    if (!queue->count)
+        return;
+
+    EnterCriticalSection(&g_notif_lock);
+    if (!list_empty(&g_notif_clients))
+        clients = malloc(list_count(&g_notif_clients) * sizeof(*clients));
+    if (clients)
+    {
+        LIST_FOR_EACH_ENTRY(wrapper, &g_notif_clients, struct NotificationClientWrapper, entry)
+        {
+            wrapper->ref++;
+            clients[count++] = wrapper;
+        }
+    }
+    LeaveCriticalSection(&g_notif_lock);
+
+    for (i = 0; i < queue->count; i++)
+    {
+        const struct notif_event *event = &queue->events[i];
+
+        for (j = 0; j < count; j++)
+        {
+            wrapper = clients[j];
+
+            EnterCriticalSection(&g_notif_lock);
+            if (wrapper->removed)
+            {
+                LeaveCriticalSection(&g_notif_lock);
+                continue;
+            }
+            wrapper->busy++;
+            LeaveCriticalSection(&g_notif_lock);
+
+            if (event->kind == NOTIF_STATE)
+                IMMNotificationClient_OnDeviceStateChanged(wrapper->client, event->id, event->state);
+            else
+                IMMNotificationClient_OnDefaultDeviceChanged(wrapper->client, event->flow, event->role,
+                                                             event->has_id ? event->id : NULL);
+
+            EnterCriticalSection(&g_notif_lock);
+            wrapper->busy--;
+            LeaveCriticalSection(&g_notif_lock);
+            WakeAllConditionVariable(&g_notif_idle);
+        }
+    }
+
+    EnterCriticalSection(&g_notif_lock);
+    for (j = 0; j < count; j++)
+    {
+        wrapper = clients[j];
+        if (!--wrapper->ref && wrapper->removed)
+            free(wrapper);
+    }
+    LeaveCriticalSection(&g_notif_lock);
+    free(clients);
+}
+
+#ifdef __REACTOS__
+#define JACK_WATCH_MAX 32
+
+struct jack_watch
+{
+    HANDLE filters[JACK_WATCH_MAX];
+    HANDLE events[JACK_WATCH_MAX];
+    UINT count;
+};
+
+static void jack_watch_disarm(struct jack_watch *watch)
+{
+    UINT i;
+
+    for (i = 0; i < watch->count; i++)
+    {
+        CloseHandle(watch->filters[i]);
+        CloseHandle(watch->events[i]);
+    }
+    watch->count = 0;
+}
+
+static void jack_watch_arm(struct jack_watch *watch)
+{
+    GUID ids[JACK_WATCH_MAX];
+    MMDevice *device;
+    HANDLE event, filter;
+    UINT count = 0, i;
+
+    jack_watch_disarm(watch);
+
+    EnterCriticalSection(&g_devices_lock);
+    LIST_FOR_EACH_ENTRY(device, &device_list, MMDevice, entry)
+    {
+        if ((device->state & (DEVICE_STATE_ACTIVE | DEVICE_STATE_UNPLUGGED)) && count < ARRAY_SIZE(ids))
+            ids[count++] = device->devguid;
+    }
+    LeaveCriticalSection(&g_devices_lock);
+
+    for (i = 0; i < count; i++)
+    {
+        if (!(event = CreateEventW(NULL, FALSE, FALSE, NULL)))
+            continue;
+        filter = reactos_jack_watch(&ids[i], event);
+        if (filter == INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(event);
+            continue;
+        }
+        watch->filters[watch->count] = filter;
+        watch->events[watch->count] = event;
+        watch->count++;
+    }
+    TRACE("watching %u of %u endpoints for jack changes\n", watch->count, count);
+}
+
+static void default_endpoint_ids(WCHAR ids[2][2][64])
+{
+    static const ERole roles[2] = {eConsole, eCommunications};
+    IMMDevice *device;
+    WCHAR *id;
+    UINT flow, role;
+
+    for (flow = 0; flow < 2; flow++)
+    {
+        for (role = 0; role < 2; role++)
+        {
+            ids[flow][role][0] = 0;
+            if (FAILED(get_default_endpoint(&enumerator.IMMDeviceEnumerator_iface, flow == 0 ? eRender : eCapture,
+                                            roles[role], &device)))
+                continue;
+            if (SUCCEEDED(IMMDevice_GetId(device, &id)))
+            {
+                lstrcpynW(ids[flow][role], id, ARRAY_SIZE(ids[flow][role]));
+                CoTaskMemFree(id);
+            }
+            IMMDevice_Release(device);
+        }
+    }
+}
+
+static void jack_changed(struct notif_queue *queue)
+{
+    static const ERole roles[2] = {eConsole, eCommunications};
+    struct { GUID id; DWORD state; } before[64];
+    WCHAR defaults_before[2][2][64], defaults_after[2][2][64];
+    MMDevice *device;
+    UINT count = 0, i, flow, role;
+    DWORD old_state;
+    WCHAR *id;
+
+    EnterCriticalSection(&g_devices_lock);
+
+    LIST_FOR_EACH_ENTRY(device, &device_list, MMDevice, entry)
+    {
+        if (count < ARRAY_SIZE(before))
+        {
+            before[count].id = device->devguid;
+            before[count].state = device->state;
+            count++;
+        }
+    }
+    default_endpoint_ids(defaults_before);
+
+    reactos_refresh_devices(eAll);
+
+    LIST_FOR_EACH_ENTRY(device, &device_list, MMDevice, entry)
+    {
+        old_state = DEVICE_STATE_NOTPRESENT;
+        for (i = 0; i < count; i++)
+        {
+            if (IsEqualGUID(&before[i].id, &device->devguid))
+            {
+                old_state = before[i].state;
+                break;
+            }
+        }
+        if (old_state == device->state || FAILED(IMMDevice_GetId(&device->IMMDevice_iface, &id)))
+            continue;
+        TRACE("endpoint %s state %#lx -> %#lx\n", debugstr_w(id), old_state, device->state);
+        notif_queue_add(queue, NOTIF_STATE, device->flow, eConsole, device->state, id);
+        CoTaskMemFree(id);
+    }
+
+    default_endpoint_ids(defaults_after);
+    for (flow = 0; flow < 2; flow++)
+    {
+        for (role = 0; role < 2; role++)
+        {
+            if (!wcscmp(defaults_before[flow][role], defaults_after[flow][role]))
+                continue;
+            notify_clients(queue, flow == 0 ? eRender : eCapture, roles[role],
+                           defaults_after[flow][role][0] ? defaults_after[flow][role] : NULL);
+        }
+    }
+
+    LeaveCriticalSection(&g_devices_lock);
+}
+#endif
+
+static BOOL notify_if_changed(struct notif_queue *queue, EDataFlow flow, ERole role, HKEY key,
                               const WCHAR *val_name, WCHAR *old_val, IMMDevice *def_dev)
 {
     WCHAR new_val[64], *id;
@@ -1507,7 +1796,7 @@ static BOOL notify_if_changed(EDataFlow flow, ERole role, HKEY key,
             }else
                 id = NULL;
 
-            notify_clients(flow, role, id);
+            notify_clients(queue, flow, role, id);
             old_val[0] = 0;
             CoTaskMemFree(id);
 
@@ -1525,7 +1814,7 @@ static BOOL notify_if_changed(EDataFlow flow, ERole role, HKEY key,
 
     if(new_val[0] != 0){
         /* set by user -> different value */
-        notify_clients(flow, role, new_val);
+        notify_clients(queue, flow, role, new_val);
         memcpy(old_val, new_val, sizeof(new_val));
         return TRUE;
     }
@@ -1540,7 +1829,7 @@ static BOOL notify_if_changed(EDataFlow flow, ERole role, HKEY key,
     }else
         id = NULL;
 
-    notify_clients(flow, role, id);
+    notify_clients(queue, flow, role, id);
     old_val[0] = 0;
     CoTaskMemFree(id);
 
@@ -1553,7 +1842,16 @@ static DWORD WINAPI notif_thread_proc(void *user)
     LSTATUS status;
     WCHAR reg_key[256];
     WCHAR out_name[64], vout_name[64], in_name[64], vin_name[64];
-    DWORD size;
+    DWORD size, count, woken;
+    struct notif_queue *queue;
+    HANDLE handles[MAXIMUM_WAIT_OBJECTS];
+    HANDLE reg_event;
+    BOOL reg_armed = FALSE;
+#ifdef __REACTOS__
+    struct jack_watch jacks;
+
+    jacks.count = 0;
+#endif
 
     SetThreadDescription(GetCurrentThread(), L"wine_mmdevapi_notification");
 
@@ -1583,34 +1881,83 @@ static DWORD WINAPI notif_thread_proc(void *user)
     if(RegQueryValueExW(key, L"DefaultVoiceInput", 0, NULL, (BYTE*)vin_name, &size) != ERROR_SUCCESS)
         vin_name[0] = 0;
 
-    while(1){
-        status = RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, NULL, FALSE);
-        if(status != ERROR_SUCCESS){
-            ERR("RegNotifyChangeKeyValue failed: %ld\n", status);
-            RegCloseKey(key);
-            g_notif_thread = NULL;
-            return 1;
-        }
-
-        EnterCriticalSection(&g_notif_lock);
-
-        notify_if_changed(eRender, eConsole, key, L"DefaultOutput",
-                out_name, MMDevice_def_play ? &MMDevice_def_play->IMMDevice_iface : NULL);
-        notify_if_changed(eRender, eCommunications, key, L"DefaultVoiceOutput",
-                vout_name, MMDevice_def_play ? &MMDevice_def_play->IMMDevice_iface : NULL);
-        notify_if_changed(eCapture, eConsole, key, L"DefaultInput",
-                in_name, MMDevice_def_rec ? &MMDevice_def_rec->IMMDevice_iface : NULL);
-        notify_if_changed(eCapture, eCommunications, key, L"DefaultVoiceInput",
-                vin_name, MMDevice_def_rec ? &MMDevice_def_rec->IMMDevice_iface : NULL);
-
-        LeaveCriticalSection(&g_notif_lock);
+    queue = malloc(sizeof(*queue));
+    reg_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if(!queue || !reg_event){
+        ERR("out of resources for endpoint notifications\n");
+        free(queue);
+        if(reg_event)
+            CloseHandle(reg_event);
+        RegCloseKey(key);
+        g_notif_thread = NULL;
+        return 1;
     }
 
+#ifdef __REACTOS__
+    reactos_refresh_devices(eAll);
+    jack_watch_arm(&jacks);
+#endif
+
+    while(1){
+        if(!reg_armed){
+            status = RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, reg_event, TRUE);
+            if(status != ERROR_SUCCESS){
+                ERR("RegNotifyChangeKeyValue failed: %ld\n", status);
+                break;
+            }
+            reg_armed = TRUE;
+        }
+
+        handles[0] = reg_event;
+        count = 1;
+#ifdef __REACTOS__
+        memcpy(handles + 1, jacks.events, jacks.count * sizeof(*handles));
+        count += jacks.count;
+#endif
+        woken = WaitForMultipleObjects(count, handles, FALSE, INFINITE);
+        queue->count = 0;
+
+        if(woken == WAIT_OBJECT_0){
+            reg_armed = FALSE;
+#ifdef __REACTOS__
+            EnterCriticalSection(&g_devices_lock);
+#endif
+            notify_if_changed(queue, eRender, eConsole, key, L"DefaultOutput",
+                    out_name, MMDevice_def_play ? &MMDevice_def_play->IMMDevice_iface : NULL);
+            notify_if_changed(queue, eRender, eCommunications, key, L"DefaultVoiceOutput",
+                    vout_name, MMDevice_def_play ? &MMDevice_def_play->IMMDevice_iface : NULL);
+            notify_if_changed(queue, eCapture, eConsole, key, L"DefaultInput",
+                    in_name, MMDevice_def_rec ? &MMDevice_def_rec->IMMDevice_iface : NULL);
+            notify_if_changed(queue, eCapture, eCommunications, key, L"DefaultVoiceInput",
+                    vin_name, MMDevice_def_rec ? &MMDevice_def_rec->IMMDevice_iface : NULL);
+#ifdef __REACTOS__
+            LeaveCriticalSection(&g_devices_lock);
+#endif
+        }
+#ifdef __REACTOS__
+        else if(woken > WAIT_OBJECT_0 && woken < WAIT_OBJECT_0 + count){
+            jack_watch_arm(&jacks);
+            jack_changed(queue);
+        }
+#endif
+        else{
+            ERR("WaitForMultipleObjects failed: %lu, %lu\n", woken, GetLastError());
+            break;
+        }
+
+        notif_deliver(queue);
+    }
+
+#ifdef __REACTOS__
+    jack_watch_disarm(&jacks);
+#endif
+    CloseHandle(reg_event);
+    free(queue);
     RegCloseKey(key);
 
     g_notif_thread = NULL;
 
-    return 0;
+    return 1;
 }
 
 static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEnumerator *iface, IMMNotificationClient *client)
@@ -1628,13 +1975,16 @@ static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEn
         return E_OUTOFMEMORY;
 
     wrapper->client = client;
+    wrapper->ref = 0;
+    wrapper->busy = 0;
+    wrapper->removed = FALSE;
 
     EnterCriticalSection(&g_notif_lock);
 
     list_add_tail(&g_notif_clients, &wrapper->entry);
 
     if(!g_notif_thread){
-        g_notif_thread = CreateThread(NULL, 0, notif_thread_proc, NULL, 0, NULL);
+        g_notif_thread = CreateThread(NULL, 0, notif_thread_proc, NULL, 0, &g_notif_thread_id);
         if(!g_notif_thread)
             ERR("CreateThread failed: %lu\n", GetLastError());
     }
@@ -1659,7 +2009,11 @@ static HRESULT WINAPI MMDevEnum_UnregisterEndpointNotificationCallback(IMMDevice
     LIST_FOR_EACH_ENTRY(wrapper, &g_notif_clients, struct NotificationClientWrapper, entry){
         if(wrapper->client == client){
             list_remove(&wrapper->entry);
-            free(wrapper);
+            wrapper->removed = TRUE;
+            while(wrapper->busy && GetCurrentThreadId() != g_notif_thread_id)
+                SleepConditionVariableCS(&g_notif_idle, &g_notif_lock, INFINITE);
+            if(!wrapper->ref)
+                free(wrapper);
             LeaveCriticalSection(&g_notif_lock);
             return S_OK;
         }
