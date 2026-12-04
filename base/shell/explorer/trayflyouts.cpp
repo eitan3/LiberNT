@@ -3463,7 +3463,6 @@ VOID TrayFlyouts_Destroy(VOID)
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <endpointvolume.h>
-#include <libernt/mmdevdefault.h>
 
 struct TFYVOLUME
 {
@@ -4018,7 +4017,16 @@ TfyEnumRenderDevices(IMMDeviceEnumerator *pEnum, CAtlArray<TFYAUDIODEV> &Devices
 static BOOL
 TfySetDefaultRenderDevice(LPCWSTR pszId)
 {
-    return MMDevSetDefaultEndpoint(eRender, eConsole, pszId) == ERROR_SUCCESS;
+    HKEY hKey;
+    BOOL bRet = FALSE;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Wine\\Drivers\\wdmaud.drv", 0, NULL, 0,
+                        KEY_SET_VALUE, NULL, &hKey, NULL) == ERROR_SUCCESS)
+    {
+        bRet = RegSetValueExW(hKey, L"DefaultOutput", 0, REG_SZ, (const BYTE *)pszId,
+                              (DWORD)((wcslen(pszId) + 1) * sizeof(WCHAR))) == ERROR_SUCCESS;
+        RegCloseKey(hKey);
+    }
+    return bRet;
 }
 
 static INIT_ONCE g_TfyMasterInit = INIT_ONCE_STATIC_INIT;
