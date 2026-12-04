@@ -43,6 +43,9 @@
 
 #include "mmdevapi_private.h"
 #include "devpkey.h"
+#ifdef __REACTOS__
+#include "cfgmgr32.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 
@@ -1638,21 +1641,84 @@ static void notif_deliver(const struct notif_queue *queue)
 #ifdef __REACTOS__
 #define JACK_WATCH_MAX 32
 
+struct jack_entry
+{
+    HANDLE filter;
+    HANDLE event;
+    HCMNOTIFICATION notify;
+};
+
 struct jack_watch
 {
-    HANDLE filters[JACK_WATCH_MAX];
-    HANDLE events[JACK_WATCH_MAX];
+    struct jack_entry entries[JACK_WATCH_MAX];
     UINT count;
+    HANDLE rearm;
+    HCMNOTIFICATION arrival;
 };
+
+static CRITICAL_SECTION g_jack_lock;
+static CRITICAL_SECTION_DEBUG g_jack_lock_debug =
+{
+    0, 0, &g_jack_lock,
+    { &g_jack_lock_debug.ProcessLocksList, &g_jack_lock_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": g_jack_lock") }
+};
+static CRITICAL_SECTION g_jack_lock = { &g_jack_lock_debug, -1, 0, 0, 0, 0 };
+
+static const GUID jack_audio_category = {0x6994ad04, 0x93ef, 0x11d0, {0xa3, 0xcc, 0x00, 0xa0, 0xc9, 0x22, 0x31, 0x96}};
+
+static DWORD CALLBACK jack_filter_notify(HCMNOTIFICATION notify, void *context, CM_NOTIFY_ACTION action,
+                                         CM_NOTIFY_EVENT_DATA *data, DWORD size)
+{
+    struct jack_entry *entry = context;
+
+    switch (action)
+    {
+    case CM_NOTIFY_ACTION_DEVICEQUERYREMOVE:
+        EnterCriticalSection(&g_jack_lock);
+        if (entry->filter)
+        {
+            CloseHandle(entry->filter);
+            entry->filter = NULL;
+        }
+        LeaveCriticalSection(&g_jack_lock);
+        break;
+    case CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED:
+    case CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE:
+        SetEvent(entry->event);
+        break;
+    default:
+        break;
+    }
+    return ERROR_SUCCESS;
+}
+
+static DWORD CALLBACK jack_arrival_notify(HCMNOTIFICATION notify, void *context, CM_NOTIFY_ACTION action,
+                                          CM_NOTIFY_EVENT_DATA *data, DWORD size)
+{
+    struct jack_watch *watch = context;
+
+    if (action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL)
+        SetEvent(watch->rearm);
+    return ERROR_SUCCESS;
+}
 
 static void jack_watch_disarm(struct jack_watch *watch)
 {
+    struct jack_entry *entry;
     UINT i;
 
     for (i = 0; i < watch->count; i++)
     {
-        CloseHandle(watch->filters[i]);
-        CloseHandle(watch->events[i]);
+        entry = &watch->entries[i];
+        if (entry->notify)
+            CM_Unregister_Notification(entry->notify);
+        EnterCriticalSection(&g_jack_lock);
+        if (entry->filter)
+            CloseHandle(entry->filter);
+        LeaveCriticalSection(&g_jack_lock);
+        CloseHandle(entry->event);
+        memset(entry, 0, sizeof(*entry));
     }
     watch->count = 0;
 }
@@ -1660,8 +1726,10 @@ static void jack_watch_disarm(struct jack_watch *watch)
 static void jack_watch_arm(struct jack_watch *watch)
 {
     GUID ids[JACK_WATCH_MAX];
+    CM_NOTIFY_FILTER filter;
+    struct jack_entry *entry;
     MMDevice *device;
-    HANDLE event, filter;
+    HANDLE event, handle;
     UINT count = 0, i;
 
     jack_watch_disarm(watch);
@@ -1678,17 +1746,59 @@ static void jack_watch_arm(struct jack_watch *watch)
     {
         if (!(event = CreateEventW(NULL, FALSE, FALSE, NULL)))
             continue;
-        filter = reactos_jack_watch(&ids[i], event);
-        if (filter == INVALID_HANDLE_VALUE)
+        handle = reactos_jack_watch(&ids[i], event);
+        if (handle == INVALID_HANDLE_VALUE)
         {
             CloseHandle(event);
             continue;
         }
-        watch->filters[watch->count] = filter;
-        watch->events[watch->count] = event;
+
+        entry = &watch->entries[watch->count];
+        entry->filter = handle;
+        entry->event = event;
+
+        memset(&filter, 0, sizeof(filter));
+        filter.cbSize = sizeof(filter);
+        filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE;
+        filter.u.DeviceHandle.hTarget = handle;
+        if (CM_Register_Notification(&filter, entry, jack_filter_notify, &entry->notify) != CR_SUCCESS)
+        {
+            WARN("no removal notification for a jack filter, it is not watched\n");
+            entry->notify = NULL;
+            CloseHandle(handle);
+            CloseHandle(event);
+            memset(entry, 0, sizeof(*entry));
+            continue;
+        }
         watch->count++;
     }
     TRACE("watching %u of %u endpoints for jack changes\n", watch->count, count);
+}
+
+static void jack_watch_start(struct jack_watch *watch)
+{
+    CM_NOTIFY_FILTER filter;
+
+    memset(watch, 0, sizeof(*watch));
+    if (!(watch->rearm = CreateEventW(NULL, FALSE, FALSE, NULL)))
+        return;
+
+    memset(&filter, 0, sizeof(filter));
+    filter.cbSize = sizeof(filter);
+    filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+    filter.u.DeviceInterface.ClassGuid = jack_audio_category;
+    if (CM_Register_Notification(&filter, watch, jack_arrival_notify, &watch->arrival) != CR_SUCCESS)
+        watch->arrival = NULL;
+}
+
+static void jack_watch_stop(struct jack_watch *watch)
+{
+    if (watch->arrival)
+        CM_Unregister_Notification(watch->arrival);
+    jack_watch_disarm(watch);
+    if (watch->rearm)
+        CloseHandle(watch->rearm);
+    memset(watch, 0, sizeof(*watch));
 }
 
 static void default_endpoint_ids(WCHAR ids[2][2][64])
@@ -1849,8 +1959,7 @@ static DWORD WINAPI notif_thread_proc(void *user)
     BOOL reg_armed = FALSE;
 #ifdef __REACTOS__
     struct jack_watch jacks;
-
-    jacks.count = 0;
+    UINT i;
 #endif
 
     SetThreadDescription(GetCurrentThread(), L"wine_mmdevapi_notification");
@@ -1895,6 +2004,7 @@ static DWORD WINAPI notif_thread_proc(void *user)
 
 #ifdef __REACTOS__
     reactos_refresh_devices(eAll);
+    jack_watch_start(&jacks);
     jack_watch_arm(&jacks);
 #endif
 
@@ -1911,8 +2021,10 @@ static DWORD WINAPI notif_thread_proc(void *user)
         handles[0] = reg_event;
         count = 1;
 #ifdef __REACTOS__
-        memcpy(handles + 1, jacks.events, jacks.count * sizeof(*handles));
-        count += jacks.count;
+        if (jacks.rearm)
+            handles[count++] = jacks.rearm;
+        for (i = 0; i < jacks.count; i++)
+            handles[count++] = jacks.entries[i].event;
 #endif
         woken = WaitForMultipleObjects(count, handles, FALSE, INFINITE);
         queue->count = 0;
@@ -1936,6 +2048,9 @@ static DWORD WINAPI notif_thread_proc(void *user)
         }
 #ifdef __REACTOS__
         else if(woken > WAIT_OBJECT_0 && woken < WAIT_OBJECT_0 + count){
+            /* endpoints that came or went are refreshed before they are watched, and a change between is told too */
+            if(jacks.rearm && handles[woken - WAIT_OBJECT_0] == jacks.rearm)
+                jack_changed(queue);
             jack_watch_arm(&jacks);
             jack_changed(queue);
         }
@@ -1949,7 +2064,7 @@ static DWORD WINAPI notif_thread_proc(void *user)
     }
 
 #ifdef __REACTOS__
-    jack_watch_disarm(&jacks);
+    jack_watch_stop(&jacks);
 #endif
     CloseHandle(reg_event);
     free(queue);
