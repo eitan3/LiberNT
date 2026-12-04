@@ -1472,10 +1472,10 @@ static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
     return buffer;
 }
 
-/* The endpoint properties the driver's side answers: devenum.c's devicepath_key and the form
- * factor and physical speakers of sdk/include/psdk/mmdeviceapi.idl (PKEY_AudioEndpoint_FormFactor,
- * PKEY_AudioEndpoint_PhysicalSpeakers) from the wave connector the endpoint's pin resolves to, and the
- * device interface's wave filter path with the "{2}." prefix as Windows 11 reports it */
+/* The endpoint properties the driver's side answers: devenum.c's devicepath_key and the physical
+ * speakers of sdk/include/psdk/mmdeviceapi.idl (PKEY_AudioEndpoint_PhysicalSpeakers) from the wave
+ * connector the endpoint's pin resolves to, and the device interface's wave filter path with the
+ * "{2}." prefix as Windows 11 reports it */
 
 /* Whether a property key is Key */
 static BOOL is_property_key(const PROPERTYKEY *prop, const PROPERTYKEY *key)
@@ -1487,9 +1487,6 @@ static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
 {
     static const PROPERTYKEY devicepath_key = {
         {0xb3f8fa53, 0x0004, 0x438e, {0x90, 0x03, 0x51, 0xa4, 0x6e, 0x13, 0x9b, 0xfc}}, 2
-    };
-    static const PROPERTYKEY formfactor_key = {
-        {0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}}, 0
     };
     static const PROPERTYKEY speakers_key = {
         {0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}}, 3
@@ -1533,22 +1530,6 @@ static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
         return hr;
     }
 
-    if (is_property_key(params->prop, &formfactor_key))
-    {
-        hr = reactos_wave_connector(params->guid, &path, &pin);
-        if (SUCCEEDED(hr))
-        {
-            hr = endpoint_form_factor(path, params->flow, &answer) ? S_OK : E_NOTIMPL;
-            if (hr == S_OK)
-            {
-                value->vt = VT_UI4;
-                value->ulVal = answer;
-            }
-            free(path);
-        }
-        return hr;
-    }
-
     if (is_property_key(params->prop, &speakers_key))
     {
         if (reactos_driver_device_format(params->device, params->flow, &format) &&
@@ -1561,6 +1542,19 @@ static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
         return E_NOTIMPL;
     }
 
+    if (IsEqualGUID(&params->prop->fmtid, &PKEY_AudioEndpoint_FormFactor.fmtid) &&
+        params->prop->pid == PKEY_AudioEndpoint_FormFactor.pid)
+    {
+        struct connector_traits traits;
+
+        if (!parse_device_name(params->device, &flow, &index) || is_loopback_device_name(params->device) ||
+            flow != params->flow)
+            return E_NOTIMPL;
+        query_connector_traits(flow, index, &traits);
+        params->value->vt = VT_UI4;
+        params->value->ulVal = traits.form_factor;
+        return S_OK;
+    }
     if (!IsEqualGUID(&params->prop->fmtid, &deviceinterface_key.fmtid) || params->prop->pid != deviceinterface_key.pid ||
         !parse_device_name(params->device, &flow, &index) || is_loopback_device_name(params->device) ||
         flow != params->flow)
