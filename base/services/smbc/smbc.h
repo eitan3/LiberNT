@@ -20,6 +20,8 @@
 #include "creds.h"
 #include "policy.h"
 
+struct _SMBC_RESOLVE;   /* servers.h: the LLMNR query on a thread of its own */
+
 /* psdk/ntstatus.h cannot be included next to windows.h here (WIN32_NO_STATUS):
  * the values the engine produces itself, with their ntstatus.h lines */
 #define SMBC_STATUS_SUCCESS                    0x00000000 /* :116 */
@@ -153,9 +155,10 @@ int SmbcCredsSessionConflict(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session);
 /* creds.c: CONNECT's hook. The lookup (stored record > the prompt > guest), the
  * policy, then the logon and its wait; Private is engine.c's SMBC_CB. Returns 0, or negative: an
  * errno for SmbcStatusFromLib, or an NTSTATUS as a negative int (the policy's refusal). Fills
- * Session->Cred/HaveCred/Sign with what it logged on with. */
+ * Session->Cred/HaveCred/Sign with what it logged on with. Resolve is the LLMNR query engine.c
+ * started before the table lock: it is joined before the logon, after the prompt. */
 int SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server,
-                     SMBC_CRED_CALLBACK Callback, PVOID Private);
+                     SMBC_CRED_CALLBACK Callback, PVOID Private, struct _SMBC_RESOLVE *Resolve);
 /* creds.c: the account Session->Cred on a fresh context, the logon and its wait (link.c's reconnect) */
 int SmbcCredsReconnect(PSMBC_SESSION Session, PCSTR Utf8Server, SMBC_CRED_CALLBACK Callback, PVOID Private,
                        DWORD WaitMs);
