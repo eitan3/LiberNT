@@ -15,7 +15,6 @@
 #define FW_CELL_HEIGHT     16
 #define FW_IDLE_STALL_US   1000
 
-static EFI_GUID FwGopGuid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
 static EFI_GRAPHICS_OUTPUT_PROTOCOL* FwGop;
 static EFI_GUID FwTextInputExGuid = EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL_GUID;
 static EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL* FwTextInputEx;
@@ -28,13 +27,10 @@ static
 EFI_GRAPHICS_OUTPUT_PROTOCOL*
 FwGetGop(VOID)
 {
-    if (!FwGop &&
-        EFI_ERROR(GlobalSystemTable->BootServices->LocateProtocol(&FwGopGuid, NULL, (VOID**)&FwGop)))
-    {
-        FwGop = NULL;
-    }
+    if (!FwGop)
+        FwGop = FwGetConsoleGop();
 
-    return (FwGop && FwGop->Mode && FwGop->Mode->Info) ? FwGop : NULL;
+    return FwGop;
 }
 
 static
