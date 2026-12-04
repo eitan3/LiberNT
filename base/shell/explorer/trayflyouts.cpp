@@ -3736,7 +3736,6 @@ VOID TrayFlyouts_Destroy(VOID)
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <endpointvolume.h>
-#include <libernt/mmdevdefault.h>
 
 struct TFYVOLUME
 {
@@ -4292,7 +4291,16 @@ TfyEnumRenderDevices(IMMDeviceEnumerator *pEnum, CAtlArray<TFYAUDIODEV> &Devices
 static BOOL
 TfySetDefaultDevice(LPCWSTR pszId, BOOL bCapture)
 {
-    return MMDevSetDefaultEndpoint(eRender, eConsole, pszId) == ERROR_SUCCESS;
+    HKEY hKey;
+    BOOL bRet = FALSE;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Wine\\Drivers\\wdmaud.drv", 0, NULL, 0,
+                        KEY_SET_VALUE, NULL, &hKey, NULL) == ERROR_SUCCESS)
+    {
+        bRet = RegSetValueExW(hKey, bCapture ? L"DefaultInput" : L"DefaultOutput", 0, REG_SZ, (const BYTE *)pszId,
+                              (DWORD)((wcslen(pszId) + 1) * sizeof(WCHAR))) == ERROR_SUCCESS;
+        RegCloseKey(hKey);
+    }
+    return bRet;
 }
 
 static BOOL
@@ -12034,6 +12042,17 @@ public:
     RECT m_rcPaneTitle, m_rcPaneSection, m_rcPaneChange, m_rcPaneBox, m_rcPaneValue, m_rcPaneMute, m_rcPaneSlider;
     RECT m_rcPaneLinks[TFY_PANE_LINKS];
     RECT m_rcPaneTiles[TFY_PANE_TILES];
+    BOOL m_bEarzu;
+    SM2_EARZU_PALETTE m_Ez;
+    TFYMEDIA m_EzMedia;
+    BOOL m_bEzMedia;
+    HFONT m_hFontEzTitle;
+    HFONT m_hFontEzBody;
+    HFONT m_hFontEzStrong;
+    HFONT m_hFontEzMini;
+    WCHAR m_szEzDevice[128];
+    RECT m_rcEzConn, m_rcEzSide, m_rcEzFocus, m_rcEzEdit, m_rcEzMedia;
+    RECT m_rcEzRow[3], m_rcEzOrb[3], m_rcEzMini[2], m_rcEzMediaBtn[3];
     /* declared last, as the constructor initialises it last (the compiler's reorder warning) */
     TFYMENU_GUARD *m_pMenuGuard;
 
@@ -12044,7 +12063,9 @@ public:
                               m_nBrightness(-1), m_bDragBrightness(FALSE), m_bBattery(FALSE),
                               m_iHot(TFY_QSHIT_NONE), m_iPressed(TFY_QSHIT_NONE), m_bTracking(FALSE),
                               m_bPane(FALSE), m_iPaneSlider(-1), m_hFontPaneTitle(NULL), m_hFontPane(NULL),
-                              m_hFontPaneSmall(NULL), m_pMenuGuard(NULL)
+                              m_hFontPaneSmall(NULL), m_bEarzu(FALSE), m_bEzMedia(FALSE), m_hFontEzTitle(NULL),
+                              m_hFontEzBody(NULL), m_hFontEzStrong(NULL), m_hFontEzMini(NULL),
+                              m_pMenuGuard(NULL)
     {
         ZeroMemory(&m_Ez, sizeof(m_Ez));
         ZeroMemory(&m_EzMedia, sizeof(m_EzMedia));
@@ -13067,6 +13088,10 @@ public:
             AppendMenuW(hMenu, MF_STRING, 180, L"Hide for 3 hours");
             AppendMenuW(hMenu, MF_STRING, 480, L"Hide for 8 hours");
         }
+        ShellFrame::SetMenuGlyph(hMenu, 1, FALSE, L"alert_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, 60, FALSE, L"alert_snooze_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, 180, FALSE, L"alert_snooze_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, 480, FALSE, L"alert_snooze_16_regular");
         uCmd = PaneTrackMenu(hMenu, TFY_PANE_NOTIFICATIONS, &bAlive);
         DestroyMenu(hMenu);
         if (uCmd == 1)
@@ -13091,6 +13116,10 @@ public:
             AppendMenuW(hMenu, MF_STRING, SM2F_HIBERNATE, L"Hibernate");
         AppendMenuW(hMenu, MF_STRING, SM2F_SHUTDOWN, L"Shut down");
         AppendMenuW(hMenu, MF_STRING, SM2F_RESTART, L"Restart");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_SLEEP, FALSE, L"weather_moon_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_HIBERNATE, FALSE, L"sleep_20_regular");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_SHUTDOWN, FALSE, L"power_20_regular");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_RESTART, FALSE, L"arrow_counterclockwise_16_regular");
         uCmd = PaneTrackMenu(hMenu, TFY_PANE_POWER, &bAlive);
         DestroyMenu(hMenu);
         if (!uCmd)
