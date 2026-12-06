@@ -26,6 +26,8 @@ extern void func_texture_interop(void);
 extern void func_texture_rules(void);
 extern void func_uav_slots(void);
 extern void func_va_bits(void);
+extern void func_video_decode(void);
+extern void func_video_process(void);
 extern void func_viewport_rules(void);
 extern void func_hlsl_pow_folding(void);
 extern void func_warp_device(void);
@@ -60,6 +62,8 @@ const struct test winetest_testlist[] =
     { "texture_rules", func_texture_rules },
     { "uav_slots", func_uav_slots },
     { "va_bits", func_va_bits },
+    { "video_decode", func_video_decode },
+    { "video_process", func_video_process },
     { "viewport_rules", func_viewport_rules },
     { "hlsl_pow_folding", func_hlsl_pow_folding },
     { "warp_device", func_warp_device },
