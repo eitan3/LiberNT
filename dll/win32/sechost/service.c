@@ -2108,11 +2108,12 @@ static BOOL notification_filter_matches( DEV_BROADCAST_HDR *filter, const WCHAR 
     }
 
 #ifdef __REACTOS__
-    /* A handle opened with a file name past the device, as a KS filter's reference string, still names that device */
     if (filter->dbch_devicetype == DBT_DEVTYP_HANDLE)
     {
-        size_t len = wcslen(event_path);
-        return !wcsncmp(path, event_path, len) && (path[len] == 0 || path[len] == '\\');
+        size_t length = wcslen(event_path);
+
+        /* FIXME: match the target device relation of the handle; this matches handles opened below the PDO's name */
+        return length && !_wcsnicmp(path, event_path, length) && (path[length] == '\\' || !path[length]);
     }
 #else
     if (filter->dbch_devicetype == DBT_DEVTYP_HANDLE) return !wcscmp(path, event_path);

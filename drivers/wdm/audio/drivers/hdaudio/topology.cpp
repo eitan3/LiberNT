@@ -33,6 +33,41 @@ CMiniportTopology::QueryInterface(IN REFIID refiid, OUT PVOID *Output)
     return STATUS_UNSUCCESSFUL;
 }
 
+const GUID *
+CMiniportTopology::BridgeCategory()
+{
+    for (ULONG Index = 0; Index < m_PinCount; Index++)
+    {
+        PIN_CONFIGURATION_DEFAULT PinConfig;
+        PIN_CAPABILITIES PinCaps;
+
+        if (!NT_SUCCESS(m_Node->GetPinConfigurationDefault(m_PinIds[Index], &PinConfig)) || PinConfig.PortConnectivity == 0x1)
+            continue;
+
+        switch (PinConfig.DefaultDevice)
+        {
+            case 0x0:
+                return &KSNODETYPE_LINE_CONNECTOR;
+            case 0x2:
+                return &KSNODETYPE_HEADPHONES;
+            case 0x4:
+                return &KSNODETYPE_SPDIF_INTERFACE;
+            case 0x5:
+                if (!NT_SUCCESS(m_Node->GetPinCapabilities(m_PinIds[Index], &PinCaps)))
+                    return &KSNODETYPE_SPDIF_INTERFACE;
+                /* FIXME: a pin capable of both HDMI and DisplayPort reports HDMI instead of the sink's ELD connection type */
+                if (PinCaps.HdmiCapable)
+                    return &KSNODETYPE_HDMI_INTERFACE;
+                if (PinCaps.DisplayPortCapable)
+                    return &KSNODETYPE_DISPLAYPORT_INTERFACE;
+                return &KSNODETYPE_SPDIF_INTERFACE;
+            default:
+                return &KSNODETYPE_SPEAKER;
+        }
+    }
+    return &KSNODETYPE_SPEAKER;
+}
+
 NTSTATUS
 NTAPI
 CMiniportTopology::GetDescription(OUT PPCFILTER_DESCRIPTOR* Description)
@@ -62,78 +97,37 @@ CMiniportTopology::Init(
     IN PRESOURCELIST ResourceList,
     IN PPORTTOPOLOGY Port)
 {
-    NTSTATUS Status;
-
     m_Port = Port;
     m_Port->AddRef();
     /* the amplifiers of the volume and mute are found once, then the saved levels go into them (R1-11, R1-12) */
     HDAUDIO_InitAmplifiers(this);
     HDAUDIO_RestoreMasterSettings(this);
-
-    ASSERT(m_PortEvents == NULL);
-    Status = m_Port->QueryInterface(IID_IPortEvents, (PVOID*)&m_PortEvents);
-    if (!NT_SUCCESS(Status))
+    if (!m_Capture && NT_SUCCESS(m_Port->QueryInterface(IID_IPortEvents, (PVOID *)&m_PortEvents)))
     {
-        DPRINT1("HDAUDIO: the topology port has no IPortEvents, status %x\n", Status);
-        m_PortEvents = NULL;
-        return STATUS_SUCCESS;
+        ASSERT(m_PortEvents != NULL);
+        m_Adapter->AddRef();
+        m_Adapter->RegisterJackTopology(&m_JackEntry);
     }
-
-    Status = m_Adapter->RegisterJackTopology(this);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("HDAUDIO: RegisterJackTopology failed with %x\n", Status);
-        m_PortEvents->Release();
-        m_PortEvents = NULL;
-    }
+    /* TODO: report jack information changes on capture filters */
     return STATUS_SUCCESS;
-}
-
-CMiniportTopology::~CMiniportTopology()
-{
-    HdaFreeAmpSet(&mAmps);
-    if (m_PortEvents)
-    {
-        m_Adapter->UnregisterJackTopology(this);
-        m_PortEvents->Release();
-        m_PortEvents = NULL;
-    }
-    m_Adapter->Release();
-}
-
-BOOLEAN
-CMiniportTopology::HasPinNode(IN ULONG PinNodeId)
-{
-    ASSERT(m_PinCount <= RTL_NUMBER_OF(m_PinIds));
-
-    for (ULONG Index = 0; Index < m_PinCount; Index++)
-    {
-        if (m_PinIds[Index] == PinNodeId)
-            return TRUE;
-    }
-    return FALSE;
 }
 
 VOID
-CMiniportTopology::GenerateJackEvent()
+CMiniportTopology::NotifyJackChange(IN ULONG PinNode)
 {
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(!m_Capture);
     ASSERT(m_PortEvents != NULL);
 
-    m_PortEvents->GenerateEventList(const_cast<GUID *>(&KSEVENTSETID_PinCapsChange), KSEVENT_PINCAPS_JACKINFOCHANGE, TRUE,
-                                    HDAUDIO_TOPOLOGY_JACK_PIN, FALSE, MAXULONG);
-}
-
-NTSTATUS
-CMiniportTopology::AddJackEvent(IN PKSEVENT_ENTRY EventEntry)
-{
-    ASSERT(EventEntry != NULL);
-
-    if (!m_PortEvents)
-        return STATUS_NOT_SUPPORTED;
-
-    m_PortEvents->AddEventToEventList(EventEntry);
-    return STATUS_SUCCESS;
+    for (ULONG Index = 0; Index < m_PinCount; Index++)
+    {
+        if (m_PinIds[Index] == PinNode)
+        {
+            m_PortEvents->GenerateEventList((GUID *)&KSEVENTSETID_PinCapsChange, KSEVENT_PINCAPS_JACKINFOCHANGE, TRUE, 1,
+                                            FALSE, MAXULONG);
+            return;
+        }
+    }
 }
 
 NTSTATUS

@@ -197,6 +197,16 @@ CFunctionGroupNode::AddNode(ULONG NodeId)
         }
     }
 
+    ULONG PinWidgetConnections = (NodeType == 0x04 && HasConnectionList) ? m_Adapter->GetPinWidgetConnections() : 0;
+    ULONG OverrideCount = 0;
+    for (ULONG Byte = 0; Byte < sizeof(ULONG); Byte++)
+    {
+        if ((PinWidgetConnections >> (Byte * 8)) & 0x7F)
+            OverrideCount++;
+    }
+    if (OverrideCount)
+        ConnectionCount = OverrideCount;
+
     PNODE_CONTEXT NodeContext = (PNODE_CONTEXT)ExAllocatePoolZero(
         NonPagedPool, sizeof(NODE_CONTEXT) + (ConnectionCount * sizeof(USHORT)), TAG_HDAUDIO);
     if (!NodeContext)
@@ -214,7 +224,20 @@ CFunctionGroupNode::AddNode(ULONG NodeId)
     NodeContext->UnsolCapable = UnsolCapable;
     NodeContext->ConnectionCount = ConnectionCount;
 
-    if (NodeContext->ConnectionCount)
+    if (OverrideCount)
+    {
+        ULONG ConnectionIndex = 0;
+
+        for (ULONG Byte = 0; Byte < sizeof(ULONG); Byte++)
+        {
+            ULONG Widget = (PinWidgetConnections >> (Byte * 8)) & 0x7F;
+
+            if (Widget)
+                NodeContext->Connections[ConnectionIndex++] = (USHORT)Widget;
+        }
+        ASSERT(ConnectionIndex == NodeContext->ConnectionCount);
+    }
+    else if (NodeContext->ConnectionCount)
     {
         ULONG ConnectionIndex = 0;
         do
@@ -352,8 +375,13 @@ CFunctionGroupNode::GetAssociatedPinNodes(
     OUT PULONG NodeCount,
     OUT PULONG * Nodes)
 {
-    if (DefaultAssociation != 0xF)
+    PIN_CAPABILITIES PinCaps;
+
+    if (DefaultAssociation != 0xF &&
+        !(NT_SUCCESS(GetPinCapabilities(PinId, &PinCaps)) && (PinCaps.HdmiCapable || PinCaps.DisplayPortCapable)))
+    {
         return GetPinNodesWithDefaultAssociation(DefaultAssociation, Digital, NodeCount, Nodes);
+    }
 
     *Nodes = (PULONG)ExAllocatePoolZero(NonPagedPool, sizeof(ULONG), TAG_HDAUDIO);
     if (!*Nodes)
@@ -792,27 +820,6 @@ CFunctionGroupNode::ActivateAmplifier(
 
 NTSTATUS
 NTAPI
-CFunctionGroupNode::GetUnsolicitedCapable(
-    IN ULONG NodeId,
-    OUT PBOOLEAN Capable)
-{
-    ULONG Response = 0;
-    NTSTATUS Status;
-
-    *Capable = FALSE;
-    Status = m_Adapter->TransferVerb(HdaCodecVerb(m_CodecAddress, NodeId, AC_VERB_PARAMETERS, AC_PAR_AUDIO_WIDGET_CAP),
-                                     &Response);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("HDAUDIO: reading the widget capabilities of node %u failed with %x\n", NodeId, Status);
-        return Status;
-    }
-    *Capable = HdaWidgetUnsolicitedCapable(Response);
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
 CFunctionGroupNode::EnableUnsolicitedResponse(
     IN ULONG NodeId,
     IN UCHAR Enable,
@@ -822,7 +829,9 @@ CFunctionGroupNode::EnableUnsolicitedResponse(
     ULONG Response = 0;
     NTSTATUS Status;
 
-    Verb = HdaUnsolicitedEnableVerb(m_CodecAddress, NodeId, Enable != 0, Tag);
+    ASSERT(Tag <= AC_UNSOL_TAG);
+    Verb = (m_CodecAddress << 28) | (NodeId << 20) | (AC_VERB_SET_UNSOLICITED_ENABLE << 8) |
+           (Enable ? AC_UNSOL_ENABLED : 0) | (Tag & AC_UNSOL_TAG);
     Status = m_Adapter->TransferVerb(Verb, &Response);
     if (!NT_SUCCESS(Status))
     {
@@ -953,6 +962,57 @@ CFunctionGroupNode::EnableDigitalConverter(
 
 NTSTATUS
 NTAPI
+CFunctionGroupNode::SetHdmiAudioInfoframe(
+    IN ULONG PinId,
+    IN ULONG ConverterId,
+    IN UCHAR ChannelCount)
+{
+    UCHAR Frame[14] = {0x84, 0x01, 0x0A};
+    ULONG Response = 0;
+    ULONG Sum = 0;
+    ULONG Index;
+    NTSTATUS Status;
+
+    ASSERT(ChannelCount >= 1 && ChannelCount <= 8);
+    ASSERT(PinId <= 0x7F && ConverterId <= 0x7F);
+
+    Frame[4] = (UCHAR)(ChannelCount - 1);
+    for (Index = 0; Index < RTL_NUMBER_OF(Frame); Index++)
+        Sum += Frame[Index];
+    Frame[3] = (UCHAR)(0x100 - (Sum & 0xFF));
+
+    Status = m_Adapter->TransferVerb((m_CodecAddress << 28) | (PinId << 20) | (AC_VERB_SET_HDMI_DIP_XMIT << 8), &Response);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = m_Adapter->TransferVerb((m_CodecAddress << 28) | (PinId << 20) | (AC_VERB_SET_HDMI_DIP_INDEX << 8), &Response);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    for (Index = 0; Index < RTL_NUMBER_OF(Frame); Index++)
+    {
+        Status = m_Adapter->TransferVerb((m_CodecAddress << 28) | (PinId << 20) | (AC_VERB_SET_HDMI_DIP_DATA << 8) | Frame[Index],
+                                         &Response);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    Status = m_Adapter->TransferVerb((m_CodecAddress << 28) | (ConverterId << 20) | (AC_VERB_SET_CVT_CHAN_COUNT << 8) |
+                                     (ChannelCount - 1), &Response);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    for (Index = 0; Index < ChannelCount; Index++)
+    {
+        Status = m_Adapter->TransferVerb((m_CodecAddress << 28) | (ConverterId << 20) | (AC_VERB_SET_HDMI_CHAN_SLOT << 8) |
+                                         (Index << 4) | Index, &Response);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    return m_Adapter->TransferVerb((m_CodecAddress << 28) | (PinId << 20) | (AC_VERB_SET_HDMI_DIP_XMIT << 8) | 0xC0,
+                                   &Response);
+}
+
+NTSTATUS
+NTAPI
 CFunctionGroupNode::SetConnectionSelect(
     IN ULONG NodeId,
     IN UCHAR Index)
@@ -1002,22 +1062,6 @@ CFunctionGroupNode::GetPinSense(
     IN ULONG NodeId,
     IN PULONG DevicePresent)
 {
-    ULONG RawSense;
-    NTSTATUS Status;
-
-    Status = GetPinSenseRaw(NodeId, &RawSense);
-    if (NT_SUCCESS(Status))
-        *DevicePresent = HdaPinSensePresent(RawSense);
-    return Status;
-}
-
-/* The pin's sense answer as the codec gave it: bit 31 is the presence (LEG-1) */
-NTSTATUS
-NTAPI
-CFunctionGroupNode::GetPinSenseRaw(
-    IN ULONG NodeId,
-    OUT PULONG RawSense)
-{
     ULONG Verb;
     ULONG Response = 0;
     NTSTATUS Status;
@@ -1029,7 +1073,7 @@ CFunctionGroupNode::GetPinSenseRaw(
         DPRINT1("HDAUDIO: GetPinSense failed with %x\n", Status);
         return Status;
     }
-    *RawSense = Response;
+    *DevicePresent = (Response >> 31) & 0x1;
     return STATUS_SUCCESS;
 }
 

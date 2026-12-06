@@ -165,10 +165,11 @@ typedef struct MMDevice {
 
     EDataFlow flow;
     DWORD state;
+#ifdef __REACTOS__
+    DWORD notified_state;
+#endif
     GUID devguid;
     WCHAR *drv_id;
-    /* whether the driver's last answer named this device: the enumeration's refresh reads it to learn what the driver's set lost (devenum.c reactos_refresh_devices) */
-    BOOL named;
 
     struct list entry;
 } MMDevice;
@@ -190,6 +191,7 @@ struct reactos_endpoint_volume_state
 extern BOOL reactos_audio_driver_init(DriverFuncs *driver);
 extern void reactos_audio_driver_deinit(void);
 extern NTSTATUS reactos_mmdevapi_call(unsigned int code, void *args);
+extern HRESULT reactos_wait_endpoint_change(void);
 extern HRESULT reactos_endpoint_volume_initialize(const GUID *guid,
                                                   struct reactos_endpoint_volume_state *state);
 extern void reactos_endpoint_volume_release(struct reactos_endpoint_volume_state *state);
@@ -204,7 +206,6 @@ extern HRESULT reactos_endpoint_mute_set(const struct reactos_endpoint_volume_st
 extern HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin);
 extern BOOL reactos_driver_device_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt);
 extern BOOL reactos_user_device_format(EDataFlow flow, const char *device, WAVEFORMATEXTENSIBLE *fmt);
-extern HANDLE reactos_jack_watch(const GUID *guid, HANDLE event);
 extern HRESULT reactos_device_topology_create(MMDevice *device, IDeviceTopology **out);
 extern HRESULT reactos_filter_device_get(const WCHAR *id, IMMDevice **out);
 extern HRESULT reactos_audio_session_register(IMMDevice *device, const GUID *session_guid,

@@ -136,7 +136,8 @@ DWORD CALLBACK devnotify_callback( HANDLE handle, DWORD flags, DEV_BROADCAST_HDR
     ret = ctx->callback( ctx, ctx->user_data, action, event_data, size );
     free( event_data );
 #ifdef __REACTOS__
-    if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVE) return ret == ERROR_CANCELLED ? BROADCAST_QUERY_DENY : TRUE;
+    if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVE)
+        return ret == ERROR_CANCELLED ? BROADCAST_QUERY_DENY : TRUE;
 #endif
     return ret;
 }

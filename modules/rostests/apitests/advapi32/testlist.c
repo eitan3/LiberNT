@@ -14,6 +14,7 @@ extern void func_CreateProcessWithToken(void);
 extern void func_CreateProcessWithTokenChild(void);
 extern void func_CreateService(void);
 extern void func_CryptCreateHash(void);
+extern void func_DssSessionKeys(void);
 extern void func_DuplicateTokenEx(void);
 extern void func_EnableTraceEx(void);
 extern void func_EnumerateTraceGuidsEx(void);
@@ -26,6 +27,7 @@ extern void func_IntegrityLabels(void);
 extern void func_ServiceWinsta(void);
 extern void func_LogonSession(void);
 extern void func_LogonSessionEnd(void);
+extern void func_TokenLogonSid(void);
 extern void func_LogonUserExEx(void);
 extern void func_LogonUserNetwork(void);
 extern void func_IsTextUnicode(void);
@@ -107,6 +109,7 @@ const struct test winetest_testlist[] =
     { "CreateProcessWithTokenChild", func_CreateProcessWithTokenChild },
     { "CreateService", func_CreateService },
     { "CryptCreateHash", func_CryptCreateHash },
+    { "DssSessionKeys", func_DssSessionKeys },
     { "DuplicateTokenEx", func_DuplicateTokenEx },
     { "EnableTraceEx", func_EnableTraceEx },
     { "EnumerateTraceGuidsEx", func_EnumerateTraceGuidsEx },
@@ -119,6 +122,7 @@ const struct test winetest_testlist[] =
     { "ServiceWinsta", func_ServiceWinsta },
     { "LogonSession", func_LogonSession },
     { "LogonSessionEnd", func_LogonSessionEnd },
+    { "TokenLogonSid", func_TokenLogonSid },
     { "LogonUserExEx", func_LogonUserExEx },
     { "LogonUserNetwork", func_LogonUserNetwork },
     { "IsTextUnicode" , func_IsTextUnicode },

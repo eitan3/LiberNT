@@ -343,6 +343,27 @@ CAdapterCommon::TransferInitVerbs(IN PDEVICE_OBJECT DeviceObject)
 
 NTSTATUS
 NTAPI
+CAdapterCommon::EnableFullCodec(IN PDEVICE_OBJECT DeviceObject)
+{
+    PREGISTRYKEY Key;
+    ULONG WidgetId = 0;
+    ULONG Response;
+    ULONG Type;
+    NTSTATUS Status;
+
+    Status = ReadRegistryKey(DeviceObject, L"VanillaControlWidgetId", sizeof(ULONG), &Key, &Type, &WidgetId);
+    if (!NT_SUCCESS(Status))
+        return STATUS_SUCCESS;
+    Key->Release();
+
+    if (Type != REG_DWORD || WidgetId == 0 || WidgetId > 0x7F)
+        return STATUS_SUCCESS;
+
+    return TransferVerb((m_CodecAddress << 28) | (WidgetId << 20) | 0x78103, &Response);
+}
+
+NTSTATUS
+NTAPI
 CAdapterCommon::TransferVerb(ULONG Verb, PULONG Response)
 {
     HDAUDIO_CODEC_TRANSFER Transfer;
@@ -999,12 +1020,33 @@ CAdapterCommon::Initialize(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PRESO
     PowerState.DeviceState = PowerDeviceD0;
     PowerChangeState(PowerState);
 
+    m_InfoframeWorkItem = IoAllocateWorkItem(DeviceObject);
+    if (!m_InfoframeWorkItem)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
     // transfer init verbs
     Status = TransferInitVerbs(DeviceObject);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("HDAUDIO: TransferInitVerbs failed %x\n", Status);
         return Status;
+    }
+
+    Status = EnableFullCodec(DeviceObject);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("HDAUDIO: EnableFullCodec failed %x\n", Status);
+
+    {
+        PREGISTRYKEY Key;
+        ULONG Connections = 0;
+        ULONG Type;
+
+        if (NT_SUCCESS(ReadRegistryKey(DeviceObject, L"PinWidgetConnections", sizeof(ULONG), &Key, &Type, &Connections)))
+        {
+            Key->Release();
+            if (Type == REG_DWORD)
+                m_PinWidgetConnections = Connections;
+        }
     }
 
     // now enum widgets
@@ -1308,154 +1350,148 @@ CAdapterCommon::ProcessAdcNodes(
     return STATUS_SUCCESS;
 }
 
+IO_WORKITEM_ROUTINE HDAUDIO_InfoframeWorker;
+
+VOID
+CAdapterCommon::RegisterJackTopology(IN PLIST_ENTRY Entry)
+{
+    KIRQL OldIrql;
+
+    ASSERT(IsListEmpty(Entry));
+    KeAcquireSpinLock(&m_JackLock, &OldIrql);
+    InsertTailList(&m_JackTopologies, Entry);
+    KeReleaseSpinLock(&m_JackLock, OldIrql);
+}
+
+VOID
+CAdapterCommon::UnregisterJackTopology(IN PLIST_ENTRY Entry)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&m_JackLock, &OldIrql);
+    ASSERT(!IsListEmpty(Entry));
+    RemoveEntryList(Entry);
+    InitializeListHead(Entry);
+    KeReleaseSpinLock(&m_JackLock, OldIrql);
+}
+
+VOID
+CAdapterCommon::OnJackChange(IN UCHAR Tag)
+{
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    UCHAR PinNode;
+
+    if (Tag >= RTL_NUMBER_OF(m_TagPins) || m_TagPins[Tag] == 0xFF)
+        return;
+
+    PinNode = m_TagPins[Tag];
+    KeAcquireSpinLock(&m_JackLock, &OldIrql);
+    for (Entry = m_JackTopologies.Flink; Entry != &m_JackTopologies; Entry = Entry->Flink)
+        CMiniportTopology::FromJackEntry(Entry)->NotifyJackChange(PinNode);
+    KeReleaseSpinLock(&m_JackLock, OldIrql);
+
+    if (PinNode >= RTL_NUMBER_OF(m_DisplayConverters) || !m_DisplayConverters[PinNode])
+        return;
+    InterlockedOr64(&m_PendingInfoframePins, 1LL << PinNode);
+    if (InterlockedCompareExchange(&m_InfoframeQueued, 1, 0) == 0)
+    {
+        AddRef();
+        IoQueueWorkItem(m_InfoframeWorkItem, HDAUDIO_InfoframeWorker, DelayedWorkQueue, this);
+    }
+}
+
+VOID
+CAdapterCommon::SendDisplayInfoframes()
+{
+    CFunctionGroupNode *Node = (CFunctionGroupNode *)m_DisplayNode;
+    LONG64 Pins;
+    LONG Queued;
+    ULONG Sense, PinNode;
+
+    PAGED_CODE();
+    ASSERT(Node != NULL);
+
+    Queued = InterlockedExchange(&m_InfoframeQueued, 0);
+    ASSERT(Queued == 1);
+    Pins = InterlockedExchange64(&m_PendingInfoframePins, 0);
+    for (PinNode = 0; PinNode < RTL_NUMBER_OF(m_DisplayConverters); PinNode++)
+    {
+        if (!(Pins & (1LL << PinNode)))
+            continue;
+        ASSERT(m_DisplayConverters[PinNode] != 0);
+        Sense = 0;
+        if (!NT_SUCCESS(Node->GetPinSense(PinNode, &Sense)) || !Sense)
+            continue;
+        /* FIXME: the infoframe is sent for 2-channel LPCM instead of the format of the running stream */
+        if (!NT_SUCCESS(Node->SetHdmiAudioInfoframe(PinNode, m_DisplayConverters[PinNode], 2)))
+            DPRINT1("HDAUDIO: display pin %lu infoframe failed\n", PinNode);
+    }
+}
+
+VOID
+NTAPI
+HDAUDIO_InfoframeWorker(IN PDEVICE_OBJECT DeviceObject, IN PVOID Context)
+{
+    CAdapterCommon *Adapter = (CAdapterCommon *)Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Adapter->SendDisplayInfoframes();
+    Adapter->Release();
+}
+
 VOID NTAPI
 HDAUDIO_UnsolicitedResponseCallback(HDAUDIO_CODEC_RESPONSE Param, PVOID Context)
 {
     CAdapterCommon *Adapter = (CAdapterCommon *)Context;
 
-    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     ASSERT(Adapter != NULL);
-
-    if (!Param.IsValid || !Param.IsUnsolicitedResponse)
-        return;
-
-    Adapter->JackChanged(HdaUnsolicitedResponseTag(Param.Response));
-}
-
-CAdapterCommon::~CAdapterCommon()
-{
-    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(m_TagIndex <= RTL_NUMBER_OF(m_Tags));
-
-    for (ULONG Index = 0; Index < m_TagIndex; Index++)
-        Interface.UnregisterEventCallback(Interface.Context, m_Tags[Index]);
-
-    for (ULONG Index = 0; Index < RTL_NUMBER_OF(m_JackTopologies); Index++)
-        ASSERT(m_JackTopologies[Index] == NULL);
-}
-
-NTSTATUS
-NTAPI
-CAdapterCommon::RegisterJackTopology(IN CMiniportTopology *Miniport)
-{
-    KIRQL OldIrql;
-
-    ASSERT(Miniport != NULL);
-
-    KeAcquireSpinLock(&m_JackLock, &OldIrql);
-    for (ULONG Index = 0; Index < RTL_NUMBER_OF(m_JackTopologies); Index++)
-    {
-        ASSERT(m_JackTopologies[Index] != Miniport);
-        if (!m_JackTopologies[Index])
-        {
-            m_JackTopologies[Index] = Miniport;
-            KeReleaseSpinLock(&m_JackLock, OldIrql);
-            return STATUS_SUCCESS;
-        }
-    }
-    KeReleaseSpinLock(&m_JackLock, OldIrql);
-    return STATUS_INSUFFICIENT_RESOURCES;
-}
-
-VOID
-NTAPI
-CAdapterCommon::UnregisterJackTopology(IN CMiniportTopology *Miniport)
-{
-    KIRQL OldIrql;
-    BOOLEAN Found = FALSE;
-
-    ASSERT(Miniport != NULL);
-
-    KeAcquireSpinLock(&m_JackLock, &OldIrql);
-    for (ULONG Index = 0; Index < RTL_NUMBER_OF(m_JackTopologies); Index++)
-    {
-        if (m_JackTopologies[Index] == Miniport)
-        {
-            m_JackTopologies[Index] = NULL;
-            Found = TRUE;
-            break;
-        }
-    }
-    KeReleaseSpinLock(&m_JackLock, OldIrql);
-    ASSERT(Found);
-}
-
-VOID
-NTAPI
-CAdapterCommon::JackChanged(IN UCHAR Tag)
-{
-    KIRQL OldIrql;
-    ULONG PinNodeId;
-
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
-    ASSERT(Tag < RTL_NUMBER_OF(m_JackTagPin));
-
-    PinNodeId = ReadUCharAcquire(&m_JackTagPin[Tag]);
-    if (!PinNodeId)
-    {
-        DPRINT1("HDAUDIO: unsolicited response with unknown tag %u\n", Tag);
+    if (!Param.IsUnsolicitedResponse)
         return;
-    }
-
-    DPRINT1("HDAUDIO: jack of pin node %u changed\n", PinNodeId);
-    KeAcquireSpinLock(&m_JackLock, &OldIrql);
-    for (ULONG Index = 0; Index < RTL_NUMBER_OF(m_JackTopologies); Index++)
-    {
-        CMiniportTopology *Miniport = m_JackTopologies[Index];
-        if (Miniport && Miniport->HasPinNode(PinNodeId))
-            Miniport->GenerateJackEvent();
-    }
-    KeReleaseSpinLock(&m_JackLock, OldIrql);
+    Adapter->OnJackChange((UCHAR)Param.Unsolicited.Tag);
 }
 
 VOID
-NTAPI
-CAdapterCommon::EnableJackEvents(IN PVOID Node, IN ULONG PinNodeId)
+CAdapterCommon::EnableJackEvents(IN PVOID Node, IN ULONG PinNode)
 {
-    CFunctionGroupNode *OutNode = (CFunctionGroupNode *)Node;
-    BOOLEAN Capable;
+    CFunctionGroupNode *PinOwner = (CFunctionGroupNode *)Node;
+    PNODE_CONTEXT PinContext;
     UCHAR Tag;
     NTSTATUS Status;
 
     PAGED_CODE();
-    ASSERT(OutNode != NULL);
-    ASSERT(m_TagIndex <= RTL_NUMBER_OF(m_Tags));
-
-    Status = OutNode->GetUnsolicitedCapable(PinNodeId, &Capable);
-    if (!NT_SUCCESS(Status) || !Capable)
-    {
-        DPRINT1("HDAUDIO: pin node %u cannot report jack changes\n", PinNodeId);
-        return;
-    }
+    ASSERT(PinNode < 0xFF);
 
     if (m_TagIndex >= RTL_NUMBER_OF(m_Tags))
     {
-        DPRINT1("HDAUDIO: no unsolicited response tag left for pin node %u\n", PinNodeId);
+        DPRINT1("HDAUDIO: no unsolicited response tag left for pin %lu\n", PinNode);
         return;
     }
+    PinContext = PinOwner->FindNodeId(PinNode);
+    if (!PinContext || !PinContext->UnsolCapable)
+        return;
 
     Status = Interface.RegisterEventCallback(Interface.Context, HDAUDIO_UnsolicitedResponseCallback, (PVOID)this, &Tag);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("HDAUDIO: RegisterEventCallback for pin node %u failed with %x\n", PinNodeId, Status);
+        DPRINT1("HDAUDIO: RegisterEventCallback failed with %x\n", Status);
         return;
     }
-    ASSERT(Tag <= AC_UNSOL_TAG);
-    ASSERT(Tag < RTL_NUMBER_OF(m_JackTagPin));
-    ASSERT(PinNodeId != 0 && PinNodeId <= MAXUCHAR);
-    ASSERT(m_JackTagPin[Tag] == 0);
-    WriteUCharRelease(&m_JackTagPin[Tag], (UCHAR)PinNodeId);
+    ASSERT(Tag < RTL_NUMBER_OF(m_TagPins));
+    ASSERT(m_TagPins[Tag] == 0xFF);
+    m_TagPins[Tag] = (UCHAR)PinNode;
 
-    Status = OutNode->EnableUnsolicitedResponse(PinNodeId, TRUE, Tag);
+    Status = PinOwner->EnableUnsolicitedResponse(PinNode, 1, Tag);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("HDAUDIO: EnableUnsolicitedResponse for pin node %u failed with %x\n", PinNodeId, Status);
-        Interface.UnregisterEventCallback(Interface.Context, Tag);
-        WriteUCharRelease(&m_JackTagPin[Tag], 0);
+        DPRINT1("HDAUDIO: EnableUnsolicitedResponse failed with %x\n", Status);
+        m_TagPins[Tag] = 0xFF;
+        Status = Interface.UnregisterEventCallback(Interface.Context, Tag);
+        ASSERT(NT_SUCCESS(Status));
         return;
     }
-
-    DPRINT1("HDAUDIO: pin node %u reports jack changes with tag %u\n", PinNodeId, Tag);
     m_Tags[m_TagIndex++] = Tag;
 }
 
@@ -1527,6 +1563,7 @@ CAdapterCommon::ProcessOutputNodes(
 
         PIN_CAPABILITIES PinCaps;
         Status = OutNode->GetPinCapabilities(PinNodes[NodeIndex], &PinCaps);
+        ULONG DevicePresent = 0;
         if (NT_SUCCESS(Status))
         {
             DPRINT(
@@ -1541,11 +1578,12 @@ CAdapterCommon::ProcessOutputNodes(
 
             if (PinCaps.PresenceDetectCapable)
             {
-                ULONG DevicePresent = 0;
                 Status = OutNode->GetPinSense(PinNodes[NodeIndex], &DevicePresent);
                 if (NT_SUCCESS(Status))
+                {
                     DPRINT("HDAUDIO: PinNode %u DevicePresent %x\n", PinNodes[NodeIndex], DevicePresent);
-                EnableJackEvents(OutNode, PinNodes[NodeIndex]);
+                    EnableJackEvents(OutNode, PinNodes[NodeIndex]);
+                }
             }
 
             if (PinCaps.EAPDCapable)
@@ -1634,10 +1672,43 @@ CAdapterCommon::ProcessOutputNodes(
                 if (AssociatedPins)
                     ExFreePoolWithTag(AssociatedPins, TAG_HDAUDIO);
             }
-            Status = ProcessDacNodes(DeviceObject, Irp, ResourceList,
-                                     GetSubdeviceType((PVOID)OutNode, PinNodes[NodeIndex], PinConfiguration.DefaultDevice),
+            UCHAR SubdeviceType = GetSubdeviceType((PVOID)OutNode, PinNodes[NodeIndex], PinConfiguration.DefaultDevice);
+            if (SubdeviceType == HDAUDIO_SUBDEVICE_HDMI_OUT && DacNodeCount == 0 && DacNodes &&
+                NodeContext->ConnectionCount != 0)
+            {
+                ULONG Shared;
+
+                /* FIXME: display pins beyond the converter count share a converter, so two of them cannot stream at once */
+                if (FindPinConverter((PVOID)OutNode, PinNodes[NodeIndex], NodeContext->Digital, 0,
+                                     NodeContext->Connections[0], &Shared))
+                {
+                    DacNodes[DacNodeCount++] = Shared;
+                }
+            }
+            if (SubdeviceType == HDAUDIO_SUBDEVICE_HDMI_OUT && DacNodeCount == 0)
+            {
+                DPRINT1("HDAUDIO: display pin %u has no converter\n", PinNodes[NodeIndex]);
+                if (DacNodes)
+                    ExFreePoolWithTag(DacNodes, TAG_HDAUDIO);
+                ClearRef(PinNodes[NodeIndex], PinNodeCount, PinNodes);
+                continue;
+            }
+            Status = ProcessDacNodes(DeviceObject, Irp, ResourceList, SubdeviceType,
                                      DacNodeCount ? DacNodeCount : OutputNodeCount,
                                      DacNodeCount ? DacNodes : OutputNodes, (PVOID)OutNode);
+            if (NT_SUCCESS(Status) && SubdeviceType == HDAUDIO_SUBDEVICE_HDMI_OUT)
+            {
+                ASSERT(DacNodeCount == 1);
+                /* FIXME: the infoframe is sent once for 2-channel LPCM instead of for each stream format */
+                ASSERT(PinNodes[NodeIndex] < RTL_NUMBER_OF(m_DisplayConverters));
+                ASSERT(DacNodes[0] != 0 && DacNodes[0] < 0xFF);
+                ASSERT(m_DisplayNode == NULL || m_DisplayNode == OutNode);
+                m_DisplayConverters[PinNodes[NodeIndex]] = (UCHAR)DacNodes[0];
+                m_DisplayNode = OutNode;
+                NTSTATUS InfoframeStatus = OutNode->SetHdmiAudioInfoframe(PinNodes[NodeIndex], DacNodes[0], 2);
+                if (!NT_SUCCESS(InfoframeStatus))
+                    DPRINT1("HDAUDIO: display pin %u infoframe failed %x\n", PinNodes[NodeIndex], InfoframeStatus);
+            }
             if (DacNodes)
                 ExFreePoolWithTag(DacNodes, TAG_HDAUDIO);
             if (!NT_SUCCESS(Status))
@@ -1806,8 +1877,10 @@ CAdapterCommon::ProcessInputNodes(
             ULONG DevicePresent = 0;
             Status = OutNode->GetPinSense(PinNodes[NodeIndex], &DevicePresent);
             if (NT_SUCCESS(Status))
+            {
                 DPRINT("HDAUDIO: PinNode %u DevicePresent %x\n", PinNodes[NodeIndex], DevicePresent);
-            EnableJackEvents(OutNode, PinNodes[NodeIndex]);
+                EnableJackEvents(OutNode, PinNodes[NodeIndex]);
+            }
         }
 
         if (PinCaps.EAPDCapable)

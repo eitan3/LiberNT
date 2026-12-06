@@ -45,6 +45,7 @@ list(APPEND SOURCE
     CreateIconFromResourceEx.c
     CoveredWindow.c
     CreateWindowEx.c
+    CreateWindowThreadExit.c
     CrossThreadChildDestroy.c
     CrossThreadWindowPos.c
     DeferWindowPos.c
@@ -118,6 +119,7 @@ list(APPEND SOURCE
     MenuUI.c
     MenuItemData.c
     MenuBarBackground.c
+    MenuWindowBarInfo.c
     MessageStateAnalyzer.c
     MultiMonitor.c
     MinimizedPosition.c

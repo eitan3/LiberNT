@@ -19,6 +19,7 @@ list(APPEND SOURCE
     CreateProcessWithTokenChild.c
     CreateService.c
     CryptCreateHash.c
+    DssSessionKeys.c
     DuplicateTokenEx.c
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
@@ -45,6 +46,7 @@ list(APPEND SOURCE
     LockServiceDatabase.c
     LookupAccountName.c
     LookupAccountSid.c
+    TokenLogonSid.c
     MachineGuid.c
     NotifyBootConfigStatus.c
     WindowsVersionValues.c

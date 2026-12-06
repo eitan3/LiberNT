@@ -349,6 +349,10 @@ WdmAudGetPnpNameByIndexAndType(
     OUT LPWSTR *Device);
 
 
+VOID
+WdmAudSynchronizeDevices(
+    IN PDEVICE_OBJECT DeviceObject);
+
 /* sup.c */
 
 ULONG

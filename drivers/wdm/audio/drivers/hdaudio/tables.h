@@ -9,6 +9,7 @@
 #define _TABLES_H_
 
 NTSTATUS NTAPI PropertyHandler_JackDescription(IN PPCPROPERTY_REQUEST PropertyRequest);
+NTSTATUS NTAPI PropertyHandler_JackDescription2(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_ChannelConfig(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_SpeakerGeometry(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest);
@@ -80,6 +81,32 @@ static PCAUTOMATION_TABLE VolumeAutomationTable[] =
     }
 };
 
+static PCEVENT_ITEM JackEvent[] =
+{
+    {
+        &KSEVENTSETID_PinCapsChange,
+        KSEVENT_PINCAPS_JACKINFOCHANGE,
+        KSEVENT_TYPE_ENABLE | KSEVENT_TYPE_BASICSUPPORT,
+        EventHandler_JackInfoChange
+    }
+};
+
+static PCAUTOMATION_TABLE JackAutomationTable[] =
+{
+    {
+        sizeof(PCPROPERTY_ITEM),
+        0,
+        NULL,
+        sizeof(PCMETHOD_ITEM),
+        0,
+        NULL,
+        sizeof(PCEVENT_ITEM),
+        1,
+        JackEvent,
+        0
+    }
+};
+
 static PCAUTOMATION_TABLE MuteAutomationTable[] =
 {
     {
@@ -103,22 +130,16 @@ static PCPROPERTY_ITEM TopologyProperty[] =
         KSPROPERTY_JACK_DESCRIPTION,
         KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT,
         PropertyHandler_JackDescription
+    },
+    {
+        &KSPROPSETID_Jack,
+        KSPROPERTY_JACK_DESCRIPTION2,
+        KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT,
+        PropertyHandler_JackDescription2
     }
 };
 
 DEFINE_PCAUTOMATION_TABLE_PROP(TopologyAutomationTable, TopologyProperty);
-
-static PCEVENT_ITEM JackEvent[] =
-{
-    {
-        &KSEVENTSETID_PinCapsChange,
-        KSEVENT_PINCAPS_JACKINFOCHANGE,
-        PCEVENT_ITEM_FLAG_ENABLE | PCEVENT_ITEM_FLAG_BASICSUPPORT,
-        EventHandler_JackInfoChange
-    }
-};
-
-DEFINE_PCAUTOMATION_TABLE_PROP_EVENT(JackAutomationTable, TopologyProperty, JackEvent);
 
 static PCNODE_DESCRIPTOR DacNode[] = {{0, &WaveAutomationTable, &KSNODETYPE_DAC, NULL}};
 
@@ -251,7 +272,7 @@ static PCPIN_DESCRIPTOR TopoInPins[] =
     },
     {   // Pin 1 -- Mic Source
         0,0,0,  // InstanceCount
-        &JackAutomationTable,   // AutomationTable
+        NULL,   // AutomationTable
         {       // KsPinDescriptor
             0,                                          // InterfacesCount
             NULL,                                       // Interfaces
@@ -289,7 +310,7 @@ static PCPIN_DESCRIPTOR TopoOutPins[] =
     },
     {   // Pin 1 -- Speakers Dest
         0,0,0,  // InstanceCount
-        &JackAutomationTable,   // AutomationTable
+        NULL,   // AutomationTable
         {       // KsPinDescriptor
             0,                                          // InterfacesCount
             NULL,                                       // Interfaces

@@ -12,93 +12,6 @@
 
 // FIXME: halfplemented
 
-/*
- * The last jack description told of an endpoint (its node and its pin). The
- * line comes once for an endpoint and then only when the answer changes:
- * every enumeration asks again.
- */
-#define HDAUDIO_JACK_ANSWERS_TOLD 16
-
-typedef struct
-{
-    PVOID Node;
-    ULONG PinId;
-    BOOL IsConnected;
-    ULONG Decider;
-    PCSTR Why;
-    ULONG Sense;
-}JACK_ANSWER_TOLD, *PJACK_ANSWER_TOLD;
-
-static JACK_ANSWER_TOLD JackAnswersTold[HDAUDIO_JACK_ANSWERS_TOLD];
-static volatile LONG JackAnswersLock = 0;
-
-static
-BOOLEAN
-SameJackReason(
-    IN PCSTR Left,
-    IN PCSTR Right)
-{
-    while (*Left && *Left == *Right)
-    {
-        Left++;
-        Right++;
-    }
-    return *Left == *Right;
-}
-
-static
-BOOLEAN
-JackAnswerChanged(
-    IN PVOID Node,
-    IN ULONG PinId,
-    IN BOOL IsConnected,
-    IN ULONG Decider,
-    IN PCSTR Why,
-    IN ULONG Sense)
-{
-    PJACK_ANSWER_TOLD Told;
-    ULONG Index, Free = MAXULONG;
-    BOOLEAN Changed = TRUE;
-
-    /* another thread is in the table: the answer is told rather than kept back */
-    if (InterlockedCompareExchange(&JackAnswersLock, 1, 0) != 0)
-        return TRUE;
-
-    for (Index = 0; Index < RTL_NUMBER_OF(JackAnswersTold); Index++)
-    {
-        Told = &JackAnswersTold[Index];
-        if (Told->Node == Node && Told->PinId == PinId)
-        {
-            Changed = Told->IsConnected != IsConnected || Told->Decider != Decider ||
-                      Told->Sense != Sense || !SameJackReason(Told->Why, Why);
-            break;
-        }
-        if (Free == MAXULONG && !Told->Node)
-            Free = Index;
-    }
-
-    if (Index == RTL_NUMBER_OF(JackAnswersTold))
-    {
-        /* an endpoint the table has no room for: told every time */
-        if (Free == MAXULONG)
-        {
-            InterlockedExchange(&JackAnswersLock, 0);
-            return TRUE;
-        }
-        Told = &JackAnswersTold[Free];
-    }
-
-    Told->Node = Node;
-    Told->PinId = PinId;
-    Told->IsConnected = IsConnected;
-    Told->Decider = Decider;
-    Told->Why = Why;
-    Told->Sense = Sense;
-
-    InterlockedExchange(&JackAnswersLock, 0);
-    return Changed;
-}
-
 NTSTATUS
 NTAPI
 PropertyHandler_JackDescription(IN PPCPROPERTY_REQUEST PropertyRequest)
@@ -150,59 +63,31 @@ PropertyHandler_JackDescription(IN PPCPROPERTY_REQUEST PropertyRequest)
         return STATUS_INVALID_PARAMETER;
     }
 
-    /*
-     * The answer is read live: a pin that is a jack with presence detect and
-     * nothing plugged leaves the endpoint not connected, and any other pin, or
-     * a plugged one, connects it. The pin that decided and why are told (LEG-1).
-     */
     BOOL IsConnected = (Miniport->GetPinCount() == 0);
-    ULONG Decider = (ULONG)-1;
-    ULONG DeciderSense = 0;
-    PCSTR Why = "no pin";
-
     for (ULONG Index = 0; Index < Miniport->GetPinCount() && !IsConnected; Index++)
     {
         PIN_CONFIGURATION_DEFAULT PinConfig;
         PIN_CAPABILITIES PinCaps;
-        ULONG RawSense = 0;
-        BOOLEAN Connected = TRUE;
+        ULONG DevicePresent = 0;
         ULONG PinId = Miniport->GetPinId(Index);
 
         if (!NT_SUCCESS(Node->GetPinConfigurationDefault(PinId, &PinConfig)))
         {
-            Decider = PinId;
-            Why = "configuration unreadable";
+            IsConnected = TRUE;
             break;
         }
         if (PinConfig.PortConnectivity == 0x1)
             continue;
 
-        Decider = PinId;
-        if (!NT_SUCCESS(Node->GetPinCapabilities(PinId, &PinCaps)))
-            Why = "capabilities unreadable";
-        else if (PinConfig.PortConnectivity == 0x2)
-            Why = "fixed device";
-        else if (PinConfig.Misc & 0x1)
-            Why = "jack detect override";
-        else if (!PinCaps.PresenceDetectCapable)
-            Why = "no presence detect";
-        else if (!NT_SUCCESS(Node->GetPinSenseRaw(PinId, &RawSense)))
-            Why = "pin sense unreadable";
-        else
+        if (!NT_SUCCESS(Node->GetPinCapabilities(PinId, &PinCaps)) ||
+            PinConfig.PortConnectivity == 0x2 ||
+            (PinConfig.Misc & 0x1) ||
+            !PinCaps.PresenceDetectCapable ||
+            !NT_SUCCESS(Node->GetPinSense(PinId, &DevicePresent)) ||
+            DevicePresent)
         {
-            Connected = ((RawSense >> 31) & 0x1) != 0;
-            Why = Connected ? "plugged" : "not plugged";
+            IsConnected = TRUE;
         }
-
-        DeciderSense = RawSense;
-        IsConnected = Connected;
-    }
-
-    if (JackAnswerChanged(Node, Miniport->GetPinCount() ? Miniport->GetPinId(0) : MAXULONG,
-                          IsConnected, Decider, Why, DeciderSense))
-    {
-        DPRINT1("HDAUDIO: jack description of a topology of %u pin(s): IsConnected %u by pin %u (%s, pin sense raw %08x)\n",
-                Miniport->GetPinCount(), IsConnected, Decider, Why, DeciderSense);
     }
 
     PIN_CONFIGURATION_DEFAULT PinConfiguration;
@@ -934,34 +819,27 @@ NTSTATUS
 NTAPI
 EventHandler_JackInfoChange(IN PPCEVENT_REQUEST EventRequest)
 {
-    PAGED_CODE();
-    ASSERT(EventRequest != NULL);
+    CMiniportTopology *Miniport;
 
-    switch (EventRequest->Verb)
+    if (EventRequest->Verb == PCEVENT_VERB_SUPPORT || EventRequest->Verb == PCEVENT_VERB_REMOVE)
+        return STATUS_SUCCESS;
+    if (EventRequest->Verb != PCEVENT_VERB_ADD)
+        return STATUS_INVALID_PARAMETER;
+    if (!EventRequest->MajorTarget || !EventRequest->EventEntry)
+        return STATUS_INVALID_PARAMETER;
+
+    Miniport = NULL;
+    NTSTATUS Status = EventRequest->MajorTarget->QueryInterface(IID_IMiniportTopology, (PVOID *)&Miniport);
+    if (!NT_SUCCESS(Status) || !Miniport)
+        return Status;
+    Status = STATUS_NOT_SUPPORTED;
+    if (Miniport->GetPortEvents())
     {
-        case PCEVENT_VERB_ADD:
-        {
-            PUNKNOWN UnknownMiniport = (PUNKNOWN)EventRequest->MajorTarget;
-            CMiniportTopology *Miniport = NULL;
-            NTSTATUS Status;
-
-            if (!UnknownMiniport || !EventRequest->EventEntry)
-                return STATUS_INVALID_PARAMETER;
-
-            Status = UnknownMiniport->QueryInterface(IID_IMiniportTopology, (PVOID*)&Miniport);
-            if (!NT_SUCCESS(Status) || !Miniport)
-                return Status;
-
-            Status = Miniport->AddJackEvent(EventRequest->EventEntry);
-            Miniport->Release();
-            return Status;
-        }
-        case PCEVENT_VERB_REMOVE:
-        case PCEVENT_VERB_SUPPORT:
-            return STATUS_SUCCESS;
-        default:
-            return STATUS_INVALID_PARAMETER;
+        Miniport->GetPortEvents()->AddEventToEventList(EventRequest->EventEntry);
+        Status = STATUS_SUCCESS;
     }
+    Miniport->Release();
+    return Status;
 }
 
 NTSTATUS
@@ -970,4 +848,81 @@ EventHandler_Volume(IN PPCEVENT_REQUEST EventRequest)
 {
     UNIMPLEMENTED;
     return STATUS_NOT_IMPLEMENTED;
+}
+
+NTSTATUS
+NTAPI
+PropertyHandler_JackDescription2(IN PPCPROPERTY_REQUEST PropertyRequest)
+{
+    const ULONG JackDescriptionSize = sizeof(KSMULTIPLE_ITEM) + sizeof(KSJACK_DESCRIPTION2);
+    ULONG Capabilities = 0;
+
+    if (PropertyRequest->ValueSize == 0)
+    {
+        PropertyRequest->ValueSize = JackDescriptionSize;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    if (PropertyRequest->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
+    {
+        if (PropertyRequest->ValueSize < sizeof(ULONG))
+        {
+            PropertyRequest->ValueSize = sizeof(ULONG);
+            return STATUS_BUFFER_TOO_SMALL;
+        }
+
+        *(PULONG)PropertyRequest->Value = KSPROPERTY_TYPE_BASICSUPPORT | KSPROPERTY_TYPE_GET;
+        PropertyRequest->ValueSize = sizeof(ULONG);
+        return STATUS_SUCCESS;
+    }
+
+    if (!(PropertyRequest->Verb & KSPROPERTY_TYPE_GET))
+        return STATUS_NOT_SUPPORTED;
+
+    if (PropertyRequest->ValueSize < JackDescriptionSize)
+    {
+        PropertyRequest->ValueSize = JackDescriptionSize;
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    PUNKNOWN UnknownMiniport = (PUNKNOWN)PropertyRequest->MajorTarget;
+    if (!UnknownMiniport)
+        return STATUS_INVALID_PARAMETER;
+
+    CMiniportTopology *Miniport = NULL;
+    NTSTATUS Status = UnknownMiniport->QueryInterface(IID_IMiniportTopology, (PVOID*)&Miniport);
+    if (!NT_SUCCESS(Status) || !Miniport)
+        return Status;
+
+    CFunctionGroupNode *Node = (CFunctionGroupNode*)Miniport->GetNode();
+    if (!Node)
+    {
+        Miniport->Release();
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    for (ULONG Index = 0; Index < Miniport->GetPinCount(); Index++)
+    {
+        PIN_CONFIGURATION_DEFAULT PinConfig;
+        PIN_CAPABILITIES PinCaps;
+        ULONG PinId = Miniport->GetPinId(Index);
+
+        if (NT_SUCCESS(Node->GetPinConfigurationDefault(PinId, &PinConfig)) && PinConfig.PortConnectivity != 0x1 &&
+            PinConfig.PortConnectivity != 0x2 && !(PinConfig.Misc & 0x1) &&
+            NT_SUCCESS(Node->GetPinCapabilities(PinId, &PinCaps)) && PinCaps.PresenceDetectCapable)
+        {
+            Capabilities |= JACKDESC2_PRESENCE_DETECT_CAPABILITY;
+        }
+    }
+
+    PKSMULTIPLE_ITEM MultipleItem = (PKSMULTIPLE_ITEM)PropertyRequest->Value;
+    MultipleItem->Size = JackDescriptionSize;
+    MultipleItem->Count = 1;
+    PKSJACK_DESCRIPTION2 JackDescription = (PKSJACK_DESCRIPTION2)(MultipleItem + 1);
+    JackDescription->DeviceStateInfo = 0;
+    JackDescription->JackCapabilities = Capabilities;
+    PropertyRequest->ValueSize = JackDescriptionSize;
+
+    Miniport->Release();
+    return STATUS_SUCCESS;
 }
