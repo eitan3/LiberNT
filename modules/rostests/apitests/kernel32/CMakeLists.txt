@@ -249,6 +249,7 @@ list(APPEND SOURCE
     TerminateThread.c
     ThreadpoolPriority.c
     TlsFree.c
+    ToolhelpSnapshot.c
     ExitedClientId.c
     ExitedProcessImage.c
     ThreadKernelStack.c
@@ -267,6 +268,7 @@ list(APPEND SOURCE
     TransactedFileApis.c
     ProcessorEfficiency.c
     TunnelCache.c
+    UEFIBootOption.c
     UEFIFirmware.c
     VolumeMountPoints.c
     WaitFileHandle.c
