@@ -66,7 +66,8 @@ target_include_directories(vkd3d_shader_core
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE
-        ${VKD3D_INCLUDE_DIRECTORIES})
+        ${VKD3D_INCLUDE_DIRECTORIES}
+        $<TARGET_PROPERTY:d3d12_runtime,INTERFACE_INCLUDE_DIRECTORIES>)
 
 list(APPEND SOURCE
     libs/vkd3d-utils/vkd3d_utils_main.c
