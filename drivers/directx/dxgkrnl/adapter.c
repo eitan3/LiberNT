@@ -3944,6 +3944,7 @@ DxgkPrepareTrackedDmaBuffer(
     Entry->OpenBindingReferenceList = NULL;
     Entry->AllocationReferenceCount = 0;
     Entry->AllocationReferenceList = NULL;
+    Entry->AllocationWriteList = NULL;
     Entry->LifetimeAllocationReferenceCount = 0;
     Entry->LifetimeAllocationReferenceList = NULL;
 
@@ -3998,6 +3999,17 @@ DxgkPrepareTrackedDmaBuffer(
             return STATUS_INSUFFICIENT_RESOURCES;
         }
         RtlZeroMemory(Entry->AllocationReferenceList, (SIZE_T)Args->AllocationReferenceCount * sizeof(*Entry->AllocationReferenceList));
+        if (Args->AllocationWriteOperations != NULL)
+        {
+            Entry->AllocationWriteList = ExAllocatePoolWithTag(NonPagedPool, (SIZE_T)Args->AllocationReferenceCount * sizeof(*Entry->AllocationWriteList), TAG_DXGK_SUBMITDMA);
+            if (Entry->AllocationWriteList == NULL)
+            {
+                DxgkCancelTrackedDmaBuffer(Entry);
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            for (Index = 0; Index < Args->AllocationReferenceCount; ++Index)
+                Entry->AllocationWriteList[Index] = (BOOLEAN)(Args->AllocationWriteOperations[Index] != FALSE);
+        }
         for (Index = 0; Index < Args->AllocationReferenceCount; ++Index)
         {
             Status = DxgkpReferenceTrackedAllocation(Adapter, Args->AllocationReferences[Index], &Entry->AllocationReferenceList[Index]);
@@ -4094,6 +4106,8 @@ DxgkpStampTrackedDmaReferencesLocked(
             /* Older stamps name fence ids from a reset timeline. */
             RtlZeroMemory((PVOID)Referenced->LastRefFenceId,
                           sizeof(Referenced->LastRefFenceId));
+            RtlZeroMemory((PVOID)Referenced->LastWriteFenceId,
+                          sizeof(Referenced->LastWriteFenceId));
             Referenced->LastRefEpoch = Epoch;
         }
         if (Referenced->LastRefFenceId[Entry->NodeOrdinal] == 0 ||
@@ -4101,6 +4115,15 @@ DxgkpStampTrackedDmaReferencesLocked(
                                  Entry->SubmissionFenceId))
         {
             Referenced->LastRefFenceId[Entry->NodeOrdinal] =
+                Entry->SubmissionFenceId;
+        }
+        if ((Entry->AllocationWriteList == NULL ||
+             Entry->AllocationWriteList[RefIndex]) &&
+            (Referenced->LastWriteFenceId[Entry->NodeOrdinal] == 0 ||
+             !DxgkpFenceIdReached(Referenced->LastWriteFenceId[Entry->NodeOrdinal],
+                                  Entry->SubmissionFenceId)))
+        {
+            Referenced->LastWriteFenceId[Entry->NodeOrdinal] =
                 Entry->SubmissionFenceId;
         }
     }
@@ -4641,6 +4664,8 @@ DxgkpFreeTrackedDmaBufferEntry(
         }
         ExFreePoolWithTag(Entry->AllocationReferenceList, TAG_DXGK_SUBMITDMA);
     }
+    if (Entry->AllocationWriteList != NULL)
+        ExFreePoolWithTag(Entry->AllocationWriteList, TAG_DXGK_SUBMITDMA);
     if (Entry->LifetimeAllocationReferenceList != NULL)
     {
         UINT Index;

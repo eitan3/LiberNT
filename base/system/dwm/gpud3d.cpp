@@ -723,6 +723,29 @@ BOOL HasNativeDriver(const LUID &Luid)
     return Status >= 0 && Name.UmdFileName[0] != 0;
 }
 
+BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)
+{
+    D3DKMT_OPENADAPTERFROMLUID Open = {};
+    Open.AdapterLuid = Luid;
+    if (D3DKMTOpenAdapterFromLuid(&Open) >= 0)
+    {
+        D3DKMT_ADAPTERTYPE Type = {};
+        D3DKMT_QUERYADAPTERINFO Query = {};
+        Query.hAdapter = Open.hAdapter;
+        Query.Type = KMTQAITYPE_ADAPTERTYPE;
+        Query.pPrivateDriverData = &Type;
+        Query.PrivateDriverDataSize = sizeof(Type);
+        NTSTATUS Status = D3DKMTQueryAdapterInfo(&Query);
+        D3DKMT_CLOSEADAPTER Close = {};
+        Close.hAdapter = Open.hAdapter;
+        D3DKMTCloseAdapter(&Close);
+        if (Status >= 0)
+            return Type.SoftwareDevice != 0;
+    }
+    return (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
+           (Desc.VendorId == 0x1414 && Desc.DeviceId == 0x008c);
+}
+
 BOOL ScansOutOutput(const WCHAR *DeviceName, const LUID &Luid)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
@@ -862,7 +885,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                 break;
             DXGI_ADAPTER_DESC1 Desc = {};
             Status = Adapter->GetDesc1(&Desc);
-            BOOL IsSoftware = (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+            BOOL IsSoftware = IsSoftwareAdapter(Desc.AdapterLuid, Desc);
             BOOL OwnsOutput = FALSE;
             if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
                 (Pass < 2 ? !IsSoftware : IsSoftware) &&
@@ -1786,10 +1809,19 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     Data.SourceSize[3] = (FLOAT)OwnerRadius;
     Data.SourceScale[2] = Client && Window->DxFormat == DWM_DX_FORMAT_R16G16B16A16_FLOAT;
     if (Client && Window->DxWidth != 0 && Window->DxHeight != 0 &&
-        (Window->DxSourceWidth < Window->DxWidth || Window->DxSourceHeight < Window->DxHeight))
+        Window->DxSourceWidth != 0 && Window->DxSourceHeight != 0 &&
+        (Window->DxSourceX != 0 || Window->DxSourceY != 0 ||
+         Window->DxSourceWidth < Window->DxWidth || Window->DxSourceHeight < Window->DxHeight))
     {
+        Data.SampleOrigin[0] = (FLOAT)Window->DxSourceX / Window->DxWidth;
+        Data.SampleOrigin[1] = (FLOAT)Window->DxSourceY / Window->DxHeight;
+        Data.SampleOrigin[2] = (Window->DxSourceX + 0.5f) / Window->DxWidth;
+        Data.SampleOrigin[3] = (Window->DxSourceY + 0.5f) / Window->DxHeight;
+        Data.SampleExtent[2] = (Window->DxSourceX + Window->DxSourceWidth - 0.5f) / Window->DxWidth;
+        Data.SampleExtent[3] = (Window->DxSourceY + Window->DxSourceHeight - 0.5f) / Window->DxHeight;
         Data.SourceScale[0] = (FLOAT)Window->DxSourceWidth / Window->DxWidth;
         Data.SourceScale[1] = (FLOAT)Window->DxSourceHeight / Window->DxHeight;
+        Data.SourceScale[3] = 1.0f;
     }
     if (!Client)
     {
@@ -2304,6 +2336,8 @@ OverlayClient(ULONG Index, RECT *Rect)
         !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Owner) ||
         !DwmGpuClientGeometry(Window, &Owner, &Client) ||
         Client.Width != (LONG)Window->DxWidth || Client.Height != (LONG)Window->DxHeight ||
+        Window->DxSourceX != 0 || Window->DxSourceY != 0 ||
+        Window->DxSourceWidth != Window->DxWidth || Window->DxSourceHeight != Window->DxHeight ||
         Rect->left != Client.Left || Rect->top != Client.Top ||
         Rect->right != Client.Left + Client.Width || Rect->bottom != Client.Top + Client.Height)
     {
@@ -2781,24 +2815,48 @@ OpenDCompSurface(const DWM_VISUAL_SURFACE_DESC *Desc)
     return Slot;
 }
 
+C_ASSERT(sizeof(Constants) == 70 * 16);
+
 static void
-FillVisualClipConstants(Constants &Data, const DWM_VISUAL_CLIP *Clip, const FLOAT ClipMatrix[16])
+FillVisualClipConstants(Constants &Data, const DWM_VISUAL_CLIP_STACK *Clips)
 {
     if (State.LayerDepth == 0 && State.VisualHostCornerRadius > 0.0f)
     {
         Data.Extra[0] = State.VisualHostCornerRadius;
         memcpy(Data.SourceOrigin, State.VisualHostBounds, sizeof(Data.SourceOrigin));
     }
-    if (Clip != NULL && Clip->Enabled && ClipMatrix != NULL)
+    if (Clips == NULL || Clips->Count == 0)
+        return;
+    ULONG Count = min(Clips->Count, (ULONG)DWM_VISUAL_MAX_SHADER_CLIPS);
+    Data.Flags[1] = (FLOAT)Count;
+    const DWM_VISUAL_CLIP_PLANE &P0 = Clips->Planes[0];
+    memcpy(Data.ClipMatrix, P0.InvMatrix, sizeof(Data.ClipMatrix));
+    Data.ClipRect[0] = P0.Left;
+    Data.ClipRect[1] = P0.Top;
+    Data.ClipRect[2] = P0.Right;
+    Data.ClipRect[3] = P0.Bottom;
+    memcpy(Data.ClipRadiiX, P0.RadiiX, sizeof(Data.ClipRadiiX));
+    memcpy(Data.ClipRadiiY, P0.RadiiY, sizeof(Data.ClipRadiiY));
+    if (Count > 1)
     {
-        Data.Flags[1] = 1.0f;
-        memcpy(Data.ClipMatrix, ClipMatrix, sizeof(Data.ClipMatrix));
-        Data.ClipRect[0] = Clip->Left;
-        Data.ClipRect[1] = Clip->Top;
-        Data.ClipRect[2] = Clip->Right;
-        Data.ClipRect[3] = Clip->Bottom;
-        memcpy(Data.ClipRadiiX, Clip->RadiiX, sizeof(Data.ClipRadiiX));
-        memcpy(Data.ClipRadiiY, Clip->RadiiY, sizeof(Data.ClipRadiiY));
+        const DWM_VISUAL_CLIP_PLANE &P1 = Clips->Planes[1];
+        memcpy(Data.ClipMatrix2, P1.InvMatrix, sizeof(Data.ClipMatrix2));
+        Data.ClipRect2[0] = P1.Left;
+        Data.ClipRect2[1] = P1.Top;
+        Data.ClipRect2[2] = P1.Right;
+        Data.ClipRect2[3] = P1.Bottom;
+        memcpy(Data.ClipRadiiX2, P1.RadiiX, sizeof(Data.ClipRadiiX2));
+        memcpy(Data.ClipRadiiY2, P1.RadiiY, sizeof(Data.ClipRadiiY2));
+    }
+}
+
+static void
+OffsetVisualWorldMatrix(FLOAT WorldMatrix[16], LONG OffX, LONG OffY)
+{
+    for (int r = 0; r < 4; ++r)
+    {
+        WorldMatrix[r * 4 + 0] -= (FLOAT)OffX * WorldMatrix[r * 4 + 3];
+        WorldMatrix[r * 4 + 1] -= (FLOAT)OffY * WorldMatrix[r * 4 + 3];
     }
 }
 
@@ -2830,8 +2888,7 @@ DwmD3dVisualDropSurface(ULONGLONG SurfaceToken)
 extern "C" BOOL
 DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *SurfaceDesc,
                         const FLOAT WorldMatrix[16],
-                        const DWM_VISUAL_CLIP *Clip,
-                        const FLOAT ClipMatrix[16],
+                        const DWM_VISUAL_CLIP_STACK *Clips,
                         const RECT *ScissorClip,
                         FLOAT Opacity,
                         BOOL NearestFilter,
@@ -2861,8 +2918,7 @@ DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *SurfaceDesc,
 
     Constants Data = {};
     memcpy(Data.WorldMatrix, WorldMatrix, sizeof(Data.WorldMatrix));
-    Data.WorldMatrix[12] -= (FLOAT)OffX;
-    Data.WorldMatrix[13] -= (FLOAT)OffY;
+    OffsetVisualWorldMatrix(Data.WorldMatrix, OffX, OffY);
     Data.CaptureRect[0] = (FLOAT)OffX;
     Data.CaptureRect[1] = (FLOAT)OffY;
     Data.SourceSize[0] = (FLOAT)SurfaceDesc->Width;
@@ -2877,7 +2933,7 @@ DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *SurfaceDesc,
         Data.Extra[3] = 2.0f;
     else
         Data.Extra[3] = 0.0f;
-    FillVisualClipConstants(Data, Clip, ClipMatrix);
+    FillVisualClipConstants(Data, Clips);
 
     ID3D11BlendState *BlendOverride = CompositeMode == 1 ? State.InvertBlend : NULL;
     return Draw(Target, Visual, State.LayerDepth == 0 ? ClipDraw(LocalScissor) : LocalScissor,
@@ -2887,8 +2943,7 @@ DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *SurfaceDesc,
 extern "C" BOOL
 DwmD3dVisualDrawBackdrop(const FLOAT WorldMatrix[16],
                          FLOAT Width, FLOAT Height,
-                         const DWM_VISUAL_CLIP *Clip,
-                         const FLOAT ClipMatrix[16],
+                         const DWM_VISUAL_CLIP_STACK *Clips,
                          const RECT *ScissorClip,
                          FLOAT BlurRadius,
                          const FLOAT TintRGBA[4],
@@ -2929,8 +2984,7 @@ DwmD3dVisualDrawBackdrop(const FLOAT WorldMatrix[16],
 
     Constants Data = {};
     memcpy(Data.WorldMatrix, WorldMatrix, sizeof(Data.WorldMatrix));
-    Data.WorldMatrix[12] -= (FLOAT)OffX;
-    Data.WorldMatrix[13] -= (FLOAT)OffY;
+    OffsetVisualWorldMatrix(Data.WorldMatrix, OffX, OffY);
     Data.CaptureRect[0] = (FLOAT)OffX;
     Data.CaptureRect[1] = (FLOAT)OffY;
     Data.SourceSize[0] = Width;
@@ -2949,7 +3003,7 @@ DwmD3dVisualDrawBackdrop(const FLOAT WorldMatrix[16],
         Data.ClientRect[3] = (FLOAT)(Capture.bottom - Capture.top);
         SetSampleExtent(Data, Blur->Result, Blur->Width, Blur->Height);
     }
-    FillVisualClipConstants(Data, Clip, ClipMatrix);
+    FillVisualClipConstants(Data, Clips);
 
     return Draw(Target, Visual, State.LayerDepth == 0 ? ClipDraw(LocalScissor) : LocalScissor,
                 Data, NULL, Blur ? Blur->Result.View : NULL, TRUE, TRUE);
@@ -2977,8 +3031,7 @@ DwmD3dVisualBeginLayer(const RECT *Bounds)
 
 extern "C" BOOL
 DwmD3dVisualEndLayer(const RECT *Bounds,
-                     const DWM_VISUAL_CLIP *Clip,
-                     const FLOAT ClipMatrix[16],
+                     const DWM_VISUAL_CLIP_STACK *Clips,
                      const RECT *ScissorClip,
                      FLOAT Opacity,
                      FLOAT BlurRadius)
@@ -3051,7 +3104,7 @@ DwmD3dVisualEndLayer(const RECT *Bounds,
     Data.SourceScale[0] = SourceScaleX;
     Data.SourceScale[1] = SourceScaleY;
     Data.Extra[3] = 1.0f;
-    FillVisualClipConstants(Data, Clip, ClipMatrix);
+    FillVisualClipConstants(Data, Clips);
 
     return Draw(Target, Visual, State.LayerDepth == 0 ? ClipDraw(LocalScissor) : LocalScissor,
                 Data, SourceView, NULL, TRUE, TRUE);

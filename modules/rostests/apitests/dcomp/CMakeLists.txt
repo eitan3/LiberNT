@@ -11,5 +11,5 @@ add_executable(dcomp_apitest
 
 set_module_type(dcomp_apitest win32cui)
 target_link_libraries(dcomp_apitest uuid dxguid)
-add_importlibs(dcomp_apitest user32 gdi32 msvcrt kernel32 ntdll)
+add_importlibs(dcomp_apitest psapi user32 gdi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET dcomp_apitest)

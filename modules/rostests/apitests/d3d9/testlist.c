@@ -9,6 +9,7 @@ extern void func_swapchain_resize(void);
 extern void func_lockable(void);
 extern void func_presentparams(void);
 extern void func_updatetexture(void);
+extern void func_hardening(void);
 
 const struct test winetest_testlist[] =
 {
@@ -20,6 +21,7 @@ const struct test winetest_testlist[] =
     { "lockable", func_lockable },
     { "presentparams", func_presentparams },
     { "updatetexture", func_updatetexture },
+    { "hardening", func_hardening },
 
     { 0, 0 }
 };

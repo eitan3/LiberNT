@@ -109,7 +109,8 @@ D3D12VkCreateDevice(IDXGIAdapter *adapter, D3D_FEATURE_LEVEL minimum_feature_lev
     if (FAILED(hr))
         return hr;
     /* The bridge never stacks on a software adapter: those run their own D3D12 driver. */
-    if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || (!desc.AdapterLuid.LowPart && !desc.AdapterLuid.HighPart))
+    if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || (desc.VendorId == 0x1414 && desc.DeviceId == 0x008c)
+            || (!desc.AdapterLuid.LowPart && !desc.AdapterLuid.HighPart))
         return DXGI_ERROR_UNSUPPORTED;
 
     d3d12vk_fill_instance_create_info(&instance_create_info, &optional_instance_extensions_info, &application_info);

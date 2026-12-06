@@ -42,6 +42,10 @@ struct DwmGpuConstants
     FLOAT ClipRect[4];
     FLOAT ClipRadiiX[4];
     FLOAT ClipRadiiY[4];
+    FLOAT ClipMatrix2[16];
+    FLOAT ClipRect2[4];
+    FLOAT ClipRadiiX2[4];
+    FLOAT ClipRadiiY2[4];
 };
 
 enum DwmGpuShader
@@ -97,3 +101,9 @@ BOOL DwmGpuInternalDraw(DwmGpuTexture &Target, DwmGpuShader Program, const RECT 
                         ID3D11ShaderResourceView *Aux = NULL,
                         ID3D11BlendState *BlendOverride = NULL);
 BOOL DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, DwmGpuBlurResult *Out);
+BOOL DwmBackdropRenderSolidBands(DwmGpuTexture &Canvas,
+                                 LONGLONG Left, LONGLONG Top,
+                                 LONG Width, LONG Height,
+                                 const RECT *Bands, ULONG BandCount,
+                                 COLORREF Color, FLOAT WinAlpha,
+                                 FLOAT CornerRadius);

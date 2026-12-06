@@ -27,6 +27,7 @@ extern void func_texture_rules(void);
 extern void func_uav_slots(void);
 extern void func_va_bits(void);
 extern void func_viewport_rules(void);
+extern void func_hlsl_pow_folding(void);
 extern void func_warp_device(void);
 extern void func_warp_fl11(void);
 extern void func_winrt_interop(void);
@@ -60,6 +61,7 @@ const struct test winetest_testlist[] =
     { "uav_slots", func_uav_slots },
     { "va_bits", func_va_bits },
     { "viewport_rules", func_viewport_rules },
+    { "hlsl_pow_folding", func_hlsl_pow_folding },
     { "warp_device", func_warp_device },
     { "warp_fl11", func_warp_fl11 },
     { "winrt_interop", func_winrt_interop },
