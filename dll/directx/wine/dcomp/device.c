@@ -3151,6 +3151,8 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 #include "winternl.h"
 #include <libernt/ntdcomp.h>
 
+WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
+
 static HRESULT dcomp_surface_handle_status( NTSTATUS status )
 {
     switch ((ULONG)status)
