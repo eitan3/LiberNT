@@ -13,6 +13,6 @@ add_library(ddraw MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/ddraw.def)
 
 set_module_type(ddraw win32dll)
-target_link_libraries(ddraw cpprt uuid dxguid dx10guid)
+target_link_libraries(ddraw cppstl cpprt uuid dxguid dx10guid)
 add_importlibs(ddraw d3d11 dxgi d3dcompiler_47 advapi32 gdi32 user32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET ddraw DESTINATION reactos/system32 FOR all)
