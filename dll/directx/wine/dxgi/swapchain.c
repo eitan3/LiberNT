@@ -3755,10 +3755,10 @@ static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
             return DXGI_ERROR_INVALID_CALL;
         }
 
-        if (!width)
-            width = client_rect.right;
-        if (!height)
-            height = client_rect.bottom;
+        if (!width && !(width = client_rect.right))
+            width = 8;
+        if (!height && !(height = client_rect.bottom))
+            height = 8;
     }
     new_desc.Width = width;
     new_desc.Height = height;
@@ -4539,10 +4539,10 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
             IDXGIOutput_Release(output);
             return DXGI_ERROR_INVALID_CALL;
         }
-        if (!swapchain->desc.Width)
-            swapchain->desc.Width = client_rect.right;
-        if (!swapchain->desc.Height)
-            swapchain->desc.Height = client_rect.bottom;
+        if (!swapchain->desc.Width && !(swapchain->desc.Width = client_rect.right))
+            swapchain->desc.Width = 8;
+        if (!swapchain->desc.Height && !(swapchain->desc.Height = client_rect.bottom))
+            swapchain->desc.Height = 8;
         swapchain->backend_desc.Width = swapchain->desc.Width;
         swapchain->backend_desc.Height = swapchain->desc.Height;
     }
