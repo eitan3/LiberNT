@@ -128,7 +128,6 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
                     WARN("Failed to obtain the WARP adapter, hr %#lx.\n", hr);
                     return hr;
                 }
-
                 hr = IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory, (void **)&factory);
                 if (FAILED(hr))
                 {

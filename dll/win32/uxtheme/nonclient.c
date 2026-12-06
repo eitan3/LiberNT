@@ -1199,7 +1199,7 @@ ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BO
         if (OldContext)
             SetThreadDpiAwarenessContext(OldContext);
         ThemeDrawCaptionGlyphButton(&context, Buttons[Button], iState, prc,
-                                    ThemeDarkCaptionColor(context.Active), FALSE, Dpi);
+                                    ThemeDarkCaptionColor(context.Active), TRUE, Dpi);
         return TRUE;
     }
 

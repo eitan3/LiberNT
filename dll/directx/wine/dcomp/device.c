@@ -21,9 +21,7 @@
 #include "dxgi.h"
 #include "wine/debug.h"
 
-#ifndef __REACTOS__
 WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
-#endif
 
 #ifdef __REACTOS__
 

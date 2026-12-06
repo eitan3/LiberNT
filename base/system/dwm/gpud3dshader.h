@@ -58,7 +58,7 @@ static const char DwmD3dShaderSource[] =
     "  float4 s = source.SampleLevel(linearClamp, sourceUV(uv), 0);\n"
     "  return sourceScale.z != 0 ? float4(srgbEncode(s.rgb),s.a) : s;\n"
     "}\n"
-    "float4 CopyPS(Vertex v) : SV_Target { return float4(layerSample(v.uv).rgb, 1); }\n"
+    "float4 CopyPS(Vertex v) : SV_Target { return float4(layerSample(v.uv).rgb, sourceSize.z); }\n"
     "float4 PointerPS(Vertex v) : SV_Target { return source.SampleLevel(linearClamp, v.uv, 0); }\n"
     "float2 extentUV(float2 uv) { return min(uv*sampleExtent.xy, sampleExtent.zw); }\n"
     "float4 BlurCopyPS(Vertex v) : SV_Target { return float4(source.SampleLevel(linearClamp, extentUV(v.uv), 0).rgb, sourceSize.z); }\n"

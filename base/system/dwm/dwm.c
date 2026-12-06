@@ -1147,6 +1147,11 @@ DwmComposeLoop(HANDLE hStopEvent)
         {
             DWORD Elapsed = GetTickCount() - gpuLastOutputCheck;
 
+            /* Keep servicing this thread's windows while an exclusive owner
+             * has the output. Dirty notifications must not turn suspension
+             * into a render loop; a wake only fetches the frame, which
+             * serves pending screen reads, and output availability is tested
+             * periodically. */
             if (Elapsed < 200)
             {
                 HANDLE WaitHandles[2] = {hStopEvent, hWake};

@@ -199,7 +199,7 @@ DwmSettingsApplyWindow(const DWM_SETTINGS *Settings, DWM_WIN *Window)
         Window->BlurFlags |= DWM_BLUR_DISABLE_FILTER;
         Window->BlurRectCount = 0;
     }
-    if (!(Effects & DWM_EFFECT_ACRYLIC))
+    if (!(Effects & DWM_EFFECT_ACRYLIC) && Window->BackdropType == DWM_BACKDROP_TRANSIENT)
     {
         Window->BlurFlags |= DWM_BLUR_DISABLE_FILTER;
     }

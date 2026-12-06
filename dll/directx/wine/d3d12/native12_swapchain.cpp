@@ -1019,10 +1019,10 @@ void Native12SwapChain::RestoreMode()
 bool Native12SwapChain::ForeignAdapter()
 {
     if (foreign_known) return foreign;
-    foreign_known = true;
     foreign = false;
     /* TODO: cross-adapter composition chains; their frames go to the compositor on the render adapter */
     if (composition || !window || (GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP)) return false;
+    foreign_known = true;
     DXGI_ADAPTER_DESC adapter_desc;
     MONITORINFOEXW info = {};
     info.cbSize = sizeof(info);

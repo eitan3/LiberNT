@@ -4155,8 +4155,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         BOOL Held;
         BOOL HiddenMinimized = FALSE;
         BOOL NoRedirection;
-        BOOL Frozen;
         ULONG DCompFlags;
+        BOOL Frozen;
         RECTL Shown;
 
         DCompFlags = IntDCompositionQueryWindowTargets(w);

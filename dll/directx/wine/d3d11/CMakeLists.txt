@@ -1,18 +1,14 @@
 spec2def(d3d11.dll d3d11.spec ADD_IMPORTLIB)
 
-# kmt.c carries the inert legacy D3DKMT entry points the spec routes to d3d11_kmt_inert and
-# d3d11_kmt_invalid, so both builds compile it; under REACTOS_D3D11_NATIVE_UMD its two entry
-# points that the native user-mode driver implements itself stay out (see kmt.c)
-list(APPEND SOURCE kmt.c)
-set_source_files_properties(kmt.c PROPERTIES
-    INCLUDE_DIRECTORIES "${REACTOS_SOURCE_DIR}/sdk/include/ddk;${REACTOS_SOURCE_DIR}/sdk/include/psdk")
-
 list(APPEND SOURCE
     d3d11_main.c
+    kmt.c
     native.cpp
     native_on12.cpp
     weakref.c
     winrt.c)
+set_source_files_properties(kmt.c PROPERTIES
+    INCLUDE_DIRECTORIES "${REACTOS_SOURCE_DIR}/sdk/include/ddk;${REACTOS_SOURCE_DIR}/sdk/include/psdk")
 set_source_files_properties(native.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${REACTOS_SOURCE_DIR}/sdk/include/ddk;${REACTOS_SOURCE_DIR}/sdk/include/psdk")
 set_source_files_properties(native_on12.cpp PROPERTIES
