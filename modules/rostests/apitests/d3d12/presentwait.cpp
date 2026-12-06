@@ -11,6 +11,7 @@ struct present_call
 {
     IDXGISwapChain3 *chain;
     UINT interval;
+    UINT flags;
     HRESULT hr;
 };
 
@@ -18,22 +19,44 @@ static DWORD WINAPI PresentThread(void *argument)
 {
     struct present_call *call = static_cast<struct present_call *>(argument);
 
-    call->hr = call->chain->Present(call->interval, 0);
+    call->hr = call->chain->Present(call->interval, call->flags);
     return 0;
 }
 
-static void PresentCall(void *argument)
+static BOOL PresentBeforeSignal(struct present_call *call, ID3D12Fence *fence, UINT64 value, UINT frame)
 {
-    PresentThread(argument);
-}
-
-static void TestPresentBeforeSignal(struct d3d12_test_context *context, IDXGISwapChain3 *chain, UINT interval)
-{
-    struct present_call call = { chain, interval, E_FAIL };
-    ID3D12Fence *fence = NULL;
     HANDLE thread;
     BOOL returned;
-    UINT index;
+    HRESULT hr;
+
+    call->hr = E_FAIL;
+    thread = CreateThread(NULL, 0, PresentThread, call, 0, NULL);
+    ok(thread != NULL, "Frame %u: CreateThread: %lu\n", frame, GetLastError());
+    if (!thread)
+    {
+        fence->Signal(value);
+        return FALSE;
+    }
+    returned = WaitForSingleObject(thread, D3D12_TEST_BUDGET) == WAIT_OBJECT_0;
+    ok(returned, "Frame %u: Present(%u, %#x) waited for a fence only the caller signals after it returns\n", frame,
+       call->interval, call->flags);
+    ok(fence->GetCompletedValue() < value, "Frame %u: fence completed at %I64u before the CPU signaled it\n", frame,
+       fence->GetCompletedValue());
+    hr = fence->Signal(value);
+    ok(hr == S_OK, "Frame %u: Signal %#lx\n", frame, hr);
+    if (!returned)
+        ok(WaitForSingleObject(thread, D3D12_TEST_BUDGET) == WAIT_OBJECT_0,
+           "Frame %u: Present never returned after the signal\n", frame);
+    CloseHandle(thread);
+    return returned;
+}
+
+static void TestGatedFrames(struct d3d12_test_context *context, IDXGISwapChain3 *chain, UINT interval, UINT flags,
+                            UINT frames)
+{
+    struct present_call call = { chain, interval, flags, E_FAIL };
+    ID3D12Fence *fence = NULL;
+    UINT index, frame;
     HRESULT hr;
 
     hr = context->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
@@ -42,43 +65,18 @@ static void TestPresentBeforeSignal(struct d3d12_test_context *context, IDXGISwa
     if (!fence)
         return;
 
-    index = chain->GetCurrentBackBufferIndex();
-    hr = context->queue->Wait(fence, 1);
-    ok(hr == S_OK, "Wait %#lx\n", hr);
-
-    thread = CreateThread(NULL, 0, PresentThread, &call, 0, NULL);
-    ok(thread != NULL, "CreateThread: %lu\n", GetLastError());
-    if (!thread)
+    for (frame = 1; frame <= frames; ++frame)
     {
-        fence->Signal(1);
-        d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_BUDGET);
-        fence->Release();
-        return;
+        index = chain->GetCurrentBackBufferIndex();
+        hr = context->queue->Wait(fence, frame);
+        ok(hr == S_OK, "Frame %u: Wait %#lx\n", frame, hr);
+        PresentBeforeSignal(&call, fence, frame, frame);
+        ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_BUDGET),
+           "Frame %u: the queue never drained\n", frame);
+        ok(call.hr == S_OK, "Frame %u: Present(%u, %#x) %#lx\n", frame, interval, flags, call.hr);
+        ok(chain->GetCurrentBackBufferIndex() == (index + 1) % 2, "Frame %u: back buffer %u, expected %u\n", frame,
+           chain->GetCurrentBackBufferIndex(), (index + 1) % 2);
     }
-    returned = WaitForSingleObject(thread, D3D12_TEST_BUDGET) == WAIT_OBJECT_0;
-    ok(returned, "Present(%u, 0) waited for a fence only the caller signals after it returns\n", interval);
-    ok(fence->GetCompletedValue() == 0, "Fence completed at %I64u before the CPU signaled it\n",
-       fence->GetCompletedValue());
-
-    hr = fence->Signal(1);
-    ok(hr == S_OK, "Signal %#lx\n", hr);
-    if (!returned)
-        ok(WaitForSingleObject(thread, D3D12_TEST_BUDGET) == WAIT_OBJECT_0,
-           "Present(%u, 0) never returned after the signal\n", interval);
-    CloseHandle(thread);
-    ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_BUDGET), "The queue never drained\n");
-
-    ok(call.hr == S_OK, "Present(%u, 0) %#lx\n", interval, call.hr);
-    ok(chain->GetCurrentBackBufferIndex() == (index + 1) % 2, "Back buffer %u after Present, expected %u\n",
-       chain->GetCurrentBackBufferIndex(), (index + 1) % 2);
-
-    call.hr = E_FAIL;
-    ok(d3d12_test_bounded("Present after the signal", PresentCall, &call, D3D12_TEST_BUDGET),
-       "Present after the signal did not return\n");
-    ok(call.hr == S_OK, "Present(%u, 0) after the signal %#lx\n", interval, call.hr);
-    ok(chain->GetCurrentBackBufferIndex() == index, "Back buffer %u after the second Present, expected %u\n",
-       chain->GetCurrentBackBufferIndex(), index);
-    ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_BUDGET), "The queue never drained\n");
     fence->Release();
 }
 
@@ -124,8 +122,10 @@ START_TEST(presentwait)
         }
         if (chain3)
         {
-            TestPresentBeforeSignal(&context, chain3, 0);
-            TestPresentBeforeSignal(&context, chain3, 1);
+            TestGatedFrames(&context, chain3, 0, 0, 4);
+            TestGatedFrames(&context, chain3, 1, 0, 4);
+            TestGatedFrames(&context, chain3, 0, DXGI_PRESENT_DO_NOT_WAIT, 4);
+            TestGatedFrames(&context, chain3, 1, DXGI_PRESENT_DO_NOT_WAIT, 4);
             chain3->Release();
         }
         if (chain)
