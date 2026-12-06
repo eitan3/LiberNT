@@ -9,47 +9,6 @@
 
 #include <windows.h>
 
-/*
- * The compositor keeps its software path as the always-available baseline.
- * The standalone blur uses an OpenGL ICD. Full-frame composition can also
- * use a native Direct3D 11 device on the output adapter. Each backend reports
- * failed imports and rendering operations to the caller; it never disguises
- * a CPU texture upload as shared GPU composition.
- */
-
-/*
- * Probes the adapter behind hdcScreen and brings up a rendering context.
- * Returns FALSE when no usable GPU is present, which is the normal result on
- * a software-only display stack and is not an error.
- */
-BOOL DwmGpuInitialize(HDC hdcScreen);
-
-/* Whether the hardware path is available for this session. */
-BOOL DwmGpuIsActive(void);
-
-/* Human-readable adapter description, or NULL when inactive. Never freed. */
-const char *DwmGpuRendererName(void);
-
-/*
- * Blurs Rect in place inside a Width x Height BGRA composition buffer, using
- * a separable Gaussian of the given radius. Returns FALSE if the hardware
- * path cannot service this request, leaving Composition untouched so the
- * caller can run the software blur instead.
- */
-BOOL DwmGpuBlurRect(ULONG *Composition, LONG Width, LONG Height,
-                    const RECT *Rect, ULONG Radius);
-
-void DwmGpuShutdown(void);
-
-/*
- * Full-frame composition on the GPU. Windows use shared allocation imports
- * where supported. The D3D backend uploads completed GDI dirty bounds from
- * section-backed windows; publication IDs preserve unchanged GPU textures.
- * Moving an unchanged window does not upload it.
- * Wallpaper has a separate cached upload. Blur and final presentation remain
- * on the GPU. Calls report failure to the compositor; runtime recovery policy
- * is owned by that caller.
- */
 struct _DWM_WIN;
 
 typedef enum _DWM_GPU_RESULT
@@ -70,8 +29,8 @@ BOOL DwmGpuComposeIsSoftware(void);
  * rectangles may be repaired separately. The first ChangedCount rectangles
  * change pixels; the rest, such as the pointer's, are only drawn again.
  * Buffer preservation follows the selected backend's actual swap contract. */
-BOOL DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPixels,
-                        BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount, ULONG ChangedCount);
+BOOL DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdrop,
+                        const RECT *Damage, ULONG DamageCount, ULONG ChangedCount);
 
 /* Describe the scene before Begin so damage can include blur dependencies. */
 void DwmGpuComposeScene(const struct _DWM_WIN *Windows, ULONG Count,
@@ -110,14 +69,22 @@ BOOL DwmGpuComposeNeedsSurfacePixels(const struct _DWM_WIN *Window);
  */
 BOOL DwmGpuComposeWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
                          LONG OriginX, LONG OriginY);
+BOOL DwmGpuComposeVisualTree(const struct _DWM_WIN *Window, BOOL Topmost,
+                             LONG OriginX, LONG OriginY);
 
 /* Blurs the frame behind Rect in place, on the GPU, with no readback. */
 BOOL DwmGpuComposeBlurRect(const RECT *Rect, ULONG Radius);
 
-/* Apply an explicit blur-behind region using a single GPU backdrop capture. */
+/* Captures any live lower-scene backdrop before drawing the window's shadow,
+ * then renders the window's backdrop and non-client chrome layers. */
+BOOL DwmGpuComposeCaptureBackdrop(const struct _DWM_WIN *Window,
+                                  const RECTL *Rectangles,
+                                  LONG OriginX, LONG OriginY, ULONG Radius);
 BOOL DwmGpuComposeBlurWindow(const struct _DWM_WIN *Window,
                              const RECTL *Rectangles,
-                             LONG OriginX, LONG OriginY, ULONG Radius, FLOAT Saturation);
+                             LONG OriginX, LONG OriginY, ULONG Radius);
+BOOL DwmGpuComposeWindowChrome(const struct _DWM_WIN *Window,
+                               LONG OriginX, LONG OriginY);
 
 typedef struct _DWM_GPU_SHADOW
 {

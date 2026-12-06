@@ -262,7 +262,7 @@ cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
                        "Build the Mesa Gallium OpenGL ICD from source" ON
                        "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
 unset(ENABLE_MESA_SOFTPIPE CACHE)
-if(MESA_GALLIUM_FROM_SOURCE AND NOT ARCH STREQUAL "i386")
+if(MESA_GALLIUM_FROM_SOURCE)
     set(ENABLE_MESA_LLVMPIPE ON CACHE BOOL
         "Package the LLVMpipe OpenGL and Lavapipe Vulkan software ICDs." FORCE)
     set(MESA_LLVMPIPE_FROM_SOURCE ON CACHE BOOL

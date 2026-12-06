@@ -296,7 +296,7 @@ HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc)
         desc->DedicatedVideoMemory = 0;
         desc->DedicatedSystemMemory = 0;
         lstrcpynW(desc->Description, L"Microsoft Basic Render Driver", ARRAY_SIZE(desc->Description));
-        desc->Flags = type.DisplaySupported ? 0 : DXGI_ADAPTER_FLAG3_SOFTWARE;
+        desc->Flags = DXGI_ADAPTER_FLAG3_SOFTWARE;
     }
     hr = S_OK;
 done:

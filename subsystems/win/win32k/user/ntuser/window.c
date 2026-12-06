@@ -4991,6 +4991,9 @@ DefSetText(PWND Wnd, PCWSTR WindowText)
           Wnd->strName.Buffer[0] = L'\0';
    }
 
+   if (Wnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP)
+      IntCompositionDamageWindowMetadata(Wnd);
+
    // FIXME: HAX! Windows does not do this in here!
    // In User32, these are called after: NotifyWinEvent EVENT_OBJECT_NAMECHANGE than
    // RepaintButton, StaticRepaint, NtUserCallHwndLock HWNDLOCK_ROUTINE_REDRAWFRAMEANDHOOK, etc.
@@ -5123,6 +5126,9 @@ NtUserDefSetText(HWND hWnd, PLARGE_STRING WindowText)
       if (Wnd->strName.Buffer != NULL)
           Wnd->strName.Buffer[0] = L'\0';
    }
+
+   if (Wnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP)
+      IntCompositionDamageWindowMetadata(Wnd);
 
    // FIXME: HAX! Windows does not do this in here!
    // In User32, these are called after: NotifyWinEvent EVENT_OBJECT_NAMECHANGE than

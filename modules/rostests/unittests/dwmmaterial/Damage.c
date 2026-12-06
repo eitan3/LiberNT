@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <libernt/dwmdamage.h>
 
-C_ASSERT(FIELD_OFFSET(DWM_FRAME_HEADER, DamageRects) == 116 && sizeof(DWM_FRAME_HEADER) == 244);
+C_ASSERT(FIELD_OFFSET(DWM_FRAME_HEADER, DamageRects) == 116 && sizeof(DWM_FRAME_HEADER) == 248);
 
 static void Add(DWM_DAMAGE_LIST *List, LONG Left, LONG Top, LONG Right, LONG Bottom)
 {

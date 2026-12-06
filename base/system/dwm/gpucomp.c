@@ -13,42 +13,6 @@
 #include "presenttrace.h"
 
 BOOL
-DwmGpuInitialize(HDC hdcScreen)
-{
-    UNREFERENCED_PARAMETER(hdcScreen);
-    return FALSE;
-}
-
-BOOL
-DwmGpuIsActive(void)
-{
-    return FALSE;
-}
-
-const char *
-DwmGpuRendererName(void)
-{
-    return DwmD3dRendererName();
-}
-
-BOOL
-DwmGpuBlurRect(ULONG *Composition, LONG Width, LONG Height,
-               const RECT *Rect, ULONG Radius)
-{
-    UNREFERENCED_PARAMETER(Composition);
-    UNREFERENCED_PARAMETER(Width);
-    UNREFERENCED_PARAMETER(Height);
-    UNREFERENCED_PARAMETER(Rect);
-    UNREFERENCED_PARAMETER(Radius);
-    return FALSE;
-}
-
-void
-DwmGpuShutdown(void)
-{
-}
-
-BOOL
 DwmGpuComposeInitialize(LONG Width, LONG Height)
 {
     return DwmD3dIsActive() || DwmD3dInitialize(Width, Height);
@@ -125,8 +89,8 @@ DwmGpuComposeNeedsSurfacePixels(const DWM_WIN *Window)
 }
 
 BOOL
-DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *MicaPixels,
-                   BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount, ULONG ChangedCount)
+DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdrop,
+                   const RECT *Damage, ULONG DamageCount, ULONG ChangedCount)
 {
     DPT_SCOPE Trace;
     BOOL Result;
@@ -134,8 +98,7 @@ DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels, const BYTE *
     if (!DwmD3dIsActive())
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_BEGIN);
-    Result = DwmD3dBegin(BackdropColor, BackdropPixels, MicaPixels, RefreshBackdrop, Damage, DamageCount,
-                         ChangedCount);
+    Result = DwmD3dBegin(BackdropColor, BackdropPixels, RefreshBackdrop, Damage, DamageCount, ChangedCount);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
 }
@@ -156,6 +119,15 @@ DwmGpuComposeWindow(const DWM_WIN *Window, const BYTE *Pixels,
 }
 
 BOOL
+DwmGpuComposeVisualTree(const DWM_WIN *Window, BOOL Topmost,
+                        LONG OriginX, LONG OriginY)
+{
+    if (!DwmD3dIsActive())
+        return FALSE;
+    return DwmD3dVisualTree(Window, Topmost, OriginX, OriginY);
+}
+
+BOOL
 DwmGpuComposeBlurRect(const RECT *Rect, ULONG Radius)
 {
     DPT_SCOPE Trace;
@@ -170,8 +142,8 @@ DwmGpuComposeBlurRect(const RECT *Rect, ULONG Radius)
 }
 
 BOOL
-DwmGpuComposeBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
-                        LONG OriginX, LONG OriginY, ULONG Radius, FLOAT Saturation)
+DwmGpuComposeCaptureBackdrop(const DWM_WIN *Window, const RECTL *Rectangles,
+                             LONG OriginX, LONG OriginY, ULONG Radius)
 {
     DPT_SCOPE Trace;
     BOOL Result;
@@ -179,7 +151,36 @@ DwmGpuComposeBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
     if (!DwmD3dIsActive())
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_BLUR);
-    Result = DwmD3dBlurWindow(Window, Rectangles, OriginX, OriginY, Radius, Saturation);
+    Result = DwmD3dCaptureBackdrop(Window, Rectangles, OriginX, OriginY, Radius);
+    DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
+    return Result;
+}
+
+BOOL
+DwmGpuComposeBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
+                        LONG OriginX, LONG OriginY, ULONG Radius)
+{
+    DPT_SCOPE Trace;
+    BOOL Result;
+
+    if (!DwmD3dIsActive())
+        return FALSE;
+    Trace = DptBegin(&g_DwmPresentTrace, DPT_BLUR);
+    Result = DwmD3dBlurWindow(Window, Rectangles, OriginX, OriginY, Radius);
+    DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
+    return Result;
+}
+
+BOOL
+DwmGpuComposeWindowChrome(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
+{
+    DPT_SCOPE Trace;
+    BOOL Result;
+
+    if (!DwmD3dIsActive())
+        return FALSE;
+    Trace = DptBegin(&g_DwmPresentTrace, DPT_WINDOW);
+    Result = DwmD3dWindowChrome(Window, OriginX, OriginY);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
 }
