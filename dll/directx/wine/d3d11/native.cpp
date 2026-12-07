@@ -3441,10 +3441,9 @@ static bool NativeUsageValid(D3D11_USAGE usage, UINT bind_flags, UINT cpu_access
 static UINT NativeDriverMiscFlags(UINT flags)
 {
     UINT value = flags & (D3D11_RESOURCE_MISC_GENERATE_MIPS | D3D11_RESOURCE_MISC_SHARED
-            | D3D11_RESOURCE_MISC_TEXTURECUBE | D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS
+            | D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS
             | D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS | D3D11_RESOURCE_MISC_BUFFER_STRUCTURED
-            | D3D11_RESOURCE_MISC_RESOURCE_CLAMP | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX
-            | D3D11_RESOURCE_MISC_GDI_COMPATIBLE);
+            | D3D11_RESOURCE_MISC_RESOURCE_CLAMP);
     if (flags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX) value |= D3D10_DDI_RESOURCE_MISC_SHARED;
     if (flags & D3D11_RESOURCE_MISC_RESTRICTED_CONTENT) value |= D3D11_1DDI_RESOURCE_MISC_RESTRICTED_CONTENT;
     if (flags & D3D11_RESOURCE_MISC_RESTRICT_SHARED_RESOURCE_DRIVER)
@@ -3486,6 +3485,8 @@ static HRESULT NativeRegisterSharedResource(NativeDevice *device, D3D10DDI_HRTRE
     return device->register_resource(device->runtime_device, runtime_handle.handle, flags, &data, sizeof(data));
 }
 
+static PFND3D11_1DDI_SETCONSTANTBUFFERS NativeRangedConstantBuffers(NativeDevice *device, UINT stage);
+
 HRESULT STDMETHODCALLTYPE NativeDevice::CreateBuffer(const D3D11_BUFFER_DESC *desc,
         const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out)
 {
@@ -3497,7 +3498,8 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateBuffer(const D3D11_BUFFER_DESC *de
     if ((desc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS)
             && !(desc->BindFlags & (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS))) return E_INVALIDARG;
     if ((desc->BindFlags & D3D11_BIND_CONSTANT_BUFFER) && (desc->BindFlags != D3D11_BIND_CONSTANT_BUFFER
-            || desc->ByteWidth % 16 || desc->ByteWidth > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16)) return E_INVALIDARG;
+            || desc->ByteWidth % 16 || (desc->ByteWidth > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16
+            && !NativeRangedConstantBuffers(this, 0)))) return E_INVALIDARG;
     if (desc->Usage == D3D11_USAGE_IMMUTABLE && !initial) return E_INVALIDARG;
     if (!NativeUsageValid(desc->Usage, desc->BindFlags, desc->CPUAccessFlags)) return E_INVALIDARG;
     if (desc->Usage == D3D11_USAGE_IMMUTABLE && desc->CPUAccessFlags) return E_INVALIDARG;

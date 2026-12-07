@@ -15,6 +15,7 @@ list(APPEND SOURCE
     FileSecurityOwner.c
     RedistributableFileOwner.c
     CreateProcessAsUserToken.c
+    CreateProcessWithLogon.c
     CreateProcessWithToken.c
     CreateProcessWithTokenChild.c
     CreateService.c
@@ -24,6 +25,7 @@ list(APPEND SOURCE
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
     LsaLookupPolicy.c
+    LsaPipeSecurity.c
     SechostExports.c
     WmiInstanceName.c
     ServiceDynamic.c
@@ -57,6 +59,7 @@ list(APPEND SOURCE
     RegCreateKeyBackupRestore.c
     RegCreateKeyEx.c
     RegCreateKeyTransacted.c
+    RegDisablePredefinedCache.c
     RegEnumKey.c
     RegEnumValueW.c
     RegFlushKey.c

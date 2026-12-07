@@ -47,6 +47,7 @@ extern void func_ProcessorFeatures(void);
 extern void func_PrefetchVirtualMemory(void);
 extern void func_ProcessAddressSpaceIsolation(void);
 extern void func_ConsoleAlias(void);
+extern void func_ConsoleAllocHandles(void);
 extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCommandHistory(void);
 extern void func_ConsoleCP(void);
@@ -193,6 +194,7 @@ extern void func_PixeloramaCompat(void);
 extern void func_ProcessAffinityUpdateMode(void);
 extern void func_ProcessPreferredUILanguages(void);
 extern void func_PseudoConsoleCtrlC(void);
+extern void func_PseudoConsoleNamedPipe(void);
 extern void func_PseudoConsoleVtInput(void);
 extern void func_PseudoConsoleVtOutput(void);
 extern void func_PssSnapshot(void);
@@ -245,6 +247,8 @@ extern void func_ThreadpoolPriority(void);
 extern void func_TlsFree(void);
 extern void func_ToolhelpSnapshot(void);
 extern void func_ProgramFilesShortName(void);
+extern void func_ThreadAbsolutePriority(void);
+extern void func_ProcessIdReuse(void);
 extern void func_ExitedClientId(void);
 extern void func_ExitedProcessImage(void);
 extern void func_ThreadKernelStack(void);
@@ -344,6 +348,7 @@ const struct test winetest_testlist[] =
     { "ProcessorFeatures",           func_ProcessorFeatures },
     { "PrefetchVirtualMemory",       func_PrefetchVirtualMemory },
     { "ProcessAddressSpaceIsolation", func_ProcessAddressSpaceIsolation },
+    { "ConsoleAllocHandles", func_ConsoleAllocHandles },
     { "ConsoleAlias", func_ConsoleAlias },
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
     { "ConsoleCharInput",            func_ConsoleCharInput },
@@ -493,6 +498,7 @@ const struct test winetest_testlist[] =
     { "ProcessAffinityUpdateMode",   func_ProcessAffinityUpdateMode },
     { "ProcessPreferredUILanguages", func_ProcessPreferredUILanguages },
     { "PseudoConsoleCtrlC",          func_PseudoConsoleCtrlC },
+    { "PseudoConsoleNamedPipe",      func_PseudoConsoleNamedPipe },
     { "PseudoConsoleVtInput",        func_PseudoConsoleVtInput },
     { "PseudoConsoleVtOutput",        func_PseudoConsoleVtOutput },
     { "PssSnapshot",                 func_PssSnapshot },
@@ -542,6 +548,8 @@ const struct test winetest_testlist[] =
     { "TlsFree",                     func_TlsFree },
     { "ToolhelpSnapshot",            func_ToolhelpSnapshot },
     { "ProgramFilesShortName",       func_ProgramFilesShortName },
+    { "ThreadAbsolutePriority",      func_ThreadAbsolutePriority },
+    { "ProcessIdReuse",              func_ProcessIdReuse },
     { "ExitedClientId",              func_ExitedClientId },
     { "ExitedProcessImage",          func_ExitedProcessImage },
     { "ThreadKernelStack",           func_ThreadKernelStack },

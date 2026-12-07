@@ -10,6 +10,7 @@ extern void func_CopySid(void);
 extern void func_FileSecurityOwner(void);
 extern void func_RedistributableFileOwner(void);
 extern void func_CreateProcessAsUserToken(void);
+extern void func_CreateProcessWithLogon(void);
 extern void func_CreateProcessWithToken(void);
 extern void func_CreateProcessWithTokenChild(void);
 extern void func_CreateService(void);
@@ -46,6 +47,7 @@ extern void func_QueryServiceConfig2(void);
 extern void func_RegCreateKeyBackupRestore(void);
 extern void func_RegCreateKeyEx(void);
 extern void func_RegCreateKeyTransacted(void);
+extern void func_RegDisablePredefinedCache(void);
 extern void func_RegEnumKey(void);
 extern void func_RegEnumValueW(void);
 extern void func_RegFlushKey(void);
@@ -71,6 +73,8 @@ extern void func_ServiceControlPipe(void);
 extern void func_ServiceCrash(void);
 extern void func_ServiceDisplay(void);
 extern void func_LsaLookupPolicy(void);
+extern void func_LsaPipeSecurity(void);
+extern void func_LsaPipeSecurityChild(void);
 extern void func_SechostExports(void);
 extern void func_WmiInstanceName(void);
 extern void func_ServiceEnv(void);
@@ -105,6 +109,7 @@ const struct test winetest_testlist[] =
     { "FileSecurityOwner", func_FileSecurityOwner },
     { "RedistributableFileOwner", func_RedistributableFileOwner },
     { "CreateProcessAsUserToken", func_CreateProcessAsUserToken },
+    { "CreateProcessWithLogon", func_CreateProcessWithLogon },
     { "CreateProcessWithToken", func_CreateProcessWithToken },
     { "CreateProcessWithTokenChild", func_CreateProcessWithTokenChild },
     { "CreateService", func_CreateService },
@@ -141,6 +146,7 @@ const struct test winetest_testlist[] =
     { "RegCreateKeyBackupRestore", func_RegCreateKeyBackupRestore },
     { "RegCreateKeyEx", func_RegCreateKeyEx },
     { "RegCreateKeyTransacted", func_RegCreateKeyTransacted },
+    { "RegDisablePredefinedCache", func_RegDisablePredefinedCache },
     { "RegEnumKey", func_RegEnumKey },
     { "RegEnumValueW", func_RegEnumValueW },
     { "RegFlushKey", func_RegFlushKey },
@@ -166,6 +172,8 @@ const struct test winetest_testlist[] =
     { "ServiceCrash", func_ServiceCrash },
     { "ServiceDisplay", func_ServiceDisplay },
     { "LsaLookupPolicy", func_LsaLookupPolicy },
+    { "LsaPipeSecurity", func_LsaPipeSecurity },
+    { "LsaPipeSecurityChild", func_LsaPipeSecurityChild },
     { "SechostExports", func_SechostExports },
     { "WmiInstanceName", func_WmiInstanceName },
     { "ServiceEnv", func_ServiceEnv },
