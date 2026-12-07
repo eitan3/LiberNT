@@ -10,6 +10,7 @@ add_subdirectory(example)
 add_subdirectory(fltmgr)
 add_subdirectory(hidparse)
 add_subdirectory(kernel32)
+add_subdirectory(ks)
 add_subdirectory(kmtwow64)
 add_subdirectory(ndis)
 add_subdirectory(ntfs)
@@ -799,6 +800,7 @@ list(APPEND KMTEST_SOURCE
     ntos_mm/NtUserPhysicalPages.c
     ntos_mm/NtProcessClone.c
     ndis/NdisSgDma_user.c
+    ks/KsPin_user.c
     ntos_po/BatteryClassNotify_user.c
     ntos_po/PoDisplayState_user.c
     ntos_po/PoHibernate_user.c
@@ -880,6 +882,7 @@ add_dependencies(kmtest_drivers
     mmmaplockedpagesspecifycache_drv
     ntcreatesection_drv
     batteryclassnotify_drv
+    kspin_drv
     poirp_drv
     tcpip_drv
     cccopyread_drv

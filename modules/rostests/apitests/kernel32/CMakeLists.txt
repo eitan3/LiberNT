@@ -49,6 +49,7 @@ list(APPEND SOURCE
     CheckElevationEnabled.c
     Arm64ThreadContext.c
     Arm64ThreadIdRegister.c
+    Arm64X86ProcessorFeatures.c
     ProcessorFeatures.c
     PrefetchVirtualMemory.c
     ProcessAddressSpaceIsolation.c
@@ -108,6 +109,7 @@ list(APPEND SOURCE
     FindFileNames.c
     FileInfoByHandleEx.c
     FileObjectId.c
+    FiberFloatSwitch.c
     FindFiles.c
     FindPackagesByPackageFamily.c
     FLS.c

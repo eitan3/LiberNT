@@ -52,6 +52,7 @@ list(APPEND SOURCE
     CrossThreadWindowPos.c
     DeferWindowPos.c
     DefFrameProc.c
+    DefWindowProcNull.c
     DeskWallpaper.c
     DestroyCursorIcon.c
     DestroyActiveWindow.c
@@ -174,6 +175,7 @@ list(APPEND SOURCE
     SetWindowPlacement.c
     SharedInputLanguage.c
     ShellHookDestroy.c
+    SizeMoveTrack.c
     ShellHookShowActive.c
     SetWindowPosOwnerTree.c
     SetWindowPosZOrder.c
