@@ -312,6 +312,28 @@ CheckBstr(BSTR Value, PCWSTR Expected, PCSTR What)
 }
 
 static VOID
+CheckMarkup(IHTMLElement *Element, BOOL Outer, PCWSTR Expected, PCSTR What)
+{
+    WCHAR Normalized[256];
+    BSTR Value = NULL;
+    SIZE_T Length = 0;
+    HRESULT hr;
+
+    hr = Outer ? Element->get_outerHTML(&Value) : Element->get_innerHTML(&Value);
+    ok(hr == S_OK && Value, "%s: hr = 0x%08lx\n", What, hr);
+    if (!Value)
+        return;
+    for (PCWSTR p = Value; *p && Length < _countof(Normalized) - 1; p++)
+    {
+        if (*p != L'"' && *p != L'\r' && *p != L'\n')
+            Normalized[Length++] = towlower(*p);
+    }
+    Normalized[Length] = UNICODE_NULL;
+    ok(!wcscmp(Normalized, Expected), "%s = %s, expected %s\n", What, wine_dbgstr_w(Value), wine_dbgstr_w(Expected));
+    SysFreeString(Value);
+}
+
+static VOID
 CheckDocument(IHTMLDocument2 *Document)
 {
     BSTR Value = NULL;
@@ -333,7 +355,10 @@ CheckDocument(IHTMLDocument2 *Document)
     hr = Document->get_body(&Body);
     ok(hr == S_OK && Body, "get_body: hr = 0x%08lx, Body = %p\n", hr, Body);
     if (Body)
+    {
+        CheckMarkup(Body, FALSE, L"<div id=x>ext=42</div><p>hello</p>", "body.innerHTML");
         Body->Release();
+    }
 
     IHTMLDocument3 *Document3 = NULL;
     hr = Document->QueryInterface(IID_IHTMLDocument3, (void **)&Document3);
@@ -352,6 +377,7 @@ CheckDocument(IHTMLDocument2 *Document)
             CheckBstr(Value, L"ext=42", "x.innerHTML after onload");
             SysFreeString(Value);
             Value = NULL;
+            CheckMarkup(Element, TRUE, L"<div id=x>ext=42</div>", "x.outerHTML");
             Element->Release();
         }
         Document3->Release();

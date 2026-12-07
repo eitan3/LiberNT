@@ -514,7 +514,9 @@
             submitForm(form, act);
     };
 
-    const find = id => document.querySelector('[data-lntid="' + id + '"]');
+    const lntIds = new WeakMap();
+    let rendered = new Map();
+    const find = id => rendered.get(String(id)) || null;
     const sync = fields => {
         for (const f of fields || []) {
             const el = find(f.id);
@@ -551,22 +553,29 @@
 
     let nextId = 1;
     g.__lntSerialize = () => {
-        for (const el of document.querySelectorAll("[data-lnt-target]"))
-            el.removeAttribute("data-lnt-target");
         let fragment = "";
         try { fragment = pageUrl.hash.length > 1 ? decodeURIComponent(pageUrl.hash.slice(1)) : ""; } catch (e) {}
         const target = fragment && (document.getElementById(fragment) ||
                                     [...document.querySelectorAll("a[name]")].find(a => a.getAttribute("name") === fragment));
         if (target)
             target.setAttribute("data-lnt-target", "");
-        for (const el of document.querySelectorAll("*")) {
-            if (!el.hasAttribute("data-lntid")) el.setAttribute("data-lntid", String(nextId++));
+        const elements = [...document.querySelectorAll("*")];
+        rendered = new Map();
+        for (const el of elements) {
+            if (!lntIds.has(el)) lntIds.set(el, String(nextId++));
+            rendered.set(lntIds.get(el), el);
+            el.setAttribute("data-lntid", lntIds.get(el));
             if (el.localName === "input") {
                 const type = (el.getAttribute("type") || "text").toLowerCase();
                 if (type === "checkbox" || type === "radio") { if (el.checked) el.setAttribute("checked", ""); else el.removeAttribute("checked"); }
                 else if (el.value !== undefined && el.getAttribute("value") !== el.value) el.setAttribute("value", el.value);
             }
         }
-        return "<!DOCTYPE html>" + document.documentElement.outerHTML;
+        const html = "<!DOCTYPE html>" + document.documentElement.outerHTML;
+        for (const el of elements)
+            el.removeAttribute("data-lntid");
+        if (target)
+            target.removeAttribute("data-lnt-target");
+        return html;
     };
 })();
