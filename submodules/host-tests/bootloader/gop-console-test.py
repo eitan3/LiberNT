@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # PROJECT:     LiberNT host-native tests
-# LICENSE:     See COPYING in the top-level directory
+# LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
 # PURPOSE:     The loader draws on the GOP of the firmware's console output device
 # COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
 import argparse
