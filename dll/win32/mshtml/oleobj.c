@@ -3791,10 +3791,37 @@ static HRESULT create_document_object(BOOL is_mhtml, IUnknown *outer, REFIID rii
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT create_lntweb_document(REFIID riid, void **ppv)
+{
+    HRESULT (WINAPI *create)(REFIID, void**);
+    HMODULE module;
+
+    module = LoadLibraryW(L"lntweb.dll");
+    create = module ? (void*)GetProcAddress(module, "LntWebCreateDocument") : NULL;
+    if(!create) {
+        if(module)
+            FreeLibrary(module);
+        return CLASS_E_CLASSNOTAVAILABLE;
+    }
+    return create(riid, ppv);
+}
+#endif
+
 HRESULT HTMLDocument_Create(IUnknown *outer, REFIID riid, void **ppv)
 {
+#ifdef __REACTOS__
+    HRESULT hres;
+
+    TRACE("(%p %s %p)\n", outer, debugstr_mshtml_guid(riid), ppv);
+    hres = create_document_object(FALSE, outer, riid, ppv);
+    if(hres == CLASS_E_CLASSNOTAVAILABLE && !outer)
+        hres = create_lntweb_document(riid, ppv);
+    return hres;
+#else
     TRACE("(%p %s %p)\n", outer, debugstr_mshtml_guid(riid), ppv);
     return create_document_object(FALSE, outer, riid, ppv);
+#endif
 }
 
 HRESULT MHTMLDocument_Create(IUnknown *outer, REFIID riid, void **ppv)
