@@ -12,12 +12,14 @@ extern void func_hal_resource(void);
 extern void func_hazards(void);
 extern void func_indirect_rules(void);
 extern void func_map_default(void);
+extern void func_multithread(void);
 extern void func_null_output(void);
 extern void func_null_swapchain_desc(void);
 extern void func_om_uavs(void);
 extern void func_optional_get(void);
 extern void func_query_rules(void);
 extern void func_shader_cache(void);
+extern void func_shared_flags(void);
 extern void func_so_rules(void);
 extern void func_state_rules(void);
 extern void func_stencil_ref(void);
@@ -49,12 +51,14 @@ const struct test winetest_testlist[] =
     { "hazards", func_hazards },
     { "indirect_rules", func_indirect_rules },
     { "map_default", func_map_default },
+    { "multithread", func_multithread },
     { "null_output", func_null_output },
     { "null_swapchain_desc", func_null_swapchain_desc },
     { "om_uavs", func_om_uavs },
     { "optional_get", func_optional_get },
     { "query_rules", func_query_rules },
     { "shader_cache", func_shader_cache },
+    { "shared_flags", func_shared_flags },
     { "so_rules", func_so_rules },
     { "state_rules", func_state_rules },
     { "stencil_ref", func_stencil_ref },

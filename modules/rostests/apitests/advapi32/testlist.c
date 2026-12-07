@@ -10,6 +10,7 @@ extern void func_CopySid(void);
 extern void func_FileSecurityOwner(void);
 extern void func_RedistributableFileOwner(void);
 extern void func_CreateProcessAsUserToken(void);
+extern void func_CreateProcessWithLogon(void);
 extern void func_CreateProcessWithToken(void);
 extern void func_CreateProcessWithTokenChild(void);
 extern void func_CreateService(void);
@@ -71,6 +72,8 @@ extern void func_ServiceControlPipe(void);
 extern void func_ServiceCrash(void);
 extern void func_ServiceDisplay(void);
 extern void func_LsaLookupPolicy(void);
+extern void func_LsaPipeSecurity(void);
+extern void func_LsaPipeSecurityChild(void);
 extern void func_SechostExports(void);
 extern void func_WmiInstanceName(void);
 extern void func_ServiceEnv(void);
@@ -105,6 +108,7 @@ const struct test winetest_testlist[] =
     { "FileSecurityOwner", func_FileSecurityOwner },
     { "RedistributableFileOwner", func_RedistributableFileOwner },
     { "CreateProcessAsUserToken", func_CreateProcessAsUserToken },
+    { "CreateProcessWithLogon", func_CreateProcessWithLogon },
     { "CreateProcessWithToken", func_CreateProcessWithToken },
     { "CreateProcessWithTokenChild", func_CreateProcessWithTokenChild },
     { "CreateService", func_CreateService },
@@ -166,6 +170,8 @@ const struct test winetest_testlist[] =
     { "ServiceCrash", func_ServiceCrash },
     { "ServiceDisplay", func_ServiceDisplay },
     { "LsaLookupPolicy", func_LsaLookupPolicy },
+    { "LsaPipeSecurity", func_LsaPipeSecurity },
+    { "LsaPipeSecurityChild", func_LsaPipeSecurityChild },
     { "SechostExports", func_SechostExports },
     { "WmiInstanceName", func_WmiInstanceName },
     { "ServiceEnv", func_ServiceEnv },
