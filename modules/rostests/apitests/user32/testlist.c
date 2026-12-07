@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_LayeredHitTest(void);
 extern void func_LayeredWindowAlpha(void);
 extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
@@ -14,6 +15,7 @@ extern void func_AnimatedCursor(void);
 extern void func_AttachThreadInput(void);
 extern void func_BoolReturnValues(void);
 extern void func_CalculatePopupWindowPosition(void);
+extern void func_CharLowerUpper(void);
 extern void func_CallbackNesting(void);
 extern void func_ChangeDisplaySettingsReset(void);
 extern void func_CaptionMetrics(void);
@@ -172,6 +174,7 @@ extern void func_SetScrollInfo(void);
 extern void func_SetScrollRange(void);
 extern void func_SetWindowPlacement(void);
 extern void func_SharedInputLanguage(void);
+extern void func_ShellHookDestroy(void);
 extern void func_ShellHookShowActive(void);
 extern void func_SetWindowPosOwnerTree(void);
 extern void func_SetWindowPosZOrder(void);
@@ -205,6 +208,7 @@ extern void func_wsprintfApi(void);
 
 const struct test winetest_testlist[] =
 {
+    { "LayeredHitTest", func_LayeredHitTest },
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },
     { "CallWndProcHookThread", func_CallWndProcHookThread },
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
@@ -217,6 +221,7 @@ const struct test winetest_testlist[] =
     { "AttachThreadInput", func_AttachThreadInput },
     { "BoolReturnValues", func_BoolReturnValues },
     { "CalculatePopupWindowPosition", func_CalculatePopupWindowPosition },
+    { "CharLowerUpper", func_CharLowerUpper },
     { "CallbackNesting", func_CallbackNesting },
     { "ChangeDisplaySettingsReset", func_ChangeDisplaySettingsReset },
     { "CaptionMetrics", func_CaptionMetrics },
@@ -375,6 +380,7 @@ const struct test winetest_testlist[] =
     { "SetScrollRange", func_SetScrollRange },
     { "SetWindowPlacement", func_SetWindowPlacement },
     { "SharedInputLanguage", func_SharedInputLanguage },
+    { "ShellHookDestroy", func_ShellHookDestroy },
     { "ShellHookShowActive", func_ShellHookShowActive },
     { "SetWindowPosOwnerTree", func_SetWindowPosOwnerTree },
     { "SetWindowPosZOrder", func_SetWindowPosZOrder },
