@@ -147,3 +147,6 @@ ExternalProject_Add(ffmpeg
 # A feed update to another release reconfigures and rebuilds it.
 ExternalProject_Add_StepDependencies(ffmpeg configure "${FFMPEG_SOURCE_DIR}/RELEASE" ffmpeg_sdk_libs)
 
+foreach(_ffmpeg_dll IN LISTS FFMPEG_DLLS)
+    set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_FILES "${FFMPEG_ROOT}/bin/${_ffmpeg_dll}.dll")
+endforeach()
