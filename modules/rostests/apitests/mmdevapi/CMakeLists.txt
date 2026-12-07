@@ -38,6 +38,7 @@ add_executable(mmdevapi_apitest
     notifylock.c
     renderendpoint.c
     renderstream.c
+    micprivacy.c
     sandboxaudio.c
     sessionapi.c
     sessioncrossproc.c

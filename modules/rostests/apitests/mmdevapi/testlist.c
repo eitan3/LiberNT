@@ -22,6 +22,7 @@ extern void func_notifylock(void);
 extern void func_oemformat(void);
 extern void func_renderendpoint(void);
 extern void func_renderstream(void);
+extern void func_micprivacy(void);
 extern void func_sandboxaudio(void);
 extern void func_sandboxvolume(void);
 extern void func_sessionapi(void);
@@ -51,6 +52,7 @@ const struct test winetest_testlist[] =
     { "oemformat", func_oemformat },
     { "renderendpoint", func_renderendpoint },
     { "renderstream", func_renderstream },
+    { "micprivacy", func_micprivacy },
     { "sandboxaudio", func_sandboxaudio },
     { "sandboxvolume", func_sandboxvolume },
     { "sessionapi", func_sessionapi },
