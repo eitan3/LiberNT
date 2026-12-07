@@ -14,7 +14,7 @@
 #include <mshtml.h>
 #include <mshtmhst.h>
 #include <urlmon.h>
-#include <cmath>
+#include <cfloat>
 #include <cstdio>
 
 #include "stubs.h"
@@ -74,9 +74,9 @@ NumberLiteral(double Value)
 {
     char Text[32];
 
-    if (std::isnan(Value))
+    if (Value != Value)
         return "NaN";
-    if (std::isinf(Value))
+    if (Value > DBL_MAX || Value < -DBL_MAX)
         return Value < 0 ? "-Infinity" : "Infinity";
     snprintf(Text, sizeof(Text), "%.17g", Value);
     return Text;
@@ -1695,8 +1695,8 @@ Document::ToVariant(const ScriptValue &Value, VARIANT *Result)
             V_BOOL(Result) = Value.Boolean ? VARIANT_TRUE : VARIANT_FALSE;
             break;
         case ScriptValue::Kind::Number:
-            if (Value.Number == std::floor(Value.Number) && Value.Number >= -2147483648.0 &&
-                Value.Number <= 2147483647.0)
+            if (Value.Number >= -2147483648.0 && Value.Number <= 2147483647.0 &&
+                Value.Number == (double)(LONG)Value.Number)
             {
                 V_VT(Result) = VT_I4;
                 V_I4(Result) = (LONG)Value.Number;
