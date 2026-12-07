@@ -919,6 +919,7 @@ void dxgi_factory_unlock(const struct dxgi_factory *factory)
 static HRESULT dxgi_factory_init(struct dxgi_factory *factory, BOOL extended)
 {
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+    factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
     factory->refcount = 1;
     dxgi_private_store_init(&factory->private_store);
     factory->extended = extended;
@@ -937,6 +938,7 @@ static HRESULT dxgi_factory_create_warp_adapter(unsigned int flags, REFIID iid, 
         return E_OUTOFMEMORY;
 
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+    factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
     factory->refcount = 1;
     dxgi_private_store_init(&factory->private_store);
     factory->extended = TRUE;
