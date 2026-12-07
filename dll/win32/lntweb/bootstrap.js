@@ -16,6 +16,18 @@
         console[name] = () => {};
     g.console = console;
 
+    g.external = new Proxy({}, {
+        get: (target, name) => typeof name === "string" && name !== "then" ? (...args) => N.external(name, ...args) : undefined,
+    });
+    const refs = new Map();
+    const refIds = new WeakMap();
+    let nextRef = 1;
+    g.__lntRef = object => {
+        if (!refIds.has(object)) { refIds.set(object, nextRef); refs.set(nextRef++, object); }
+        return refIds.get(object);
+    };
+    g.__lntDeref = id => refs.get(id);
+
     if (!g.Intl) {
         g.Intl = {
             NumberFormat: class { constructor(l, o = {}) { this.max = o.maximumFractionDigits ?? 3; } format(n) { return String(+Number(n).toFixed(this.max)); } resolvedOptions() { return { locale: "en-US" }; } },
@@ -530,8 +542,10 @@
     };
     g.__lntReady = () => {
         try { Object.defineProperty(document, "readyState", { configurable: true, writable: true, value: "interactive" }); } catch (e) {}
+        N.state("interactive");
         fire(document, "DOMContentLoaded");
         try { Object.defineProperty(document, "readyState", { configurable: true, writable: true, value: "complete" }); } catch (e) {}
+        N.state("complete");
         try { fireWindow("load"); } catch (e) { N.report("load: " + e); }
     };
 

@@ -56,6 +56,7 @@ struct View
     std::vector<std::vector<std::string>> OptionValues;
     std::shared_ptr<Resources> Cache;
     std::shared_ptr<Script> Engine;
+    ViewSink *Sink = nullptr;
     std::map<std::string, std::deque<std::string>> Sent;
     std::string FocusText;
     std::string HoverUrl;
@@ -842,6 +843,16 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             return 0;
         }
 
+        case WM_LNTWEB_EXTERNAL:
+            if (Self && Self->Sink && (LONG)WParam == Self->Sequence)
+                Self->Sink->External(*(ExternalCall *)LParam);
+            return 0;
+
+        case WM_LNTWEB_STATE:
+            if (Self && Self->Sink && (LONG)WParam == Self->Sequence)
+                Self->Sink->StateChanged(*(const std::string *)LParam);
+            return 0;
+
         case WM_LNTWEB_SUBMIT:
         {
             size_t Index = (size_t)WParam - LNTWEB_CONTROL_ID;
@@ -1076,13 +1087,33 @@ HasScripts(const std::string &Html)
            }) != Html.end();
 }
 
-extern "C" BOOL WINAPI
-LntWebLoad(HWND Window, PCSTR Html, SIZE_T Length, PCSTR Url)
+namespace lntweb
+{
+
+void
+SetViewSink(HWND Window, ViewSink *Sink)
+{
+    View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
+
+    if (Self)
+        Self->Sink = Sink;
+}
+
+std::shared_ptr<Script>
+ViewScript(HWND Window)
+{
+    View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
+
+    return Self ? Self->Engine : nullptr;
+}
+
+BOOL
+LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scripted)
 {
     View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
     RECT Client;
 
-    if (!Self || !Html || !Url)
+    if (!Self)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -1092,10 +1123,10 @@ LntWebLoad(HWND Window, PCSTR Html, SIZE_T Length, PCSTR Url)
     Self->Engine.reset();
     LONG Sequence = InterlockedIncrement(&Self->Sequence);
     int Width = std::max<int>(Client.right - GetSystemMetrics(SM_CXVSCROLL), 1), Height = std::max<int>(Client.bottom, 1);
-    std::string Page(Html, Length);
+    std::string Page = Html;
     Self->Cache = std::make_shared<Resources>(Self->Host);
 
-    if (HasScripts(Page))
+    if (Scripted || HasScripts(Page))
     {
         Self->Engine = StartScript(Window, Sequence, Self->Host, Self->Cache, Page, Url, Width, Height, Self->Dpi);
         if (Self->Engine)
@@ -1129,4 +1160,17 @@ LntWebLoad(HWND Window, PCSTR Html, SIZE_T Length, PCSTR Url)
     }
     CloseHandle(Thread);
     return TRUE;
+}
+
+}
+
+extern "C" BOOL WINAPI
+LntWebLoad(HWND Window, PCSTR Html, SIZE_T Length, PCSTR Url)
+{
+    if (!Html || !Url)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return LoadView(Window, std::string(Html, Length), Url, false);
 }

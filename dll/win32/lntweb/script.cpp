@@ -29,6 +29,8 @@ public:
     {
         if (Wake)
             CloseHandle(Wake);
+        if (Exited)
+            CloseHandle(Exited);
     }
 
     void Run();
@@ -44,6 +46,7 @@ public:
     volatile LONG Height = 1;
     volatile LONG Stopping = 0;
     HANDLE Wake = nullptr;
+    HANDLE Exited = nullptr;
     SRWLOCK Lock = SRWLOCK_INIT;
     std::deque<ScriptTask> Tasks;
 
@@ -61,9 +64,14 @@ private:
     JSValue CallGlobal(const char *Name, int Count, JSValueConst *Arguments);
     void DrainJobs();
     void Dispatch(const ScriptTask &Task);
+    void Evaluate(EvalRequest &Request);
     void FireTimers();
     void Render(bool First);
     void Post(const std::string &Html, bool Scripted, bool Rerender);
+
+public:
+    ScriptValue ToValue(JSValueConst Value);
+    JSValue FromValue(const ScriptValue &Value);
 };
 
 static std::string
@@ -264,6 +272,111 @@ NativeFetch(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments
     return Fetched ? JS_NewStringLen(Context, Data.data(), Data.size()) : JS_NULL;
 }
 
+ScriptValue
+Script::ToValue(JSValueConst Value)
+{
+    ScriptValue Result;
+
+    if (JS_IsNull(Value))
+    {
+        Result.Type = ScriptValue::Kind::Null;
+    }
+    else if (JS_IsBool(Value))
+    {
+        Result.Type = ScriptValue::Kind::Boolean;
+        Result.Boolean = JS_ToBool(Context, Value) > 0;
+    }
+    else if (JS_IsNumber(Value))
+    {
+        Result.Type = ScriptValue::Kind::Number;
+        JS_ToFloat64(Context, &Result.Number, Value);
+    }
+    else if (JS_IsString(Value))
+    {
+        Result.Type = ScriptValue::Kind::String;
+        Result.Text = ToString(Context, Value);
+    }
+    else if (JS_IsObject(Value))
+    {
+        JSValue Argument = JS_DupValue(Context, Value);
+        JSValue Handle = CallGlobal("__lntRef", 1, &Argument);
+        JS_FreeValue(Context, Argument);
+        if (JS_IsNumber(Handle))
+        {
+            Result.Type = ScriptValue::Kind::Object;
+            JS_ToFloat64(Context, &Result.Number, Handle);
+        }
+        JS_FreeValue(Context, Handle);
+    }
+    else if (!JS_IsUndefined(Value))
+    {
+        Result.Type = ScriptValue::Kind::String;
+        Result.Text = ToString(Context, Value);
+    }
+    return Result;
+}
+
+JSValue
+Script::FromValue(const ScriptValue &Value)
+{
+    switch (Value.Type)
+    {
+        case ScriptValue::Kind::Null:
+            return JS_NULL;
+        case ScriptValue::Kind::Boolean:
+            return JS_NewBool(Context, Value.Boolean);
+        case ScriptValue::Kind::Number:
+            return JS_NewNumber(Context, Value.Number);
+        case ScriptValue::Kind::String:
+            return JS_NewStringLen(Context, Value.Text.data(), Value.Text.size());
+        case ScriptValue::Kind::Object:
+        {
+            JSValue Handle = JS_NewNumber(Context, Value.Number);
+            JSValue Result = CallGlobal("__lntDeref", 1, &Handle);
+            JS_FreeValue(Context, Handle);
+            return Result;
+        }
+        case ScriptValue::Kind::Error:
+            return JS_ThrowTypeError(Context, "%s", Value.Text.c_str());
+        default:
+            return JS_UNDEFINED;
+    }
+}
+
+static JSValue
+NativeExternal(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    ExternalCall Call;
+
+    if (Count < 1)
+        return JS_UNDEFINED;
+    Call.Name = ToString(Context, Arguments[0]);
+    for (int Index = 1; Index < Count; Index++)
+        Call.Arguments.push_back(Self->ToValue(Arguments[Index]));
+    Call.Result.Type = ScriptValue::Kind::Error;
+    Call.Result.Text = "window.external is not available";
+    if (!Self->Stopping)
+        SendMessageW(Self->View, WM_LNTWEB_EXTERNAL, (WPARAM)Self->Sequence, (LPARAM)&Call);
+    Restart(Self);
+    return Self->FromValue(Call.Result);
+}
+
+static void
+NotifyState(Script *Self, const std::string &State)
+{
+    if (!Self->Stopping)
+        SendMessageW(Self->View, WM_LNTWEB_STATE, (WPARAM)Self->Sequence, (LPARAM)&State);
+}
+
+static JSValue
+NativeState(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    if (Count >= 1)
+        NotifyState(Owner(Context), ToString(Context, Arguments[0]));
+    return JS_UNDEFINED;
+}
+
 static JSValue
 NativeEvalScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
@@ -288,7 +401,7 @@ Script::Install()
     } Functions[] = {
         { "report", NativeReport, 1 },     { "setTimer", NativeSetTimer, 2 },  { "clearTimer", NativeClearTimer, 1 },
         { "navigate", NativeNavigate, 4 }, { "request", NativeRequest, 4 },    { "fetch", NativeFetch, 1 },
-        { "evalScript", NativeEvalScript, 2 },
+        { "evalScript", NativeEvalScript, 2 }, { "external", NativeExternal, 1 },  { "state", NativeState, 1 },
     };
     WCHAR Locale[LOCALE_NAME_MAX_LENGTH];
     std::string Language = "en-US";
@@ -388,6 +501,26 @@ Script::Dispatch(const ScriptTask &Task)
 }
 
 void
+Script::Evaluate(EvalRequest &Request)
+{
+    JSValue Result = JS_Eval(Context, Request.Code.c_str(), Request.Code.size(), "<host>", JS_EVAL_TYPE_GLOBAL);
+
+    if (JS_IsException(Result))
+    {
+        JSValue Error = JS_GetException(Context);
+        Request.Result.Type = ScriptValue::Kind::Error;
+        Request.Result.Text = ToString(Context, Error);
+        JS_FreeValue(Context, Error);
+    }
+    else
+    {
+        Request.Result = ToValue(Result);
+        JS_FreeValue(Context, Result);
+    }
+    Dirty = true;
+}
+
+void
 Script::FireTimers()
 {
     ULONGLONG Now = GetTickCount64();
@@ -480,6 +613,8 @@ Script::Run()
     if (!Loaded)
     {
         Post(Html, false, false);
+        NotifyState(this, "interactive");
+        NotifyState(this, "complete");
     }
     else
     {
@@ -516,6 +651,13 @@ Script::Run()
         {
             if (Stopping)
                 break;
+            if (Task.Event == ScriptEvent::Eval)
+            {
+                Evaluate(*Task.Request);
+                DrainJobs();
+                SetEvent(Task.Request->Done);
+                continue;
+            }
             Dispatch(Task);
             DrainJobs();
         }
@@ -548,6 +690,7 @@ ScriptThread(LPVOID Parameter)
         catch (...)
         {
         }
+        SetEvent(Engine->Exited);
         Engine.reset();
         if (SUCCEEDED(Com))
             CoUninitialize();
@@ -573,7 +716,8 @@ StartScript(HWND View, LONG Sequence, const LNTWEB_HOST &Host, const std::shared
     Engine->Height = Height;
     Engine->Dpi = Dpi;
     Engine->Wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!Engine->Wake ||
+    Engine->Exited = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!Engine->Wake || !Engine->Exited ||
         !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)(void *)ScriptThread, &Pinned))
     {
         return nullptr;
@@ -617,6 +761,44 @@ StopScript(const std::shared_ptr<Script> &Engine)
         return;
     InterlockedExchange(&Engine->Stopping, 1);
     SetEvent(Engine->Wake);
+}
+
+bool
+EvaluateScript(const std::shared_ptr<Script> &Engine, const std::string &Code, ScriptValue &Result)
+{
+    std::shared_ptr<EvalRequest> Request;
+    HANDLE Events[2];
+    ScriptTask Task;
+
+    if (!Engine || Engine->Stopping)
+        return false;
+    Request = std::make_shared<EvalRequest>();
+    Request->Code = Code;
+    Request->Done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!Request->Done)
+        return false;
+    Events[0] = Request->Done;
+    Events[1] = Engine->Exited;
+    Task.Event = ScriptEvent::Eval;
+    Task.Request = Request;
+    PostScriptTask(Engine, std::move(Task));
+
+    for (;;)
+    {
+        DWORD Wait = MsgWaitForMultipleObjectsEx(2, Events, INFINITE, QS_SENDMESSAGE, 0);
+        MSG Message;
+
+        if (Wait != WAIT_OBJECT_0 + 2)
+            break;
+        PeekMessageW(&Message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
+    bool Completed = WaitForSingleObject(Request->Done, 0) == WAIT_OBJECT_0;
+    CloseHandle(Request->Done);
+    Request->Done = nullptr;
+    if (!Completed)
+        return false;
+    Result = Request->Result;
+    return true;
 }
 
 }

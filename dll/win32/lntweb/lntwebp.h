@@ -202,7 +202,48 @@ enum class ScriptEvent
     Click,
     Input,
     Change,
-    Submit
+    Submit,
+    Eval
+};
+
+struct ScriptValue
+{
+    enum class Kind
+    {
+        Undefined,
+        Null,
+        Boolean,
+        Number,
+        String,
+        Object,
+        Error
+    };
+
+    Kind Type = Kind::Undefined;
+    bool Boolean = false;
+    double Number = 0;
+    std::string Text;
+};
+
+struct EvalRequest
+{
+    std::string Code;
+    ScriptValue Result;
+    HANDLE Done = nullptr;
+};
+
+struct ExternalCall
+{
+    std::string Name;
+    std::vector<ScriptValue> Arguments;
+    ScriptValue Result;
+};
+
+class ViewSink
+{
+public:
+    virtual void External(ExternalCall &Call) = 0;
+    virtual void StateChanged(const std::string &State) = 0;
 };
 
 struct ScriptTask
@@ -210,6 +251,7 @@ struct ScriptTask
     ScriptEvent Event;
     std::string Id;
     std::vector<FieldValue> Fields;
+    std::shared_ptr<EvalRequest> Request;
 };
 
 class Script;
@@ -222,6 +264,10 @@ std::shared_ptr<Script> StartScript(HWND View, LONG Sequence, const LNTWEB_HOST 
 void PostScriptTask(const std::shared_ptr<Script> &Engine, ScriptTask &&Task);
 void ResizeScript(const std::shared_ptr<Script> &Engine, int Width, int Height);
 void StopScript(const std::shared_ptr<Script> &Engine);
+bool EvaluateScript(const std::shared_ptr<Script> &Engine, const std::string &Code, ScriptValue &Result);
+BOOL LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scripted);
+void SetViewSink(HWND Window, ViewSink *Sink);
+std::shared_ptr<Script> ViewScript(HWND Window);
 
 struct NavigateRequest
 {
@@ -235,6 +281,8 @@ struct NavigateRequest
 #define WM_LNTWEB_READY (WM_APP + 0x100)
 #define WM_LNTWEB_SUBMIT (WM_APP + 0x101)
 #define WM_LNTWEB_NAVIGATE (WM_APP + 0x102)
+#define WM_LNTWEB_EXTERNAL (WM_APP + 0x103)
+#define WM_LNTWEB_STATE (WM_APP + 0x104)
 
 extern HINSTANCE Module;
 
