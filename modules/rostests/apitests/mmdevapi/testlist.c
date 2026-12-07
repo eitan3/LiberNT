@@ -17,10 +17,10 @@ extern void func_devicetopology(void);
 extern void func_endpointdriver(void);
 extern void func_endpointvolume(void);
 extern void func_exclusivestream(void);
-extern void func_micprivacy(void);
 extern void func_notifylock(void);
 extern void func_renderendpoint(void);
 extern void func_renderstream(void);
+extern void func_micprivacy(void);
 extern void func_sandboxaudio(void);
 extern void func_sessionapi(void);
 extern void func_sessioncrossproc(void);
@@ -41,10 +41,10 @@ const struct test winetest_testlist[] =
     { "endpointdriver", func_endpointdriver },
     { "endpointvolume", func_endpointvolume },
     { "exclusivestream", func_exclusivestream },
-    { "micprivacy", func_micprivacy },
     { "notifylock", func_notifylock },
     { "renderendpoint", func_renderendpoint },
     { "renderstream", func_renderstream },
+    { "micprivacy", func_micprivacy },
     { "sandboxaudio", func_sandboxaudio },
     { "sessionapi", func_sessionapi },
     { "sessioncrossproc", func_sessioncrossproc },
