@@ -374,7 +374,9 @@
                 if (!/^on[a-z]+$/.test(attr.name))
                     continue;
                 const code = attr.value;
-                el.addEventListener(attr.name.slice(2), function (event) {
+                const forWindow = (el.localName === "body" || el.localName === "frameset") &&
+                                  /^on(load|unload|beforeunload|hashchange|popstate|resize)$/.test(attr.name);
+                (forWindow ? g : el).addEventListener(attr.name.slice(2), function (event) {
                     let result;
                     try { result = new Function("event", code).call(this, event); }
                     catch (e) { N.report(attr.name + ": " + e); }
