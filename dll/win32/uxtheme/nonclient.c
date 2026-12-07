@@ -993,7 +993,9 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
     if (pcontext->DarkMode)
         ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
                                     &pwndData->rcCaptionButtons[buttonId],
-                                    ThemeDarkCaptionColor(pcontext->Active), !ThemeIsLiber(), ThemeCaptionDpi(pcontext));
+                                    ThemeDarkCaptionColor(pcontext->Active ||
+                                                          UXTHEME_HasStableDarkFrame(pcontext->hWnd)),
+                                    !ThemeIsLiber(), ThemeCaptionDpi(pcontext));
     else if (ThemeIsLiber() && !(pcontext->wi.dwExStyle & WS_EX_TOOLWINDOW))
         ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
                                     &pwndData->rcCaptionButtons[buttonId],
@@ -1319,6 +1321,7 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
     RECT rcPart, rcContent;
     int iPart, iState;
     HICON hIcon;
+    BOOL frameActive = pcontext->Active || UXTHEME_HasStableDarkFrame(pcontext->hWnd);
 
     // See also win32ss/user/ntuser/nonclient.c!UserDrawCaptionBar
     // and win32ss/user/ntuser/nonclient.c!UserDrawCaption
@@ -1350,9 +1353,10 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
         if (GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL && customTopCaption)
             FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
         else if (pcontext->DarkMode)
-            ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(pcontext->Active));
+            ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(frameActive));
         else
-            DrawThemeBackground(pcontext->theme, pcontext->hDC, iPart, iState, &rcPart, NULL);
+            DrawThemeBackground(pcontext->theme, pcontext->hDC, iPart,
+                                frameActive ? FS_ACTIVE : FS_INACTIVE, &rcPart, NULL);
 
         if (ThemeHasCustomCaptionInset(pcontext->hWnd, &pcontext->wi) || customTopCaption)
             return;
@@ -1404,8 +1408,7 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
     BOOL active = pcontext->Active ||
                   (GetPropW(pcontext->hWnd, immersive_dark_mode_propW) &&
                    GetPropW(pcontext->hWnd, DWM_PROP_CONTENT_BACKDROP)) ||
-                  (GetPropW(pcontext->hWnd, UXTHEME_PROP_STABLE_DARK_FRAME) &&
-                   DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK);
+                  UXTHEME_HasStableDarkFrame(pcontext->hWnd);
     int iState = active ? FS_ACTIVE : FS_INACTIVE;
     COLORREF darkFrameColor = pcontext->DarkMode ? ThemeDarkCaptionColor(active) : 0;
     BOOL transparentBorder = GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL;
@@ -1646,6 +1649,13 @@ ThemeHandleNCPaint(HWND hWnd, HRGN hRgn, const BOOL *pActive)
     ThemeInitDrawContext(&context, hWnd, hRgn);
     if (pActive)
         context.Active = *pActive;
+    if (UXTHEME_HasStableDarkFrame(hWnd))
+    {
+        HANDLE brush = GetPropW(hWnd, DWM_PROP_BACKDROP_COLOR);
+
+        if (brush != NULL && GetPropW(hWnd, DWM_PROP_BACKDROP_COLORIZATION) != brush)
+            SetPropW(hWnd, DWM_PROP_BACKDROP_COLORIZATION, brush);
+    }
 
     ThemeCalculateCaptionButtonsPosEx(&context.wi, hWnd, context.theme,
                                       context.CaptionHeight - context.wi.cyWindowBorders);
