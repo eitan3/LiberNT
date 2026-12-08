@@ -31,6 +31,7 @@
 #include <shdeprecated.h>
 #include <docobjectservice.h>
 #include <htiframe.h>
+#include <mimeole.h>
 #include <algorithm>
 #include <cassert>
 #include <cfloat>
@@ -1617,6 +1618,9 @@ public:
     STDMETHODIMP InitNew() override;
 
     STDMETHODIMP Load(BOOL, IMoniker *Moniker, LPBC, DWORD) override;
+    HRESULT LoadMoniker(IMoniker *Moniker, LPBC Bind);
+    void TakeClientSite(IBindCtx *Bind);
+    void SetMhtml() { m_Mhtml = true; }
     STDMETHODIMP Save(IMoniker *Moniker, LPBC Context, BOOL Remember) override;
     STDMETHODIMP SaveCompleted(IMoniker *Moniker, LPBC) override;
     STDMETHODIMP GetCurMoniker(IMoniker **Moniker) override;
@@ -1810,6 +1814,7 @@ private:
     bool m_Started = false;
     bool m_Written = false;
     bool m_EmptyLoad = false;
+    bool m_Mhtml = false;
     IMoniker *m_Moniker = nullptr;
     bool m_ContainerLocked = false;
     std::string m_Html;
@@ -4888,8 +4893,50 @@ Document::Load(LPSTREAM Stream)
     return S_OK;
 }
 
+void
+Document::TakeClientSite(IBindCtx *Bind)
+{
+    IUnknown *Param = nullptr;
+    IOleClientSite *Site = nullptr;
+
+    if (!Bind)
+        return;
+    if (SUCCEEDED(Bind->GetObjectParam((LPOLESTR)SZ_HTML_CLIENTSITE_OBJECTPARAM, &Param)) && Param)
+    {
+        if (SUCCEEDED(Param->QueryInterface(IID_IOleClientSite, (void **)&Site)) && Site)
+        {
+            SetClientSite(Site);
+            Site->Release();
+        }
+        Param->Release();
+    }
+}
+
 STDMETHODIMP
 Document::Load(BOOL, IMoniker *Moniker, LPBC Bind, DWORD)
+{
+    IMoniker *Mhtml = nullptr;
+    IUnknown *Object = nullptr;
+    HRESULT hr;
+
+    if (!Moniker)
+        return E_INVALIDARG;
+    TakeClientSite(Bind);
+    if (!m_Mhtml)
+        return LoadMoniker(Moniker, Bind);
+    hr = MimeOleObjectFromMoniker((BINDF)0, Moniker, Bind, IID_IUnknown, (void **)&Object, &Mhtml);
+    if (FAILED(hr))
+        return hr;
+    assert(Mhtml);
+    if (Object)
+        Object->Release();
+    hr = LoadMoniker(Mhtml, nullptr);
+    Mhtml->Release();
+    return hr;
+}
+
+HRESULT
+Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
 {
     IBindCtx *Context = Bind;
     IBindStatusCallback *Previous = nullptr;
@@ -4898,27 +4945,11 @@ Document::Load(BOOL, IMoniker *Moniker, LPBC Bind, DWORD)
     IStream *Stream = nullptr;
     HRESULT hr;
 
-    if (!Moniker)
-        return E_INVALIDARG;
+    assert(Moniker);
     if (Context)
         Context->AddRef();
     else if (FAILED(hr = CreateBindCtx(0, &Context)))
         return hr;
-    if (Bind)
-    {
-        IUnknown *Param = nullptr;
-        IOleClientSite *Site = nullptr;
-
-        if (SUCCEEDED(Bind->GetObjectParam((LPOLESTR)SZ_HTML_CLIENTSITE_OBJECTPARAM, &Param)) && Param)
-        {
-            if (SUCCEEDED(Param->QueryInterface(IID_IOleClientSite, (void **)&Site)) && Site)
-            {
-                SetClientSite(Site);
-                Site->Release();
-            }
-            Param->Release();
-        }
-    }
     hr = Moniker->GetDisplayName(Context, nullptr, &Name);
     if (FAILED(hr))
     {
@@ -5762,7 +5793,7 @@ Document::Navigate(const std::string &Url, std::string &&Body, std::string &&Con
             m_NextBody = std::move(Body);
             m_NextContentType = ContentType.empty() ? "application/x-www-form-urlencoded" : std::move(ContentType);
         }
-        hr = Load(FALSE, Moniker, nullptr, 0);
+        hr = LoadMoniker(Moniker, nullptr);
         m_NextPost = false;
         m_NextBody.clear();
         m_NextContentType.clear();
@@ -7386,7 +7417,7 @@ PersistHistory::LoadHistory(IStream *Stream, IBindCtx *)
     hr = CreateURLMonikerEx(nullptr, Url.c_str(), &Moniker, URL_MK_UNIFORM);
     if (FAILED(hr))
         return hr;
-    hr = static_cast<IPersistMoniker *>(m_Owner)->Load(TRUE, Moniker, nullptr, 0);
+    hr = m_Owner->LoadMoniker(Moniker, nullptr);
     Moniker->Release();
     return hr;
 }
@@ -8424,7 +8455,7 @@ Document::SuperNavigate(BSTR Url, VARIANT *PostData, VARIANT *Headers, ULONG Fla
         m_NextBody = std::move(Body);
         m_NextContentType = ContentType.empty() ? "application/x-www-form-urlencoded" : std::move(ContentType);
     }
-    hr = Load(FALSE, Moniker, nullptr, 0);
+    hr = LoadMoniker(Moniker, nullptr);
     m_NextPost = false;
     m_NextBody.clear();
     m_NextContentType.clear();
@@ -8453,7 +8484,7 @@ Document::Reload()
 
         Moniker->AddRef();
         m_NextNavigationType = 1;
-        Load(FALSE, Moniker, nullptr, 0);
+        LoadMoniker(Moniker, nullptr);
         Moniker->Release();
         return;
     }
@@ -9096,8 +9127,8 @@ ViewObject::GetNaturalExtent(DWORD Aspect, LONG, DVTARGETDEVICE *, HDC, DVEXTENT
 
 using namespace lntweb;
 
-extern "C" HRESULT WINAPI
-LntWebCreateDocument(IUnknown *Outer, REFIID Iid, void **Object)
+static HRESULT
+CreateDocument(IUnknown *Outer, REFIID Iid, void **Object, bool Mhtml)
 {
     Document *Created;
     HRESULT hr;
@@ -9112,6 +9143,8 @@ LntWebCreateDocument(IUnknown *Outer, REFIID Iid, void **Object)
     Created = new (std::nothrow) Document(Outer);
     if (!Created)
         return E_OUTOFMEMORY;
+    if (Mhtml)
+        Created->SetMhtml();
     if (!Created->Initialize())
     {
         Created->InnerRelease();
@@ -9125,4 +9158,16 @@ LntWebCreateDocument(IUnknown *Outer, REFIID Iid, void **Object)
     hr = Created->QueryInterface(Iid, Object);
     Created->Release();
     return hr;
+}
+
+extern "C" HRESULT WINAPI
+LntWebCreateDocument(IUnknown *Outer, REFIID Iid, void **Object)
+{
+    return CreateDocument(Outer, Iid, Object, false);
+}
+
+extern "C" HRESULT WINAPI
+LntWebCreateMhtmlDocument(IUnknown *Outer, REFIID Iid, void **Object)
+{
+    return CreateDocument(Outer, Iid, Object, true);
 }
