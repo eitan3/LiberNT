@@ -1036,6 +1036,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         return;
     }
 
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+
     primW = GetSystemMetrics(SM_CXSCREEN);
     primH = GetSystemMetrics(SM_CYSCREEN);
     vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
@@ -1465,7 +1467,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 {
                     static struct { ULONG SurfaceId; ULONGLONG UpdateId; } s_dxSeen[DWM_MAX_WINDOWS];
                     static ULONG s_dxSeenCount;
-                    RECT splitRects[6];
+                    RECT splitRects[12];
                     RECT splitUnion = {0, 0, 0, 0};
                     ULONG splitCount = 0;
                     BOOL splitExact = TRUE;
