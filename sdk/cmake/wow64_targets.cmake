@@ -32,6 +32,9 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     list(REMOVE_ITEM WOW64_I386_MODULES winsqlite3)
 endif()
+if(ENABLE_LNTWEB)
+    list(APPEND WOW64_I386_MODULES lntweb)
+endif()
 set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90)
 set(WOW64_I386_ALIASES ${COMPAT_RUNTIME_ALIASES})
 
@@ -135,7 +138,10 @@ set(WOW64_I386_EXECUTABLES
 if(ENABLE_ROSTESTS)
     list(APPEND WOW64_I386_EXECUTABLES
         cmd_apitest
+        ieframe_apitest
         kmtwow64
+        mshtml_apitest
+        mshtml_winetest
         ntdll_apitest
         user32_winetest
         win32u_apitest
