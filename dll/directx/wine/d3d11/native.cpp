@@ -8573,6 +8573,41 @@ HRESULT NativeSwapChain::FillTransport(UINT flags, const DXGI_PRESENT_PARAMETERS
     return S_OK;
 }
 
+/* A windowed present at a sync interval is shown after that many vertical blanks of its output. */
+static void NativeWaitVBlanks(HWND window, UINT interval)
+{
+    MONITORINFOEXW info = {};
+    info.cbSize = sizeof(info);
+    HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
+    if (!monitor || !GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&info))) return;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
+    lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return;
+    D3DKMT_WAITFORVERTICALBLANKEVENT wait = {};
+    wait.hAdapter = open.hAdapter;
+    wait.VidPnSourceId = open.VidPnSourceId;
+    for (UINT i = 0; i < interval; ++i)
+        if (D3DKMTWaitForVerticalBlankEvent(&wait) < 0) break;
+    D3DKMT_CLOSEADAPTER close = {};
+    close.hAdapter = open.hAdapter;
+    D3DKMTCloseAdapter(&close);
+}
+
+static bool NativeWindowOnOtherAdapter(HWND window, const LUID &render)
+{
+    MONITORINFOEXW info = {};
+    info.cbSize = sizeof(info);
+    HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
+    if (!monitor || !GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&info))) return false;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
+    lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return false;
+    D3DKMT_CLOSEADAPTER close = {};
+    close.hAdapter = open.hAdapter;
+    D3DKMTCloseAdapter(&close);
+    return open.AdapterLuid.LowPart != render.LowPart || open.AdapterLuid.HighPart != render.HighPart;
+}
+
 bool NativeSwapChain::ForeignAdapter()
 {
     if (foreign_known) return foreign;
@@ -9170,8 +9205,10 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
     if (NativeFormatFamily(new_publish_format) != NativeFormatFamily(requested.Format))
         transport_desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
     bool blt_model = requested.SwapEffect == DXGI_SWAP_EFFECT_DISCARD || requested.SwapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL;
+    /* A window shown on another adapter's output receives each frame as a cross-adapter copy. */
+    bool cross_adapter = window && !device->software_render && NativeWindowOnOtherAdapter(window, device->adapter_luid);
     for (UINT i = 0; SUCCEEDED(hr) && !primary
-            && (requested.BufferCount == 1 || blt_model || composition || multisampled
+            && (requested.BufferCount == 1 || blt_model || cross_adapter || composition || multisampled
                 || new_publish_format != requested.Format) && i < 3; ++i)
     {
         ID3D11Texture2D *texture = NULL;
@@ -10027,6 +10064,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         }
     }
     ++present_count;
+    if (interval && window && !composition && !primary && !exclusive && sequence) NativeWaitVBlanks(window, interval);
     if (desc.BufferCount > 1 && sequence && !resolved)
     {
         DXGI_DDI_HRESOURCE resources[16];

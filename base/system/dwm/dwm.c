@@ -999,6 +999,8 @@ DwmCreateSurfaces(HDC hdcScreen, LONG W, LONG H)
 
 static BOOL g_composeDetached;
 
+#define DWM_OCCLUDED_FRAME_MS 16
+
 static void
 DwmComposeLoop(HANDLE hStopEvent)
 {
@@ -1023,6 +1025,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     BOOL screenMirrorPrimed = FALSE;
     BOOL gpuDeferred = FALSE;
     BOOL occludedService = FALSE;
+    DWORD occludedComposeLast = 0;
     DWORD gpuLastOutputCheck = 0;
     DWORD gpuRetryLast = GetTickCount();
     ULONG gpuRetryFailures = 0;
@@ -1372,13 +1375,13 @@ DwmComposeLoop(HANDLE hStopEvent)
         screenRead = hdr->ScreenReadRequest;
         if (occludedService)
         {
+            DWORD sinceCompose = GetTickCount() - occludedComposeLast;
+
+            /* An occluded output still consumes frames and completes commits, at most once per refresh period. */
             forceFull = TRUE;
-            if (screenRead == 0)
-            {
-                if (dcompBatchSeq != 0)
-                    DwmVisualTreeAcknowledge(dcompBatchSeq);
-                continue;
-            }
+            if (screenRead == 0 && sinceCompose < DWM_OCCLUDED_FRAME_MS)
+                Sleep(DWM_OCCLUDED_FRAME_MS - sinceCompose);
+            occludedComposeLast = GetTickCount();
         }
         if (hdr->Dirty == 0 && !hdr->DCompPending && !dcompChanged && !dcompAnimating &&
             !forceFull && !pointerChanged && screenRead == 0)
@@ -1752,7 +1755,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     forceFull = screenMirrorNeeded != 0 && !screenMirrorPrimed;
                     continue;
                 }
-                DptEnd(&g_DwmPresentTrace, FrameTrace, FALSE, 0);
+                DptEnd(&g_DwmPresentTrace, FrameTrace, gpuResult == DWM_GPU_DEFERRED, 0);
                 if (gpuResult == DWM_GPU_RETRY)
                 {
                     DwmVisualTreeAcknowledge(dcompBatchSeq);
@@ -1761,11 +1764,12 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (gpuResult == DWM_GPU_DEFERRED)
                 {
+                    if (!gpuDeferred)
+                        DwmLog("DWM: GPU output occluded; retaining composition until it is available\n");
                     gpuDeferred = TRUE;
                     gpuLastOutputCheck = GetTickCount();
                     forceFull = TRUE;
                     NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
-                    DwmLog("DWM: GPU output occluded; retaining composition until it is available\n");
                     continue;
                 }
                 DwmGpuComposeShutdown();
