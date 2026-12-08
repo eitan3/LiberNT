@@ -1809,6 +1809,7 @@ private:
     bool m_Pending = false;
     bool m_Started = false;
     bool m_Written = false;
+    bool m_EmptyLoad = false;
     IMoniker *m_Moniker = nullptr;
     bool m_ContainerLocked = false;
     std::string m_Html;
@@ -4763,6 +4764,7 @@ Document::BeginLoad(const std::string &Data, const std::string &Url)
     m_Pending = true;
     m_Started = true;
     m_Written = false;
+    m_EmptyLoad = false;
     SetState(READYSTATE_LOADING);
     PostMessageW(m_Parking, WM_LNTWEB_START, 0, 0);
 }
@@ -4822,6 +4824,7 @@ Document::InitNew()
     LockContainer(true);
     QueueDownload(L"about:blank", false);
     BeginLoad(LNTWEB_BLANK, "about:blank");
+    m_EmptyLoad = true;
     return S_OK;
 }
 
@@ -5600,10 +5603,13 @@ Document::SetState(READYSTATE State)
         RunHook(State == READYSTATE_INTERACTIVE ? "__lntTiming('interactive')" : "__lntTiming('complete')", Ignored);
     }
     NotifyChanged(DISPID_READYSTATE);
-    Raise([this]() {
-        m_DispatchPoint.Fire(DISPID_HTMLDOCUMENTEVENTS_ONREADYSTATECHANGE, nullptr);
-        FireEvent(m_EventsPoint, m_Events2Point, DISPID_HTMLDOCUMENTEVENTS_ONREADYSTATECHANGE, "readystatechange");
-    });
+    if (State != READYSTATE_INTERACTIVE || !m_EmptyLoad)
+    {
+        Raise([this]() {
+            m_DispatchPoint.Fire(DISPID_HTMLDOCUMENTEVENTS_ONREADYSTATECHANGE, nullptr);
+            FireEvent(m_EventsPoint, m_Events2Point, DISPID_HTMLDOCUMENTEVENTS_ONREADYSTATECHANGE, "readystatechange");
+        });
+    }
     if (State == READYSTATE_COMPLETE)
     {
         if (m_PendingScroll >= 0)

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     CLSID_HTMLDocument IPersistMoniker class id and current moniker, IPersistStreamInit stream reads
+ * PURPOSE:     CLSID_HTMLDocument IPersistMoniker class id and current moniker, IPersistStreamInit loads
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -12,6 +12,7 @@
 #include <ocidl.h>
 #include <urlmon.h>
 #include <mshtml.h>
+#include <mshtmdid.h>
 
 static const CHAR FilePage[] = "<html><head><title>moniker</title></head><body>moniker</body></html>";
 static const CHAR StreamPage[] = "<html><head><title>stream</title></head><body>stream</body></html>";
@@ -274,6 +275,141 @@ START_TEST(DocumentStreamRead)
         IPersistStreamInit_Release(Persist);
     }
     IHTMLDocument2_Release(Document);
+Uninit:
+    OleUninitialize();
+}
+
+static ULONG InteractiveEvents;
+static ULONG CompleteEvents;
+static IHTMLDocument2 *EventDocument;
+
+static HRESULT WINAPI Events_QueryInterface(IDispatch *This, REFIID Iid, void **Object)
+{
+    if (IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_IDispatch) || IsEqualIID(Iid, &DIID_HTMLDocumentEvents2))
+    {
+        *Object = This;
+        return S_OK;
+    }
+    *Object = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI Events_AddRef(IDispatch *This)
+{
+    return 2;
+}
+
+static ULONG WINAPI Events_Release(IDispatch *This)
+{
+    return 1;
+}
+
+static HRESULT WINAPI Events_GetTypeInfoCount(IDispatch *This, UINT *Count)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI Events_GetTypeInfo(IDispatch *This, UINT Index, LCID Lcid, ITypeInfo **Info)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI Events_GetIDsOfNames(IDispatch *This, REFIID Iid, LPOLESTR *Names, UINT Count, LCID Lcid,
+                                           DISPID *Ids)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI Events_Invoke(IDispatch *This, DISPID Id, REFIID Iid, LCID Lcid, WORD Flags, DISPPARAMS *Params,
+                                    VARIANT *Result, EXCEPINFO *Exception, UINT *ArgError)
+{
+    BSTR State = NULL;
+
+    if (Id != DISPID_HTMLDOCUMENTEVENTS2_ONREADYSTATECHANGE)
+        return S_OK;
+    if (SUCCEEDED(IHTMLDocument2_get_readyState(EventDocument, &State)) && State)
+    {
+        if (!wcscmp(State, L"interactive"))
+            InteractiveEvents++;
+        else if (!wcscmp(State, L"complete"))
+            CompleteEvents++;
+    }
+    SysFreeString(State);
+    return S_OK;
+}
+
+static const IDispatchVtbl EventsVtbl = {
+    Events_QueryInterface, Events_AddRef, Events_Release, Events_GetTypeInfoCount, Events_GetTypeInfo,
+    Events_GetIDsOfNames, Events_Invoke
+};
+
+static IDispatch EventSink = { &EventsVtbl };
+
+START_TEST(DocumentInitNewEvents)
+{
+    IConnectionPointContainer *Container = NULL;
+    IPersistStreamInit *Persist = NULL;
+    IConnectionPoint *Point = NULL;
+    DWORD Cookie = 0;
+    BSTR State = NULL;
+    MSG Message;
+    HRESULT hr;
+
+    hr = OleInitialize(NULL);
+    ok(hr == S_OK, "OleInitialize returned %08lx\n", hr);
+    hr = CoCreateInstance(&CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, &IID_IHTMLDocument2, (VOID **)&EventDocument);
+    ok(hr == S_OK, "CoCreateInstance(CLSID_HTMLDocument) returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Uninit;
+    IHTMLDocument2_QueryInterface(EventDocument, &IID_IConnectionPointContainer, (VOID **)&Container);
+    ok(Container != NULL, "no IConnectionPointContainer\n");
+    if (Container)
+    {
+        hr = IConnectionPointContainer_FindConnectionPoint(Container, &DIID_HTMLDocumentEvents2, &Point);
+        ok(hr == S_OK, "FindConnectionPoint(HTMLDocumentEvents2) returned %08lx\n", hr);
+        IConnectionPointContainer_Release(Container);
+    }
+    if (Point)
+    {
+        hr = IConnectionPoint_Advise(Point, (IUnknown *)&EventSink, &Cookie);
+        ok(hr == S_OK, "Advise returned %08lx\n", hr);
+    }
+    hr = IHTMLDocument2_QueryInterface(EventDocument, &IID_IPersistStreamInit, (VOID **)&Persist);
+    ok(hr == S_OK, "QueryInterface(IPersistStreamInit) returned %08lx\n", hr);
+    if (Persist && Cookie)
+    {
+        InteractiveEvents = 0;
+        CompleteEvents = 0;
+        hr = IPersistStreamInit_InitNew(Persist);
+        ok(hr == S_OK, "InitNew returned %08lx\n", hr);
+        while (!CompleteEvents)
+        {
+            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&Message);
+                DispatchMessageW(&Message);
+            }
+            if (!CompleteEvents)
+                MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+        hr = IHTMLDocument2_get_readyState(EventDocument, &State);
+        ok(hr == S_OK && State && !wcscmp(State, L"complete"), "readyState %08lx \"%ls\"\n", hr,
+           State ? State : L"(null)");
+        SysFreeString(State);
+        /* Wine htmldoc.c test_HTMLDocument_StreamInitNew: an InitNew document raises no interactive readystatechange */
+        ok(InteractiveEvents == 0, "%lu interactive readystatechange events\n", InteractiveEvents);
+        ok(CompleteEvents == 1, "%lu complete readystatechange events\n", CompleteEvents);
+    }
+    if (Persist)
+        IPersistStreamInit_Release(Persist);
+    if (Point)
+    {
+        if (Cookie)
+            IConnectionPoint_Unadvise(Point, Cookie);
+        IConnectionPoint_Release(Point);
+    }
+    IHTMLDocument2_Release(EventDocument);
+    EventDocument = NULL;
 Uninit:
     OleUninitialize();
 }
