@@ -15,6 +15,8 @@
 #include <shlwapi.h>
 #include <mshtml.h>
 #include <mshtmdid.h>
+#include <mshtmhst.h>
+#include <activscp.h>
 #include <urlmon.h>
 #include <wininet.h>
 #include <strsafe.h>
@@ -708,6 +710,106 @@ Done:
     UnregisterFakeProtocols(Session);
 }
 
+static VOID TestDocumentNode(VOID)
+{
+    IHTMLDocument2 *Document = CreateDocument(), *Node = NULL, *Again = NULL;
+    IServiceProvider *Services = NULL;
+    IOleCommandTarget *Command = NULL;
+    IActiveScriptSite *Site = NULL;
+    IHTMLWindow2 *Window = NULL;
+    IUnknown *Item = NULL;
+    ITypeInfo *Info = NULL;
+    VARIANT Out;
+    BSTR State = NULL;
+    HRESULT hr;
+
+    if (!Document)
+        return;
+    LoadText(Document, ParentPage);
+    hr = IHTMLDocument2_get_parentWindow(Document, &Window);
+    ok(hr == S_OK && Window, "get_parentWindow %08lx\n", hr);
+    if (!Window)
+        goto Done;
+    hr = IHTMLWindow2_get_document(Window, &Node);
+    ok(hr == S_OK && Node, "get_document %08lx\n", hr);
+    if (!Node)
+        goto Done;
+    /* Wine htmldoc.c test_doc_load: the window's document node is not the document object */
+    ok(!SameObject((IUnknown *)Node, (IUnknown *)Document), "window.document is the document object\n");
+    hr = IHTMLWindow2_get_document(Window, &Again);
+    ok(hr == S_OK && Again && SameObject((IUnknown *)Again, (IUnknown *)Node), "a second get_document %08lx differs\n", hr);
+    if (Again)
+        IHTMLDocument2_Release(Again);
+    ok(ReadyState((IUnknown *)Node) == READYSTATE_COMPLETE, "the node readyState is %ld\n", ReadyState((IUnknown *)Node));
+
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IServiceProvider, (VOID **)&Services);
+    ok(hr == S_OK, "document IServiceProvider %08lx\n", hr);
+    if (Services)
+    {
+        hr = IServiceProvider_QueryService(Services, &IID_IActiveScriptSite, &IID_IOleCommandTarget, (VOID **)&Command);
+        /* Wine htmldoc.c test_HTMLDocument_StreamLoad: the document object has no script site */
+        ok(hr == E_NOINTERFACE && !Command, "document QueryService(IActiveScriptSite) %08lx\n", hr);
+        if (Command)
+            IOleCommandTarget_Release(Command);
+        Command = NULL;
+        IServiceProvider_Release(Services);
+        Services = NULL;
+    }
+    hr = IHTMLDocument2_QueryInterface(Node, &IID_IServiceProvider, (VOID **)&Services);
+    ok(hr == S_OK, "node IServiceProvider %08lx\n", hr);
+    if (Services)
+    {
+        hr = IServiceProvider_QueryService(Services, &IID_IActiveScriptSite, &IID_IOleCommandTarget, (VOID **)&Command);
+        ok(hr == S_OK && Command, "node QueryService(IActiveScriptSite) %08lx\n", hr);
+        IServiceProvider_Release(Services);
+    }
+    if (Command)
+    {
+        hr = IOleCommandTarget_QueryInterface(Command, &IID_IActiveScriptSite, (VOID **)&Site);
+        ok(hr == S_OK && Site, "the script site command target has no IActiveScriptSite %08lx\n", hr);
+        VariantInit(&Out);
+        hr = IOleCommandTarget_Exec(Command, &CGID_ScriptSite, CMDID_SCRIPTSITE_SECURITY_WINDOW, 0, NULL, &Out);
+        /* Not confirmed on Windows 11: Wine script.c OleCommandTarget_Exec answers the outer window */
+        ok(hr == S_OK && V_VT(&Out) == VT_DISPATCH && SameObject((IUnknown *)V_DISPATCH(&Out), (IUnknown *)Window),
+           "CMDID_SCRIPTSITE_SECURITY_WINDOW %08lx vt %d\n", hr, V_VT(&Out));
+        VariantClear(&Out);
+        IOleCommandTarget_Release(Command);
+    }
+    if (Site)
+    {
+        hr = IActiveScriptSite_GetItemInfo(Site, L"window", SCRIPTINFO_IUNKNOWN | SCRIPTINFO_ITYPEINFO, &Item, &Info);
+        /* Not confirmed on Windows 11: IActiveScriptSite::GetItemInfo documentation */
+        ok(hr == S_OK && Item && Info && SameObject(Item, (IUnknown *)Window), "GetItemInfo(window) %08lx\n", hr);
+        if (Item)
+            IUnknown_Release(Item);
+        if (Info)
+            ITypeInfo_Release(Info);
+        Item = NULL;
+        hr = IActiveScriptSite_GetItemInfo(Site, L"nothing", SCRIPTINFO_IUNKNOWN, &Item, NULL);
+        ok(hr == TYPE_E_ELEMENTNOTFOUND && !Item, "GetItemInfo(nothing) %08lx\n", hr);
+        hr = IActiveScriptSite_GetItemInfo(Site, L"window", 0, &Item, NULL);
+        ok(hr == E_INVALIDARG, "GetItemInfo with no mask %08lx\n", hr);
+        IActiveScriptSite_Release(Site);
+    }
+
+    IHTMLWindow2_Release(Window);
+    Window = NULL;
+    IHTMLDocument2_Release(Document);
+    Document = NULL;
+    hr = IHTMLDocument2_get_readyState(Node, &State);
+    /* Wine htmldoc.c test_doc_load: a node outliving its document object is uninitialized */
+    ok(hr == S_OK && State && !wcscmp(State, L"uninitialized"), "orphan node readyState %08lx \"%ls\"\n", hr,
+       State ? State : L"(null)");
+    SysFreeString(State);
+Done:
+    if (Node)
+        IHTMLDocument2_Release(Node);
+    if (Window)
+        IHTMLWindow2_Release(Window);
+    if (Document)
+        IHTMLDocument2_Release(Document);
+}
+
 START_TEST(DocumentWindowExtras)
 {
     OleInitialize(NULL);
@@ -715,5 +817,6 @@ START_TEST(DocumentWindowExtras)
     TestFrames();
     TestCacheDate();
     TestSecurity();
+    TestDocumentNode();
     OleUninitialize();
 }
