@@ -1751,7 +1751,8 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     {
         HANDLE release = release_events[record.buffer];
         NTSTATUS status = STATUS_CANCELLED;
-        if (completed)
+        if (completed && !record.composition && !record.exchange.Window) SetEvent(release);
+        else if (completed)
         {
             ResetEvent(release);
             if (record.composition)
@@ -1934,6 +1935,26 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
     if (FAILED(device->removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
 
     AcquireSRWLockExclusive(&lock);
+    if (composition && window && !IsWindow(window)) window = NULL;
+    if (SoftwareAdapter() && !device->list_functions.pfnPresent && !ForeignAdapter())
+    {
+        HRESULT hr = PublishDirect(current);
+        if (SUCCEEDED(hr))
+        {
+            ++present_count;
+            current = (current + 1) % desc.BufferCount;
+            if (!tearing && release_events[current]
+                    && WaitForSingleObject(release_events[current], 0) != WAIT_OBJECT_0)
+            {
+                HANDLE next_release = release_events[current];
+                ReleaseSRWLockExclusive(&lock);
+                WaitForSingleObject(next_release, NATIVE12_SWAPCHAIN_WAIT);
+                return S_OK;
+            }
+        }
+        ReleaseSRWLockExclusive(&lock);
+        return hr;
+    }
     UINT slot = 0;
     HRESULT hr = StartWorker();
     if (SUCCEEDED(hr)) hr = AcquireRecord(&slot);
