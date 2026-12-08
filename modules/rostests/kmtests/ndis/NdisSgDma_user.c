@@ -9,35 +9,84 @@
 #include <winuser.h>
 #include <setupapi.h>
 #include <newdev.h>
+#include <cfgmgr32.h>
 #include "NdisSgDma.h"
 
-static BOOL NdisSgDevicePresent(VOID)
+/* Finds the first present PCI device with the ID among its hardware or compatible IDs */
+static BOOL NdisSgFindDevice(HDEVINFO Devices, PCWSTR HardwareId, PSP_DEVINFO_DATA Device)
 {
     static const DWORD Properties[] = { SPDRP_HARDWAREID, SPDRP_COMPATIBLEIDS };
-    SP_DEVINFO_DATA Device = { sizeof(Device) };
     WCHAR Ids[512];
-    HDEVINFO Devices;
-    BOOL Found = FALSE;
     DWORD Index, Property;
     PWSTR Id;
+
+    for (Index = 0; SetupDiEnumDeviceInfo(Devices, Index, Device); ++Index)
+    {
+        for (Property = 0; Property < RTL_NUMBER_OF(Properties); ++Property)
+        {
+            ZeroMemory(Ids, sizeof(Ids));
+            if (!SetupDiGetDeviceRegistryPropertyW(Devices, Device, Properties[Property], NULL, (PBYTE)Ids,
+                                                   sizeof(Ids) - sizeof(WCHAR), NULL))
+                continue;
+            for (Id = Ids; *Id; Id += wcslen(Id) + 1)
+            {
+                if (!_wcsicmp(Id, HardwareId))
+                    return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+static BOOL NdisSgDevicePresent(PCWSTR HardwareId)
+{
+    SP_DEVINFO_DATA Device = { sizeof(Device) };
+    HDEVINFO Devices;
+    BOOL Found;
 
     Devices = SetupDiGetClassDevsW(NULL, L"PCI", NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
     if (Devices == INVALID_HANDLE_VALUE)
         return FALSE;
-    for (Index = 0; !Found && SetupDiEnumDeviceInfo(Devices, Index, &Device); ++Index)
-    {
-        for (Property = 0; !Found && Property < RTL_NUMBER_OF(Properties); ++Property)
-        {
-            ZeroMemory(Ids, sizeof(Ids));
-            if (!SetupDiGetDeviceRegistryPropertyW(Devices, &Device, Properties[Property], NULL, (PBYTE)Ids,
-                                                   sizeof(Ids) - sizeof(WCHAR), NULL))
-                continue;
-            for (Id = Ids; *Id && !Found; Id += wcslen(Id) + 1)
-                Found = !_wcsicmp(Id, NDISSG_HARDWARE_ID);
-        }
-    }
+    Found = NdisSgFindDevice(Devices, HardwareId, &Device);
     SetupDiDestroyDeviceInfoList(Devices);
     return Found;
+}
+
+/* Returns the problem code of the device, MAXULONG when it has no devnode status */
+static ULONG NdisSgDeviceProblem(PCWSTR HardwareId)
+{
+    SP_DEVINFO_DATA Device = { sizeof(Device) };
+    ULONG Status = 0, Problem = MAXULONG, CurrentProblem = 0;
+    HDEVINFO Devices;
+
+    Devices = SetupDiGetClassDevsW(NULL, L"PCI", NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    if (Devices == INVALID_HANDLE_VALUE)
+        return MAXULONG;
+    if (NdisSgFindDevice(Devices, HardwareId, &Device) &&
+        CM_Get_DevNode_Status(&Status, &CurrentProblem, Device.DevInst, 0) == CR_SUCCESS)
+    {
+        Problem = (Status & DN_HAS_PROBLEM) ? CurrentProblem : 0;
+    }
+    SetupDiDestroyDeviceInfoList(Devices);
+    return Problem;
+}
+
+/* Disables and enables the device: a device left with a resource conflict needs a restart that a reinstall does not
+ * give it */
+static VOID NdisSgRestartDevice(PCWSTR HardwareId)
+{
+    SP_DEVINFO_DATA Device = { sizeof(Device) };
+    HDEVINFO Devices;
+
+    Devices = SetupDiGetClassDevsW(NULL, L"PCI", NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    if (Devices == INVALID_HANDLE_VALUE)
+        return;
+    if (NdisSgFindDevice(Devices, HardwareId, &Device))
+    {
+        ok(CM_Disable_DevNode(Device.DevInst, CM_DISABLE_UI_NOT_OK) == CR_SUCCESS, "Disabling the %ls device failed\n", HardwareId);
+        ok(CM_Enable_DevNode(Device.DevInst, 0) == CR_SUCCESS, "Enabling the %ls device failed\n", HardwareId);
+    }
+    SetupDiDestroyDeviceInfoList(Devices);
 }
 
 static BOOL NdisSgRead(HKEY Key, PCWSTR Name, PULONG Value)
@@ -57,7 +106,7 @@ START_TEST(NdisSgDma)
     DWORD Length, Start;
     ULONG i;
 
-    if (skip(NdisSgDevicePresent(), "No %ls device to bind the test miniport to\n", NDISSG_HARDWARE_ID))
+    if (skip(NdisSgDevicePresent(NDISSG_HARDWARE_ID), "No %ls device to bind the test miniport to\n", NDISSG_HARDWARE_ID))
         return;
     Length = GetModuleFileNameW(NULL, InfPath, RTL_NUMBER_OF(InfPath));
     Filename = Length && Length < RTL_NUMBER_OF(InfPath) ? wcsrchr(InfPath, L'\\') : NULL;
@@ -148,7 +197,7 @@ START_TEST(NdisCheckForHang)
     HKEY Key = NULL;
     DWORD Length, Start;
 
-    if (skip(NdisSgDevicePresent(), "No %ls device to bind the test miniport to\n", NDISSG_HARDWARE_ID))
+    if (skip(NdisSgDevicePresent(NDISSG_HARDWARE_ID), "No %ls device to bind the test miniport to\n", NDISSG_HARDWARE_ID))
         return;
     Length = GetModuleFileNameW(NULL, InfPath, RTL_NUMBER_OF(InfPath));
     Filename = Length && Length < RTL_NUMBER_OF(InfPath) ? wcsrchr(InfPath, L'\\') : NULL;
@@ -195,4 +244,144 @@ START_TEST(NdisCheckForHang)
     } while (GetTickCount() - Start < 10000);
     ok(Done == 1, "The started test miniport was not restarted by the reinstall\n");
     RegCloseKey(Key);
+}
+
+/* Binds the test miniport to the device, which registers its message interrupt when the device starts, and returns the key of its results */
+static HKEY NdisSgInstallMessageMiniport(PCWSTR HardwareId, ULONG MessageBlock, ULONG MessageOnly, BOOL ExpectStart)
+{
+    WCHAR InfPath[MAX_PATH];
+    ULONG One = 1, Done = 0;
+    BOOL Reboot = FALSE;
+    PWSTR Filename;
+    HKEY Key = NULL;
+    DWORD Length, Start;
+
+    Length = GetModuleFileNameW(NULL, InfPath, RTL_NUMBER_OF(InfPath));
+    Filename = Length && Length < RTL_NUMBER_OF(InfPath) ? wcsrchr(InfPath, L'\\') : NULL;
+    if (!Filename || Filename - InfPath + RTL_NUMBER_OF(L"\\kmtest_ndissg.inf") > RTL_NUMBER_OF(InfPath))
+    {
+        ok(FALSE, "Cannot build the INF path\n");
+        return NULL;
+    }
+    wcscpy(Filename + 1, L"kmtest_ndissg.inf");
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, NDISSG_PARAMETERS_KEY);
+    ok(RegCreateKeyExW(HKEY_LOCAL_MACHINE, NDISSG_PARAMETERS_KEY, 0, NULL, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS,
+       "Cannot create the parameters key\n");
+    if (!Key)
+        return NULL;
+    RegSetValueExW(Key, L"MessageDpc", 0, REG_DWORD, (PBYTE)&One, sizeof(One));
+    if (MessageBlock != 0)
+        RegSetValueExW(Key, L"MessageBlock", 0, REG_DWORD, (PBYTE)&MessageBlock, sizeof(MessageBlock));
+    if (MessageOnly != 0)
+        RegSetValueExW(Key, L"MessageOnly", 0, REG_DWORD, (PBYTE)&MessageOnly, sizeof(MessageOnly));
+
+    ok(UpdateDriverForPlugAndPlayDevicesW(NULL, HardwareId, InfPath, INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &Reboot),
+       "Installing the test miniport failed: %lu\n", GetLastError());
+    if (!ExpectStart)
+        return Key;
+    Start = GetTickCount();
+    do
+    {
+        if (NdisSgRead(Key, L"Done", &Done) && Done)
+            break;
+        Sleep(100);
+    } while (GetTickCount() - Start < 10000);
+    ok(Done == 1, "The test miniport did not report its results\n");
+    return Key;
+}
+
+/* NdisMQueueDpc keeps one DPC per message and processor: two messages queued on one processor both run */
+START_TEST(NdisMessageDpc)
+{
+    ULONG Value;
+    HKEY Key;
+
+    if (skip(NdisSgDevicePresent(NDISSG_MESSAGE_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
+             NDISSG_MESSAGE_HARDWARE_ID))
+        return;
+    Key = NdisSgInstallMessageMiniport(NDISSG_MESSAGE_HARDWARE_ID, 0, 0, TRUE);
+    if (!Key)
+        return;
+
+    Value = NDISSG_UNSET;
+    ok(NdisSgRead(Key, L"MessageRegister", &Value) && Value == STATUS_SUCCESS, "NdisMRegisterInterruptEx returned %#lx\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageType", &Value) && Value == NDISSG_CONNECT_MESSAGE_BASED, "Interrupt type %lu\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageCount", &Value) && Value >= 2, "%lu messages\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageFirst", &Value) && Value == 1, "The DPC of message 0 was not scheduled (%lu)\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageSecond", &Value) && Value == 1, "The DPC of message 1 was not scheduled (%lu)\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageDpcs", &Value) && Value == 3, "The DPCs of messages %#lx ran, expected 0x3\n", Value);
+    RegCloseKey(Key);
+}
+
+/* The messages of a multi-message MSI capability share its one address register: all go to message 0's processor */
+START_TEST(NdisMessageBlock)
+{
+    ULONG Value;
+    HKEY Key;
+
+    if (skip(NdisSgDevicePresent(NDISSG_BLOCK_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
+             NDISSG_BLOCK_HARDWARE_ID))
+        return;
+    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID, 0, 0, TRUE);
+    if (!Key)
+        return;
+
+    Value = NDISSG_UNSET;
+    ok(NdisSgRead(Key, L"MessageRegister", &Value) && Value == STATUS_SUCCESS, "NdisMRegisterInterruptEx returned %#lx\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageType", &Value) && Value == NDISSG_CONNECT_MESSAGE_BASED, "Interrupt type %lu\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageCount", &Value) && Value >= 2, "%lu messages\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageShared", &Value) && Value == 7, "The messages share %#lx, expected 0x7\n", Value);
+    RegCloseKey(Key);
+}
+
+/* A block of messages that cannot be allocated is not cut down to one message: the line-based alternative is
+ * taken, and without one the device does not start */
+START_TEST(NdisMessageFallback)
+{
+    ULONG Value, Lines;
+    HKEY Key;
+
+    if (skip(NdisSgDevicePresent(NDISSG_BLOCK_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
+             NDISSG_BLOCK_HARDWARE_ID))
+        return;
+    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID, 32, 0, TRUE);
+    if (!Key)
+        return;
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageFiltered", &Value) && Value != 0, "No message requirement was filtered (%lu)\n", Value);
+    Value = NDISSG_UNSET;
+    ok(NdisSgRead(Key, L"MessageRegister", &Value) && Value == STATUS_SUCCESS, "NdisMRegisterInterruptEx returned %#lx\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageType", &Value) && Value == NDISSG_CONNECT_LINE_BASED, "Interrupt type %lu\n", Value);
+    Value = NDISSG_UNSET;
+    ok(NdisSgRead(Key, L"MessageCount", &Value) && Value == 0, "%lu messages, expected none\n", Value);
+    RegCloseKey(Key);
+
+    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID, 32, 1, FALSE);
+    if (!Key)
+        return;
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageOnlyLists", &Value) && Value != 0, "No alternative list kept a message interrupt (%lu)\n", Value);
+    Value = Lines = 0;
+    NdisSgRead(Key, L"MessageLists", &Value);
+    NdisSgRead(Key, L"MessageLineDropped", &Lines);
+    trace("%lu alternative lists, %lu line interrupts dropped\n", Value, Lines);
+    Value = NdisSgDeviceProblem(NDISSG_BLOCK_HARDWARE_ID);
+    ok(Value == CM_PROB_NORMAL_CONFLICT, "The device has problem %lu, expected %u\n", Value, CM_PROB_NORMAL_CONFLICT);
+    Value = 0;
+    ok(!NdisSgRead(Key, L"Done", &Value) || Value == 0, "The test miniport was initialized\n");
+    RegCloseKey(Key);
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, NDISSG_PARAMETERS_KEY);
+
+    NdisSgRestartDevice(NDISSG_BLOCK_HARDWARE_ID);
+    Value = NdisSgDeviceProblem(NDISSG_BLOCK_HARDWARE_ID);
+    ok(Value != CM_PROB_NORMAL_CONFLICT, "The restarted device still has a resource conflict\n");
 }
