@@ -320,7 +320,8 @@ Resources::Fetch(const std::string &Url, std::string &Data)
     SIZE_T Length = 0;
     bool Fetched;
 
-    if (!m_Host.Fetch || (Url.compare(0, 7, "http://") != 0 && Url.compare(0, 8, "https://") != 0))
+    if (!m_Host.Fetch || Url.find(':') == std::string::npos || Url.compare(0, 5, "file:") == 0 ||
+        Url.compare(0, 6, "about:") == 0 || Url.compare(0, 5, "data:") == 0 || Url.compare(0, 11, "javascript:") == 0)
         return false;
     AcquireSRWLockShared(&m_Lock);
     auto Cached = m_Data.find(Url);
@@ -1387,6 +1388,8 @@ Container::create_element(const char *TagName, const litehtml::string_map &Attri
 
     if (TagName && (strcmp(TagName, "input") == 0 || strcmp(TagName, "select") == 0 || strcmp(TagName, "textarea") == 0))
         Element = std::make_shared<Control>(Document);
+    else if (TagName && strcmp(TagName, "iframe") == 0)
+        Element = std::make_shared<FrameBox>(Document);
     if (m_InDefaultElement || !Attributes.count("data-lnt-target"))
         return Element;
     if (!Element)
