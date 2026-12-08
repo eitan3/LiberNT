@@ -312,9 +312,19 @@ ReadStream(IStream *Stream)
     std::string Content;
     char Buffer[16384];
     ULONG Read;
+    HRESULT hr;
 
-    while (SUCCEEDED(Stream->Read(Buffer, sizeof(Buffer), &Read)) && Read)
+    for (;;)
+    {
+        Read = 0;
+        hr = Stream->Read(Buffer, sizeof(Buffer), &Read);
+        if (FAILED(hr))
+            break;
+        assert(Read <= sizeof(Buffer));
         Content.append(Buffer, Read);
+        if (hr == S_FALSE || !Read)
+            break;
+    }
     return Content;
 }
 
