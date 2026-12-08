@@ -295,6 +295,7 @@ struct DocumentInfo
     std::string Security;
     long long FileSize = -1;
     int NavigationType = 0;
+    bool InPlaceActive = false;
     std::string MimeName;
     bool Dialog = false;
     ScriptValue DialogArguments;

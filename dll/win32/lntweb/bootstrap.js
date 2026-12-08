@@ -327,6 +327,8 @@
     };
 
     let pageUrl = null;
+    let inPlaceActive = false;
+    g.__lntInPlace = active => { inPlaceActive = !!active; };
     let shownTitle = "", blankPage = false;
     const noteTitle = () => {
         let title = "";
@@ -385,6 +387,7 @@
     g.__lntLoad = (html, url, info) => {
         pageUrl = new URL(url);
         loadInfo = info || {};
+        inPlaceActive = !!loadInfo.inPlaceActive;
         windowState = { opener: null, status: "", defaultStatus: "" };
         const dom = __lntParseHTML(html);
         const window = dom.window;
@@ -1033,6 +1036,7 @@
 
     const MISSING = "lntweb-missing";
     const missing = () => { throw new Error(MISSING); };
+    const failWith = status => { throw new Error("lntweb-hresult:" + (status >>> 0)); };
     const ELEMENT = ["IHTMLElement", "IHTMLElement2", "IHTMLElement3", "IHTMLElement4", "IHTMLElement5", "IHTMLElement6",
                      "IHTMLElement7", "IHTMLUniqueName", "IHTMLDOMNode", "IHTMLDOMNode2", "IHTMLDOMNode3",
                      "IElementSelector", "IElementTraversal", "IHTMLDatabinding", "IEventTarget"];
@@ -1780,7 +1784,7 @@
         "IHTMLElement2.setCapture": method(() => {}),
         "IHTMLElement2.releaseCapture": method(() => {}),
         "IHTMLElement2.componentFromPoint": method(() => ""),
-        "IHTMLElement2.doScroll": method(() => {}),
+        "IHTMLElement2.doScroll": method(() => { if (!inPlaceActive) failWith(0x8000000A); }),
         "IHTMLElement2.getElementsByTagName": method(function (name) { return byTag(this, name); }),
         "IHTMLElement2.attachEvent": method(function (type, fn) { return this.attachEvent(type, hostFunction(fn)); }),
         "IHTMLElement2.detachEvent": method(function (type, fn) { return this.detachEvent(type, hostFunction(fn)); }),
