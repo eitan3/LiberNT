@@ -17,6 +17,7 @@ extern void func_DocumentRefresh(void);
 extern void func_DocumentSave(void);
 extern void func_DocumentView(void);
 extern void func_DocumentPersistMoniker(void);
+extern void func_DocumentStreamRead(void);
 extern void func_DocumentUnloaded(void);
 extern void func_DocumentElements(void);
 extern void func_DocumentExternal(void);
@@ -55,6 +56,7 @@ const struct test winetest_testlist[] =
     { "DocumentSave", func_DocumentSave },
     { "DocumentView", func_DocumentView },
     { "DocumentPersistMoniker", func_DocumentPersistMoniker },
+    { "DocumentStreamRead", func_DocumentStreamRead },
     { "DocumentUnloaded", func_DocumentUnloaded },
     { "DocumentElements", func_DocumentElements },
     { "DocumentExternal", func_DocumentExternal },
