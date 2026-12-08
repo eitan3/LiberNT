@@ -943,7 +943,8 @@ Submit(View *Self, const litehtml::element::ptr &Submitter)
     }
     else
     {
-        Action = Action.substr(0, Action.find_first_of("?#")) + "?" + Body;
+        Action.erase(std::min(Action.find_first_of("?#"), Action.size()));
+        Action += "?" + Body;
         Self->Host.Navigate(Self->Host.Context, Action.c_str(), nullptr, 0, nullptr);
     }
 }
