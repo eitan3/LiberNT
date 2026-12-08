@@ -224,7 +224,6 @@ IntcDspOpStreamRelease(
     IntcDspReleaseStream((PINTCDSP_DEVICE)Context);
 }
 
-static
 VOID
 IntcDspLogInterruptState(
     _In_ PINTCDSP_DEVICE Dev,

@@ -212,6 +212,7 @@ IntcDspInterruptRoutine(
 
 /* The DPC of the poll point of an asynchronous exception (E1c, intcdsp.c): the interrupt callback queues it at each of its runs, a period's included */
 VOID
+NTAPI
 IntcDspPeriodDpc(
     _In_ PKDPC Dpc,
     _In_opt_ PVOID DeferredContext,

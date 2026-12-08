@@ -206,6 +206,17 @@ IntcDspIpcAttach(
 /* The IPC self-test (SelfTest = 1): pipeline 1 created, paused, run, paused, reset and deleted, one exchange each with its line, then the summary. A failed exchange is logged by the send and the DSP is powered down, as every faulted link ends */
 static
 VOID
+IntcDspUnregisterInterrupt(
+    _Inout_ PINTCDSP_DEVICE Dev)
+{
+    NTSTATUS Status = Dev->Bus.UnregisterInterrupt(Dev->Bus.Context);
+
+    if (!NT_SUCCESS(Status))
+        IntcDspLog("unregistering the DSP interrupt: 0x%08lx\n", Status);
+}
+
+static
+VOID
 IntcDspIpcSelfTest(
     _Inout_ PINTCDSP_DEVICE Dev)
 {
@@ -243,7 +254,7 @@ IntcDspIpcSelfTest(
                    Dev->Fw.InterruptCount);
         if (Dev->InterruptRegistered)
         {
-            Dev->Bus.UnregisterInterrupt(Dev->Bus.Context);
+            IntcDspUnregisterInterrupt(Dev);
             Dev->InterruptRegistered = FALSE;
         }
     }
@@ -469,7 +480,11 @@ IntcDspReleaseStream(
         return;
     Dev->Bus.TriggerDSP(Dev->Bus.Context, Dev->Stream, FALSE);
     if (Dev->StreamPrepared)
-        Dev->Bus.CleanupDSP(Dev->Bus.Context, Dev->Stream);
+    {
+        Status = Dev->Bus.CleanupDSP(Dev->Bus.Context, Dev->Stream);
+        if (!NT_SUCCESS(Status))
+            IntcDspLog("cleaning up the boot stream: 0x%08lx\n", Status);
+    }
     Dev->StreamPrepared = FALSE;
     Status = Dev->Bus.FreeStream(Dev->Bus.Context, Dev->Stream);
     if (!NT_SUCCESS(Status))
@@ -508,7 +523,7 @@ IntcDspPowerOff(
     Dev->Booted = FALSE;
     if (Dev->InterruptRegistered)
     {
-        Dev->Bus.UnregisterInterrupt(Dev->Bus.Context);
+        IntcDspUnregisterInterrupt(Dev);
         Dev->InterruptRegistered = FALSE;
     }
     if (Dev->IdleHeld)
@@ -700,7 +715,7 @@ IntcDspBoot(
                    Dev->Fw.InterruptCount);
         if (Dev->InterruptRegistered)
         {
-            Dev->Bus.UnregisterInterrupt(Dev->Bus.Context);
+            IntcDspUnregisterInterrupt(Dev);
             Dev->InterruptRegistered = FALSE;
         }
     }
@@ -884,6 +899,7 @@ IntcDspUplinkPending(
 
 /* The DPC of the poll point (E1c): the interrupt callback queues it at each of its runs, a period's included (hwops.c IntcDspInterruptCallback). It reads the uplink's pending bit once, without a wait, and queues the work item when the bit is set; nothing is sent, nothing is booted and nothing is released at DISPATCH_LEVEL */
 VOID
+NTAPI
 IntcDspPeriodDpc(
     _In_ PKDPC Dpc,
     _In_opt_ PVOID DeferredContext,
@@ -902,6 +918,7 @@ IntcDspPeriodDpc(
 /* The work item of the poll point (E1c): at PASSIVE_LEVEL the manager's poll (stream.c IntcDspStreamsPoll), which reads what the firmware posted and faults as after a request that failed; the device is the work item's parent */
 static
 VOID
+NTAPI
 IntcDspPollWork(
     _In_ WDFWORKITEM WorkItem)
 {
@@ -956,6 +973,7 @@ IntcDspStreamIdleDown(
 /* The DPC of the idle timer (E2): the work item alone is queued here; the decision is the work item's, at PASSIVE_LEVEL */
 static
 VOID
+NTAPI
 IntcDspIdleDpc(
     _In_ PKDPC Dpc,
     _In_opt_ PVOID DeferredContext,
@@ -974,6 +992,7 @@ IntcDspIdleDpc(
 /* The work item of the idle timer (E2): the manager's decision under its lock, the device the work item's parent */
 static
 VOID
+NTAPI
 IntcDspIdleWork(
     _In_ WDFWORKITEM WorkItem)
 {
@@ -1068,6 +1087,7 @@ IntcDspEvtDeviceD0Exit(
 
 static
 VOID
+NTAPI
 IntcDspEvtDeviceContextCleanup(
     _In_ WDFOBJECT Object)
 {
@@ -1137,6 +1157,7 @@ IntcDspEvtDeviceAdd(
 }
 
 NTSTATUS
+NTAPI
 DriverEntry(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PUNICODE_STRING RegistryPath)

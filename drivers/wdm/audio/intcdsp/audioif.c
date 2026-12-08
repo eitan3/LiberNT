@@ -558,6 +558,7 @@ IntcDspAudioSetControl(
 
 static
 VOID
+NTAPI
 IntcDspAudioInterfaceReference(
     _In_ PVOID Context)
 {
@@ -631,6 +632,7 @@ IntcDspAudioEvtChildCompare(
 static
 _Must_inspect_result_
 NTSTATUS
+NTAPI
 IntcDspAudioEvtChildCreate(
     _In_ WDFCHILDLIST DeviceList,
     _In_ PWDF_CHILD_IDENTIFICATION_DESCRIPTION_HEADER IdentificationDescription,

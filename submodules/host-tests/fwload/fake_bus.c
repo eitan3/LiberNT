@@ -213,7 +213,7 @@ static void NoLock(PVOID Context)
 {
 }
 
-static void NoReference(PVOID Context)
+static void FAKE_BUS_CALL NoReference(PVOID Context)
 {
 }
 
