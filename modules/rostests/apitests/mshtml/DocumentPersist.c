@@ -413,3 +413,106 @@ START_TEST(DocumentInitNewEvents)
 Uninit:
     OleUninitialize();
 }
+
+static const CHAR MhtmlFile[] =
+    "MIME-Version: 1.0\r\n"
+    "Content-Type: multipart/related; type=\"text/html\"; boundary=\"----=_NextPart_000_00\"\r\n"
+    "\r\n"
+    "------=_NextPart_000_00\r\n"
+    "Content-Type: text/html; charset=\"Windows-1252\"\r\n"
+    "Content-Transfer-Encoding: quoted-printable\r\n"
+    "\r\n"
+    "<html><head><title>archive</title></head><body>archive</body></html>\r\n"
+    "------=_NextPart_000_00--\r\n";
+
+START_TEST(DocumentMhtml)
+{
+    IPersistMoniker *Persist = NULL;
+    IHTMLDocument2 *Document = NULL;
+    IMoniker *Moniker = NULL, *Current = NULL;
+    WCHAR Path[MAX_PATH], Url[MAX_PATH + 16], Expected[MAX_PATH + 32];
+    LPOLESTR Name = NULL;
+    HANDLE File;
+    DWORD Written;
+    BSTR Value = NULL;
+    CLSID Clsid;
+    MSG Message;
+    HRESULT hr;
+
+    hr = OleInitialize(NULL);
+    ok(hr == S_OK, "OleInitialize returned %08lx\n", hr);
+    hr = CoCreateInstance(&CLSID_MHTMLDocument, NULL, CLSCTX_INPROC_SERVER, &IID_IHTMLDocument2, (VOID **)&Document);
+    /* Wine htmldoc.c test_MHTMLDocument */
+    ok(hr == S_OK, "CoCreateInstance(CLSID_MHTMLDocument) returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Uninit;
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    ok(hr == S_OK, "QueryInterface(IPersistMoniker) returned %08lx\n", hr);
+    if (!Persist)
+        goto Done;
+    hr = IPersistMoniker_GetClassID(Persist, &Clsid);
+    ok(hr == S_OK && IsEqualCLSID(&Clsid, &CLSID_HTMLDocument), "GetClassID %08lx gave another class\n", hr);
+
+    GetTempPathW(ARRAYSIZE(Path), Path);
+    lstrcatW(Path, L"lntweb_archive.mht");
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile failed: %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        goto Done;
+    WriteFile(File, MhtmlFile, sizeof(MhtmlFile) - 1, &Written, NULL);
+    CloseHandle(File);
+    lstrcpyW(Url, L"file:///");
+    lstrcatW(Url, Path);
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    if (Moniker)
+    {
+        hr = IPersistMoniker_Load(Persist, FALSE, Moniker, NULL, 0);
+        ok(hr == S_OK, "Load returned %08lx\n", hr);
+        hr = IPersistMoniker_GetCurMoniker(Persist, &Current);
+        ok(hr == S_OK && Current, "GetCurMoniker returned %08lx\n", hr);
+        if (Current)
+        {
+            lstrcpyW(Expected, L"mhtml:");
+            hr = IMoniker_GetDisplayName(Moniker, NULL, NULL, &Name);
+            ok(hr == S_OK && Name, "GetDisplayName returned %08lx\n", hr);
+            if (Name)
+                lstrcatW(Expected, Name);
+            CoTaskMemFree(Name);
+            Name = NULL;
+            hr = IMoniker_GetDisplayName(Current, NULL, NULL, &Name);
+            /* Wine htmldoc.c test_Load: an MHTML document binds the mhtml: form of the moniker */
+            ok(hr == S_OK && Name && !lstrcmpiW(Name, Expected), "current moniker \"%ls\", expected \"%ls\"\n",
+               Name ? Name : L"(null)", Expected);
+            CoTaskMemFree(Name);
+            IMoniker_Release(Current);
+        }
+        for (;;)
+        {
+            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&Message);
+                DispatchMessageW(&Message);
+            }
+            hr = IHTMLDocument2_get_readyState(Document, &Value);
+            if (SUCCEEDED(hr) && Value && !wcscmp(Value, L"complete"))
+                break;
+            SysFreeString(Value);
+            Value = NULL;
+            MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+        SysFreeString(Value);
+        Value = NULL;
+        hr = IHTMLDocument2_get_title(Document, &Value);
+        ok(hr == S_OK && Value && !wcscmp(Value, L"archive"), "title %08lx \"%ls\"\n", hr, Value ? Value : L"(null)");
+        SysFreeString(Value);
+        IMoniker_Release(Moniker);
+    }
+    DeleteFileW(Path);
+Done:
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    IHTMLDocument2_Release(Document);
+Uninit:
+    OleUninitialize();
+}
