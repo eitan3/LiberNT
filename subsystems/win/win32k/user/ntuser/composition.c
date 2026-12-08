@@ -58,6 +58,8 @@ typedef struct _REDIRECT_ENTRY
     PRECTL       BlurRects;     /* window-relative DwmEnableBlur region         */
     ULONG        BlurRectCount;
     ULONG        BlurFlags;     /* DWM_BLUR_*                                    */
+    PVOID        PulledFrontSection; /* FRONT of the generation DWM last pulled */
+    ULONG        PulledGeneration;
     BOOL         Minimized;
     BOOL         Maximized;
     BOOL         MinRectValid;
@@ -121,8 +123,82 @@ static PSURFACE        g_DwmFrameSurfaceRefs[DWM_MAX_WINDOWS];
 static ULONG           g_DwmFrameSurfaceRefCount;
 
 static VOID
+IntCompositionReleasePulledFront(_Inout_ REDIRECT_ENTRY *Entry)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT((Entry->PulledFrontSection == NULL) == (Entry->PulledGeneration == 0));
+    if (Entry->PulledFrontSection != NULL)
+        ObDereferenceObject(Entry->PulledFrontSection);
+    Entry->PulledFrontSection = NULL;
+    Entry->PulledGeneration = 0;
+}
+
+/* A window torn down after the pull keeps its pulled FRONT openable too. */
+typedef struct _RETIRED_FRONT
+{
+    ULONG SurfaceId;
+    ULONG Generation;
+    PVOID Section;
+} RETIRED_FRONT;
+
+static RETIRED_FRONT g_DwmRetiredFronts[DWM_MAX_WINDOWS];
+static ULONG         g_DwmRetiredFrontCount;
+
+static VOID
+IntCompositionRetirePulledFront(_Inout_ REDIRECT_ENTRY *Entry)
+{
+    RETIRED_FRONT *Retired;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT((Entry->PulledFrontSection == NULL) == (Entry->PulledGeneration == 0));
+    if (Entry->PulledFrontSection == NULL)
+        return;
+    ASSERT(g_DwmRetiredFrontCount < ARRAYSIZE(g_DwmRetiredFronts));
+    if (g_DwmRetiredFrontCount >= ARRAYSIZE(g_DwmRetiredFronts))
+    {
+        IntCompositionReleasePulledFront(Entry);
+        return;
+    }
+    Retired = &g_DwmRetiredFronts[g_DwmRetiredFrontCount++];
+    Retired->SurfaceId = (ULONG)(Entry - g_Redirects);
+    Retired->Generation = Entry->PulledGeneration;
+    Retired->Section = Entry->PulledFrontSection;
+    Entry->PulledFrontSection = NULL;
+    Entry->PulledGeneration = 0;
+}
+
+static PVOID
+IntCompositionFindRetiredFront(_In_ ULONG SurfaceId, _In_ ULONG Generation)
+{
+    ULONG i;
+
+    ASSERT(UserIsEnteredExclusive());
+    for (i = 0; i < g_DwmRetiredFrontCount; i++)
+    {
+        if (g_DwmRetiredFronts[i].SurfaceId == SurfaceId && g_DwmRetiredFronts[i].Generation == Generation)
+            return g_DwmRetiredFronts[i].Section;
+    }
+    return NULL;
+}
+
+/* The FRONT section of a pulled generation stays openable the same way. */
+static VOID
+IntCompositionPinPulledFront(_Inout_ REDIRECT_ENTRY *Entry)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Entry->PulledFrontSection == NULL);
+    if (Entry->Redirect.Generation == 0 || Entry->Redirect.FrontSection == NULL)
+        return;
+    ObReferenceObject(Entry->Redirect.FrontSection);
+    Entry->PulledFrontSection = Entry->Redirect.FrontSection;
+    Entry->PulledGeneration = Entry->Redirect.Generation;
+}
+
+static VOID
 IntCompositionReleaseFrameSurfaces(VOID)
 {
+    ULONG i;
+
     while (g_DwmFrameSurfaceRefCount != 0)
     {
         ASSERT(UserIsEnteredExclusive());
@@ -130,6 +206,17 @@ IntCompositionReleaseFrameSurfaces(VOID)
 
         g_DwmFrameSurfaceRefs[g_DwmFrameSurfaceRefCount] = NULL;
         SURFACE_ShareUnlockSurface(Surface);
+    }
+    for (i = 0; i < g_RedirectHighWater; i++)
+        IntCompositionReleasePulledFront(&g_Redirects[i]);
+    while (g_DwmRetiredFrontCount != 0)
+    {
+        RETIRED_FRONT *Retired = &g_DwmRetiredFronts[--g_DwmRetiredFrontCount];
+
+        ASSERT(UserIsEnteredExclusive());
+        ASSERT(Retired->Section != NULL);
+        ObDereferenceObject(Retired->Section);
+        RtlZeroMemory(Retired, sizeof(*Retired));
     }
 }
 
@@ -1195,7 +1282,7 @@ IntCompositionIsDying(_In_ PWND Wnd)
 static PWND
 IntCompositionTopLevel(_In_ PWND Wnd)
 {
-    PWND ancestor = Wnd, desktop = UserGetDesktopWindow();
+    PWND ancestor = Wnd, desktop = (Wnd != NULL) ? co_GetDesktopWindow(Wnd) : NULL;
 
     if (Wnd == NULL || desktop == NULL || IntCompositionIsDying(Wnd))
         return NULL;
@@ -1243,6 +1330,7 @@ IntCompositionAlloc(_In_ PWND Wnd)
     {
         if (g_Redirects[i].Wnd == NULL)
         {
+            ASSERT(g_Redirects[i].PulledFrontSection == NULL);
             RtlZeroMemory(&g_Redirects[i], sizeof(REDIRECT_ENTRY));
             g_Redirects[i].Wnd = Wnd;
             g_RedirectWnds[i] = Wnd;
@@ -1279,10 +1367,10 @@ IntCompositionIsCompositable(_In_ PWND Wnd)
     if (!(Wnd->style & WS_VISIBLE))
         return FALSE;
     /* Top-level: parent is the desktop. */
-    if (Wnd->spwndParent == NULL || Wnd->spwndParent != UserGetDesktopWindow())
+    if (Wnd->spwndParent == NULL || Wnd->spwndParent != co_GetDesktopWindow(Wnd))
         return FALSE;
     /* The desktop window itself is the composition backdrop, not a layer. */
-    if (Wnd == UserGetDesktopWindow())
+    if (Wnd == co_GetDesktopWindow(Wnd))
         return FALSE;
     return TRUE;
 }
@@ -2004,7 +2092,7 @@ IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *
 
     ASSERT(Wnd != NULL);
     ASSERT(Dest != NULL);
-    if (!gbCompositionEnabled || Wnd->spwndParent != UserGetDesktopWindow() || Wnd == UserGetDesktopWindow())
+    if (!gbCompositionEnabled || Wnd->spwndParent != co_GetDesktopWindow(Wnd) || Wnd == co_GetDesktopWindow(Wnd))
         return FALSE;
 
     e = IntCompositionFind(Wnd);
@@ -2130,6 +2218,7 @@ IntCompositionOnWindowDestroy(_In_ PWND Wnd)
     }
     IntCompositionFreeSurface(&e->Redirect, FALSE);
     IntCompositionFreeBlur(e);
+    IntCompositionRetirePulledFront(e);
     e->Wnd = NULL;
     g_RedirectWnds[e - g_Redirects] = NULL;
     e->WindowRectValid = FALSE;
@@ -3693,7 +3782,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
      * publication even when its old-tuple acknowledgement raced destruction. */
     IntCompositionDrainDxPublications(g_DwmProcess, TRUE);
 
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     if (pwndDesktop == NULL || ScreenDeviceContext == NULL)
         return STATUS_DEVICE_NOT_READY;
 
@@ -3843,7 +3932,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         }
         if (w->style & WS_MINIMIZE)
         {
-            PWND Desktop = UserGetDesktopWindow();
+            PWND Desktop = UserGetInputDesktopWindow();
             RECTL Visible;
 
             HiddenMinimized = Desktop != NULL &&
@@ -4024,6 +4113,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             (Held || e->Redirect.Virtual ? e->Redirect.FrontCy : e->Redirect.cy);
         g_DwmFrameWindows[count].SurfaceId = (ULONG)(e - g_Redirects);
         g_DwmFrameWindows[count].Generation = NoRedirection ? 0 : e->Redirect.Generation;
+        if (!NoRedirection)
+            IntCompositionPinPulledFront(e);
         g_DwmFrameWindows[count].Stride = NoRedirection ? 0 :
             (ULONG)e->Redirect.psurfFront->SurfObj.lDelta;
         g_DwmFrameWindows[count].Damaged = wasDamaged ? 1 : 0;
@@ -4698,7 +4789,7 @@ IntCompositionCleanupProcess(_In_ PEPROCESS Process)
         return;
     IntCompositionDwmTeardown();
     IntCompositionSetEnabled(FALSE);
-    Desktop = UserGetDesktopWindow();
+    Desktop = UserGetInputDesktopWindow();
     if (Desktop != NULL)
         co_UserRedrawWindow(Desktop, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
@@ -4841,7 +4932,7 @@ IntCompositionDwmAttach(_In_ PVOID pUser)
         IntCompositionSetEnabled(TRUE);
         DceRedirectAllDCs();
         {
-            PWND pwndDesktop = UserGetDesktopWindow();
+            PWND pwndDesktop = UserGetInputDesktopWindow();
             if (pwndDesktop != NULL)
             {
                 co_UserRedrawWindow(pwndDesktop, NULL, NULL,
@@ -4873,7 +4964,7 @@ IntCompositionDwmAttach(_In_ PVOID pUser)
     }
 
     {
-        PWND pwndDesktop = UserGetDesktopWindow();
+        PWND pwndDesktop = UserGetInputDesktopWindow();
         if (pwndDesktop != NULL)
             co_UserRedrawWindow(pwndDesktop, NULL, NULL,
                                 RDW_INVALIDATE | RDW_ERASE | RDW_FRAME |
@@ -4896,8 +4987,10 @@ IntCompositionDwmOpenSurface(_In_ PVOID pUser)
     DWM_OPEN_SURFACE req = {0};
     REDIRECT_ENTRY *e;
     HANDLE hSection = NULL;
+    PVOID Section;
     NTSTATUS Status;
 
+    ASSERT(UserIsEnteredExclusive());
     if (!gbCompositionEnabled)
         return STATUS_DEVICE_NOT_READY;
     if (PsGetCurrentProcess() != g_DwmProcess)
@@ -4918,12 +5011,18 @@ IntCompositionDwmOpenSurface(_In_ PVOID pUser)
         return STATUS_INVALID_PARAMETER;
 
     e = &g_Redirects[req.SurfaceId];
-    if (e->Wnd == NULL ||
-        e->Redirect.Generation != req.Generation ||
-        e->Redirect.FrontSection == NULL)
+    if (req.Generation == 0)
+        return STATUS_INVALID_PARAMETER;
+    if (e->Wnd != NULL && e->Redirect.Generation == req.Generation && e->Redirect.FrontSection != NULL)
+        Section = e->Redirect.FrontSection;
+    else if (e->Wnd != NULL && e->PulledGeneration == req.Generation)
+        Section = e->PulledFrontSection;
+    else
+        Section = IntCompositionFindRetiredFront(req.SurfaceId, req.Generation);
+    if (Section == NULL)
         return STATUS_INVALID_PARAMETER;
 
-    Status = ObOpenObjectByPointer(e->Redirect.FrontSection, 0, NULL,
+    Status = ObOpenObjectByPointer(Section, 0, NULL,
                                    SECTION_MAP_READ, MmSectionObjectType,
                                    UserMode, &hSection);
     if (!NT_SUCCESS(Status))
@@ -6055,7 +6154,7 @@ IntCompositionBeginPrintRedirect(_In_ PWND Wnd)
 
     if (gbCompositionEnabled || g_PrintRedirectWnd != NULL)
         return FALSE;
-    if (Wnd == UserGetDesktopWindow() || Wnd->spwndParent != UserGetDesktopWindow())
+    if (Wnd == co_GetDesktopWindow(Wnd) || Wnd->spwndParent != co_GetDesktopWindow(Wnd))
         return FALSE;
 
     e = IntCompositionFind(Wnd);
@@ -6068,6 +6167,7 @@ IntCompositionBeginPrintRedirect(_In_ PWND Wnd)
     if (IntCompositionEnsureSurface(Wnd, &e->Redirect) == NULL)
     {
         IntCompositionFreeSurface(&e->Redirect, FALSE);
+        IntCompositionReleasePulledFront(e);
         e->Wnd = NULL;
         g_RedirectWnds[e - g_Redirects] = NULL;
         return FALSE;
@@ -6099,6 +6199,7 @@ IntCompositionEndPrintRedirect(_In_ PWND Wnd)
     {
         IntCompositionFreeSurface(&e->Redirect, FALSE);
         IntCompositionFreeBlur(e);
+        IntCompositionRetirePulledFront(e);
         e->Wnd = NULL;
         g_RedirectWnds[e - g_Redirects] = NULL;
     }
@@ -6151,8 +6252,8 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
                  * keeps drawing into a direct DC with a stale VisRgn after
                  * the window is shown — an eternally black GL window. */
                 if (ancestor->head.pti != NULL &&
-                    ancestor->spwndParent == UserGetDesktopWindow() &&
-                    ancestor != UserGetDesktopWindow())
+                    ancestor->spwndParent == co_GetDesktopWindow(ancestor) &&
+                    ancestor != co_GetDesktopWindow(ancestor))
                 {
                     if (e == NULL)
                         e = IntCompositionAlloc(ancestor);
@@ -6390,7 +6491,7 @@ IntCompositionWatchdog(VOID)
     IntCompositionSetEnabled(FALSE);
 
     {
-        PWND pwndDesktop = UserGetDesktopWindow();
+        PWND pwndDesktop = UserGetInputDesktopWindow();
         if (pwndDesktop != NULL)
             co_UserRedrawWindow(pwndDesktop, NULL, NULL,
                                 RDW_INVALIDATE | RDW_ERASE | RDW_FRAME |
@@ -6443,6 +6544,7 @@ IntCompositionSetEnabled(_In_ BOOL bEnable)
             {
                 IntCompositionFreeSurface(&g_Redirects[i].Redirect, FALSE);
                 IntCompositionFreeBlur(&g_Redirects[i]);
+                IntCompositionReleasePulledFront(&g_Redirects[i]);
                 g_Redirects[i].Wnd = NULL;
                 g_RedirectWnds[i] = NULL;
             }

@@ -653,6 +653,20 @@ static BOOL IsInputDesktop(HDESK Desk)
     return Same;
 }
 
+static BOOL IsCompositionEnabled(void)
+{
+    BOOL Composition = FALSE;
+    HMODULE Dwmapi = LoadLibraryW(L"dwmapi.dll");
+    HRESULT (WINAPI *pDwmIsCompositionEnabled)(BOOL *);
+
+    pDwmIsCompositionEnabled = Dwmapi ? (void *)GetProcAddress(Dwmapi, "DwmIsCompositionEnabled") : NULL;
+    if (pDwmIsCompositionEnabled == NULL || FAILED(pDwmIsCompositionEnabled(&Composition)))
+        Composition = FALSE;
+    if (Dwmapi)
+        FreeLibrary(Dwmapi);
+    return Composition;
+}
+
 static void CheckDisplayDc(PCSTR Label, HDC Dc, BOOL Visible, COLORREF Color)
 {
     RECT Rect = { 0, 0, 8, 8 };
@@ -662,10 +676,13 @@ static void CheckDisplayDc(PCSTR Label, HDC Dc, BOOL Visible, COLORREF Color)
     FillRect(Dc, &Rect, Brush);
     DeleteObject(Brush);
     Pixel = GetPixel(Dc, 4, 4);
-    if (Visible)
-        ok(Pixel == Color, "%s: pixel 0x%lx, expected 0x%lx\n", Label, Pixel, Color);
-    else
+    if (!Visible)
         ok(Pixel == CLR_INVALID, "%s: pixel 0x%lx, expected CLR_INVALID\n", Label, Pixel);
+    else if (IsCompositionEnabled())
+        /* The compositor may present over screen DC drawing at any frame, so only the readback is certain */
+        ok(Pixel != CLR_INVALID, "%s: pixel CLR_INVALID, expected a screen pixel\n", Label);
+    else
+        ok(Pixel == Color, "%s: pixel 0x%lx, expected 0x%lx\n", Label, Pixel, Color);
 }
 
 static DWORD WINAPI DisplayDcDesktopThread(PVOID Param)
@@ -719,6 +736,7 @@ static void Test_DisplayDcDesktop(void)
         skip("The thread desktop is not the input desktop\n");
         return;
     }
+    trace("desktop composition %s\n", IsCompositionEnabled() ? "on" : "off");
     Context.Desk = CreateDesktopW(L"DisplayDcDesktop", NULL, NULL, 0, GENERIC_ALL, NULL);
     ok(Context.Desk != NULL, "CreateDesktopW failed: %lu\n", GetLastError());
     if (Context.Desk == NULL)
@@ -758,6 +776,193 @@ static void Test_DisplayDcDesktop(void)
     CloseHandle(Context.Created);
     CloseHandle(Context.Done);
     CloseDesktop(Context.Desk);
+}
+
+typedef struct _THREAD_DESKTOP_WINDOW
+{
+    HDESK Desk;
+    HWND InputDesktopWindow;
+    HWND DesktopWindow;
+    HWND Window;
+    HWND MessageWindow;
+    HANDLE Created;
+    HANDLE Done;
+} THREAD_DESKTOP_WINDOW;
+
+static const WCHAR ThreadDesktopWindowTitle[] = L"ThreadDesktopWindowProbe";
+static const WCHAR ThreadMessageWindowTitle[] = L"ThreadMessageWindowProbe";
+
+static BOOL CALLBACK FindWindowProc(HWND hwnd, LPARAM lParam)
+{
+    HWND *Search = (HWND *)lParam;
+
+    if (hwnd != Search[0])
+        return TRUE;
+    Search[1] = hwnd;
+    return FALSE;
+}
+
+static BOOL EnumFindsWindow(HWND Window)
+{
+    HWND Search[2] = { Window, NULL };
+
+    EnumWindows(FindWindowProc, (LPARAM)Search);
+    return Search[1] == Window;
+}
+
+static BOOL ChildrenContain(HWND Parent, HWND Window)
+{
+    HWND Child;
+
+    for (Child = GetWindow(Parent, GW_CHILD); Child != NULL; Child = GetWindow(Child, GW_HWNDNEXT))
+    {
+        if (Child == Window)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void CheckScreenDcWindow(PCSTR Label, HWND Desktop)
+{
+    HDC Dc = GetDC(NULL);
+    HWND Window;
+
+    ok(Dc != NULL, "%s: GetDC(NULL) failed\n", Label);
+    if (Dc == NULL)
+        return;
+    Window = WindowFromDC(Dc);
+    ok(Window == Desktop, "%s: WindowFromDC(GetDC(NULL)) returned %p, expected %p\n", Label, Window, Desktop);
+    ReleaseDC(NULL, Dc);
+}
+
+static void CheckThreadMessageWindows(THREAD_DESKTOP_WINDOW *Context)
+{
+    HWND MessageParent, Found, Child, Parent;
+
+    Context->MessageWindow = CreateWindowExW(0, L"STATIC", ThreadMessageWindowTitle, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    ok(Context->MessageWindow != NULL, "CreateWindowExW(HWND_MESSAGE) failed: %lu\n", GetLastError());
+    if (Context->MessageWindow == NULL)
+        return;
+    MessageParent = GetAncestor(Context->MessageWindow, GA_PARENT);
+    ok(MessageParent != NULL, "no parent for the message-only window\n");
+    Found = FindWindowExW(HWND_MESSAGE, NULL, L"STATIC", ThreadMessageWindowTitle);
+    ok(Found == Context->MessageWindow, "FindWindowExW(HWND_MESSAGE) returned %p, expected %p\n", Found, Context->MessageWindow);
+    Child = CreateWindowExW(0, L"STATIC", NULL, WS_CHILD, 0, 0, 5, 5, Context->Window, NULL, NULL, NULL);
+    ok(Child != NULL, "CreateWindowExW failed for the child: %lu\n", GetLastError());
+    if (Child == NULL)
+        return;
+    SetParent(Child, HWND_MESSAGE);
+    Parent = GetAncestor(Child, GA_PARENT);
+    ok(Parent == MessageParent, "SetParent(HWND_MESSAGE) gave parent %p, expected the thread's message window %p\n", Parent, MessageParent);
+    DestroyWindow(Child);
+}
+
+static DWORD WINAPI ThreadDesktopWindowThread(PVOID Param)
+{
+    THREAD_DESKTOP_WINDOW *Context = Param;
+    POINT Point = { 5, 5 };
+    RECT Rect = { 0 };
+    HWND Desktop, Child;
+    BOOL Set = SetThreadDesktop(Context->Desk);
+
+    ok(Set, "SetThreadDesktop failed: %lu\n", GetLastError());
+    if (Set)
+    {
+        Desktop = GetDesktopWindow();
+        Context->DesktopWindow = Desktop;
+        ok(Desktop != NULL, "no desktop window\n");
+        ok(Desktop != Context->InputDesktopWindow, "GetDesktopWindow returned the input desktop's window %p\n", Desktop);
+        CheckScreenDcWindow("thread on the created desktop", Desktop);
+        ok(GetWindowRect(Desktop, &Rect), "GetWindowRect failed: %lu\n", GetLastError());
+        ok(Rect.left == GetSystemMetrics(SM_XVIRTUALSCREEN) && Rect.top == GetSystemMetrics(SM_YVIRTUALSCREEN) &&
+           Rect.right - Rect.left == GetSystemMetrics(SM_CXVIRTUALSCREEN) && Rect.bottom - Rect.top == GetSystemMetrics(SM_CYVIRTUALSCREEN),
+           "desktop window rectangle (%ld,%ld)-(%ld,%ld), expected the virtual screen\n", Rect.left, Rect.top, Rect.right, Rect.bottom);
+        Context->Window = CreateWindowExW(0, L"STATIC", ThreadDesktopWindowTitle, WS_POPUP | SS_NOTIFY, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+        ok(Context->Window != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+        if (Context->Window != NULL)
+        {
+            HWND Parent = GetAncestor(Context->Window, GA_PARENT);
+            HWND Found = FindWindowW(L"STATIC", ThreadDesktopWindowTitle);
+
+            ok(Parent == Desktop, "parent %p, expected the thread's desktop window %p\n", Parent, Desktop);
+            ok(Found == Context->Window, "FindWindowW returned %p, expected %p\n", Found, Context->Window);
+            ok(EnumFindsWindow(Context->Window), "EnumWindows did not find the thread's window\n");
+            ok(ChildrenContain(Desktop, Context->Window), "the window is not a child of the thread's desktop window\n");
+            ShowWindow(Context->Window, SW_SHOWNOACTIVATE);
+            Found = WindowFromPoint(Point);
+            ok(Found == Context->Window, "WindowFromPoint returned %p, expected the thread's window %p\n", Found, Context->Window);
+            Child = CreateWindowExW(0, L"STATIC", NULL, WS_CHILD, 0, 0, 5, 5, Context->Window, NULL, NULL, NULL);
+            ok(Child != NULL, "CreateWindowExW failed for the child: %lu\n", GetLastError());
+            if (Child != NULL)
+            {
+                SetParent(Child, NULL);
+                Parent = GetAncestor(Child, GA_PARENT);
+                ok(Parent == Desktop, "SetParent(NULL) gave parent %p, expected the thread's desktop window %p\n", Parent, Desktop);
+                DestroyWindow(Child);
+            }
+            CheckThreadMessageWindows(Context);
+        }
+    }
+    SetEvent(Context->Created);
+    WaitForSingleObject(Context->Done, INFINITE);
+    if (Context->MessageWindow != NULL)
+        DestroyWindow(Context->MessageWindow);
+    if (Context->Window != NULL)
+        DestroyWindow(Context->Window);
+    return 0;
+}
+
+static void Test_ThreadDesktopWindow(void)
+{
+    THREAD_DESKTOP_WINDOW Context = { 0 };
+    HWINSTA ProcessStation = GetProcessWindowStation();
+    HWINSTA InteractiveStation;
+    HANDLE Thread;
+
+    Context.InputDesktopWindow = GetDesktopWindow();
+    InteractiveStation = OpenWindowStationW(L"WinSta0", FALSE, WINSTA_ALL_ACCESS);
+    ok(InteractiveStation != NULL, "OpenWindowStationW failed: %lu\n", GetLastError());
+    if (InteractiveStation == NULL)
+        return;
+    ok(SetProcessWindowStation(InteractiveStation), "SetProcessWindowStation failed: %lu\n", GetLastError());
+    Context.Desk = CreateDesktopW(L"ThreadDesktopWindow", NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(Context.Desk != NULL, "CreateDesktopW failed: %lu\n", GetLastError());
+    if (Context.Desk == NULL)
+    {
+        SetProcessWindowStation(ProcessStation);
+        CloseWindowStation(InteractiveStation);
+        return;
+    }
+    Context.Created = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Context.Done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Thread = CreateThread(NULL, 0, ThreadDesktopWindowThread, &Context, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (Thread != NULL)
+    {
+        HWND Found;
+
+        WaitForSingleObject(Context.Created, INFINITE);
+        ok(GetDesktopWindow() == Context.InputDesktopWindow, "GetDesktopWindow changed to %p\n", GetDesktopWindow());
+        ok(Context.DesktopWindow != Context.InputDesktopWindow, "both desktops have the window %p\n", Context.DesktopWindow);
+        CheckScreenDcWindow("thread on the first desktop", Context.InputDesktopWindow);
+        if (Context.Window != NULL)
+        {
+            Found = FindWindowW(L"STATIC", ThreadDesktopWindowTitle);
+            ok(Found == NULL, "FindWindowW found %p on another desktop\n", Found);
+            Found = FindWindowExW(HWND_MESSAGE, NULL, L"STATIC", ThreadMessageWindowTitle);
+            ok(Found == NULL, "FindWindowExW(HWND_MESSAGE) found %p on another desktop\n", Found);
+            ok(!EnumFindsWindow(Context.Window), "EnumWindows found a window of another desktop\n");
+            ok(!ChildrenContain(Context.InputDesktopWindow, Context.Window), "a window of another desktop is a child of this desktop window\n");
+        }
+        SetEvent(Context.Done);
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+    }
+    CloseHandle(Context.Created);
+    CloseHandle(Context.Done);
+    CloseDesktop(Context.Desk);
+    SetProcessWindowStation(ProcessStation);
+    CloseWindowStation(InteractiveStation);
 }
 
 static ACCESS_MASK GrantedAccess(HANDLE Handle)
@@ -825,4 +1030,5 @@ START_TEST(desktop)
     Test_OpenDesktopAccess();
     Test_DesktopWindowVisible();
     Test_DisplayDcDesktop();
+    Test_ThreadDesktopWindow();
 }
