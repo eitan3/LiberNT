@@ -211,7 +211,6 @@ struct _COLLECT
 
 static
 BOOLEAN
-NTAPI
 Collect(
     _In_ const SOFTPLG_BLOCK* Block,
     _In_opt_ PVOID Context)

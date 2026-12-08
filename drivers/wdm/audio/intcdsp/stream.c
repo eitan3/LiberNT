@@ -1034,6 +1034,17 @@ IntcDspStreamHoldBuffer(
     Stream->Bytes = 0;
 }
 
+static
+VOID
+IntcDspStreamCheck(
+    _In_ PINTCDSP_STREAMS Streams,
+    _In_ NTSTATUS Status,
+    _In_z_ const char* What)
+{
+    if (!NT_SUCCESS(Status))
+        IntcDspStreamLog(Streams, "stream: %s: 0x%08x\n", What, Status);
+}
+
 /* The buffer of a stream given back to the bus: its mapping is dropped first, then the software bound off and the pages freed; the owner's release, from the pin's free of a live stream and from a transition that failed without a fault, where the pin never had the buffer */
 static
 VOID
@@ -1049,7 +1060,8 @@ IntcDspStreamReleaseBuffer(
         Streams->Ops->Unmap(Streams->Ops->Context, Stream->Mdl);
     Bus->DSPDisableSPIB(Bus->Context, Stream->Handle);
     IntcDspTrace(Streams, Stream, INTCDSP_TRACE_SPIB_OFF, 0, 0, 0);
-    Bus->FreeDmaBufferWithNotification(Bus->Context, Stream->Handle, Stream->Mdl, Stream->Bytes);
+    IntcDspStreamCheck(Streams, Bus->FreeDmaBufferWithNotification(Bus->Context, Stream->Handle, Stream->Mdl, Stream->Bytes),
+                       "freeing the buffer");
     IntcDspTrace(Streams, Stream, INTCDSP_TRACE_BUFFER_FREE, 0, 0, (UINT32)Stream->Bytes);
     Stream->Mdl = NULL;
     Stream->Bytes = 0;
@@ -1066,14 +1078,14 @@ IntcDspStreamLetGo(
 
     if (Stream->State == IntcDspStreamStateRunning)
     {
-        Bus->SetDmaEngineState(Bus->Context, Stream->Handle, PauseState);
+        IntcDspStreamCheck(Streams, Bus->SetDmaEngineState(Bus->Context, Stream->Handle, PauseState), "pausing the DMA engine");
         IntcDspTrace(Streams, Stream, INTCDSP_TRACE_STOP, 0, 0, PauseState);
     }
     IntcDspStreamHoldBuffer(Streams, Stream);
     if (Stream->Handle != NULL)
     {
         IntcDspTrace(Streams, Stream, INTCDSP_TRACE_FREE, 0, 0, 0);
-        Bus->FreeStream(Bus->Context, Stream->Handle);
+        IntcDspStreamCheck(Streams, Bus->FreeStream(Bus->Context, Stream->Handle), "freeing the stream");
         Stream->Handle = NULL;
         Streams->Freed++;
     }
@@ -2161,7 +2173,8 @@ IntcDspStreamPauseLocked(
         if (NT_SUCCESS(Status))
             Streams->PipelineState[P] = SOFIPC4_PIPELINE_STATE_PAUSED;
     }
-    Streams->Bus->SetDmaEngineState(Streams->Bus->Context, Stream->Handle, PauseState);
+    IntcDspStreamCheck(Streams, Streams->Bus->SetDmaEngineState(Streams->Bus->Context, Stream->Handle, PauseState),
+                       "pausing the DMA engine");
     IntcDspTrace(Streams, Stream, INTCDSP_TRACE_STOP, 0, 0, PauseState);
     Stream->State = IntcDspStreamStatePaused;
     if (!NT_SUCCESS(Status))
