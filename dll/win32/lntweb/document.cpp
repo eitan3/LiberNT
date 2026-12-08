@@ -925,11 +925,27 @@ private:
     bool m_Listed = false;
 };
 
+class WindowServices : public IServiceProvider
+{
+public:
+    explicit WindowServices(Window *Owner) : m_Owner(Owner) {}
+
+    STDMETHODIMP QueryInterface(REFIID Iid, void **Object) override;
+    STDMETHODIMP_(ULONG) AddRef() override;
+    STDMETHODIMP_(ULONG) Release() override;
+    STDMETHODIMP QueryService(REFGUID Service, REFIID Iid, void **Object) override;
+
+private:
+    Window *m_Owner;
+};
+
 class Window : public BridgeImplIHTMLWindow2, public IConnectionPointContainer, public IHTMLPrivateWindow, public BridgeOwner
 {
 public:
     explicit Window(Document *Owner);
     virtual ~Window();
+
+    HRESULT QueryService(REFGUID Service, REFIID Iid, void **Object);
 
     STDMETHODIMP QueryInterface(REFIID Iid, void **Object) override;
     STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
@@ -989,6 +1005,7 @@ private:
     ConnectionPoint m_EventsPoint{ static_cast<IHTMLWindow2 *>(this), DIID_HTMLWindowEvents };
     ConnectionPoint m_Events2Point{ static_cast<IHTMLWindow2 *>(this), DIID_HTMLWindowEvents2 };
     WindowDispatchEx m_DispatchEx{ this };
+    WindowServices m_Services{ this };
 };
 
 class ViewObject : public IViewObjectEx
@@ -1558,6 +1575,7 @@ public:
     SIZEL Extent() const { return m_Extent; }
     void Draw(HDC Dc, const RECT &Bounds);
     void Start();
+    void NotifyInPlace();
     HWND View() const { return m_View; }
     const LOGPALETTE *Palette() const { return m_Palette.empty() ? nullptr : (const LOGPALETTE *)m_Palette.data(); }
     HRESULT Markup(std::string &Text);
@@ -2464,6 +2482,10 @@ Window::QueryInterface(REFIID Iid, void **Object)
     {
         *Object = static_cast<IDispatchEx *>(&m_DispatchEx);
     }
+    else if (IsEqualIID(Iid, IID_IServiceProvider))
+    {
+        *Object = static_cast<IServiceProvider *>(&m_Services);
+    }
     else if (!IsEqualIID(Iid, IID_IHTMLWindow2))
     {
         *Object = m_Bridges.Find(Iid, this, WindowBridges);
@@ -2602,6 +2624,48 @@ Window::Invoke(DISPID Id, REFIID, LCID, WORD Flags, DISPPARAMS *Params, VARIANT 
     if (!m_Owner)
         return E_ACCESSDENIED;
     return m_Owner->DynamicInvoke("globalThis", Id, Flags, Params, Result);
+}
+
+STDMETHODIMP
+WindowServices::QueryInterface(REFIID Iid, void **Object)
+{
+    return static_cast<IHTMLWindow2 *>(m_Owner)->QueryInterface(Iid, Object);
+}
+
+STDMETHODIMP_(ULONG)
+WindowServices::AddRef()
+{
+    return static_cast<IHTMLWindow2 *>(m_Owner)->AddRef();
+}
+
+STDMETHODIMP_(ULONG)
+WindowServices::Release()
+{
+    return static_cast<IHTMLWindow2 *>(m_Owner)->Release();
+}
+
+STDMETHODIMP
+WindowServices::QueryService(REFGUID Service, REFIID Iid, void **Object)
+{
+    return m_Owner->QueryService(Service, Iid, Object);
+}
+
+HRESULT
+Window::QueryService(REFGUID Service, REFIID Iid, void **Object)
+{
+    IServiceProvider *Services = nullptr;
+    HRESULT hr;
+
+    if (!Object)
+        return E_POINTER;
+    *Object = nullptr;
+    if (IsEqualGUID(Service, IID_IHTMLWindow2))
+        return static_cast<IHTMLWindow2 *>(this)->QueryInterface(Iid, Object);
+    if (!m_Owner || FAILED(static_cast<IHTMLDocument2 *>(m_Owner)->QueryInterface(IID_IServiceProvider, (void **)&Services)))
+        return E_NOINTERFACE;
+    hr = Services->QueryService(Service, Iid, Object);
+    Services->Release();
+    return hr;
 }
 
 STDMETHODIMP
@@ -3891,6 +3955,7 @@ Document::Activate(IOleInPlaceSite *Site, LPCRECT Rect, bool UI)
             SetTimer(m_View, LNTWEB_UPDATE_TIMER, 100, UpdateTimerProc);
         }
         m_InPlaceActive = true;
+        NotifyInPlace();
         if (SUCCEEDED(Site->QueryInterface(IID_IOleInPlaceSiteEx, (void **)&SiteEx)) && SiteEx)
         {
             BOOL NoRedraw = FALSE;
@@ -3905,6 +3970,7 @@ Document::Activate(IOleInPlaceSite *Site, LPCRECT Rect, bool UI)
         if (FAILED(hr))
         {
             m_InPlaceActive = false;
+            NotifyInPlace();
             ShowWindow(m_View, SW_HIDE);
             SetParent(m_View, m_Parking);
             ReleaseSite();
@@ -3988,6 +4054,7 @@ Document::InPlaceDeactivate()
     m_Focus = false;
     NotifyFocus();
     m_InPlaceActive = false;
+    NotifyInPlace();
     if (m_ActiveSite)
     {
         if (SUCCEEDED(m_ActiveSite->QueryInterface(IID_IOleInPlaceSiteEx, (void **)&SiteEx)) && SiteEx)
@@ -4243,11 +4310,20 @@ Document::BeginLoad(const std::string &Data, const std::string &Url)
 }
 
 void
+Document::NotifyInPlace()
+{
+    ScriptValue Ignored;
+
+    RunHook(m_InPlaceActive ? "__lntInPlace(true)" : "__lntInPlace(false)", Ignored);
+}
+
+void
 Document::Start()
 {
     if (!m_Pending)
         return;
     m_Pending = false;
+    m_Info.InPlaceActive = m_InPlaceActive;
     if (!LoadView(m_View, m_Html, m_Url, true, m_Info))
     {
         SetState(READYSTATE_INTERACTIVE);
@@ -5721,12 +5797,14 @@ Document::Evaluate(const std::string &Code, ScriptValue &Result, bool Report)
     bool Done;
 
     AddRef();
-    if (!m_Started)
+    if (!m_Started || (m_Pending && !ViewScript(m_View)))
     {
+        DocumentInfo Blank;
+
+        Blank.InPlaceActive = m_InPlaceActive;
+        LoadView(m_View, std::string(), m_Started ? std::string("about:blank") : m_Url, true, Blank);
         m_Started = true;
-        LoadView(m_View, std::string(), m_Url, true);
     }
-    Start();
     Done = EvaluateScript(ViewScript(m_View), Code, Result, Report);
     if (!Done)
         Trace("eval not run: " + Code.substr(0, 200));
@@ -5849,6 +5927,9 @@ Document::BridgeCall(const std::string &Target, const char *Interface, const cha
     {
         if (Value.Text.find("lntweb-missing") != std::string::npos)
             return BridgeUnsupported(Interface, Name);
+        size_t Status = Value.Text.find("lntweb-hresult:");
+        if (Status != std::string::npos)
+            return (HRESULT)strtoul(Value.Text.c_str() + Status + 15, nullptr, 10);
         Trace(std::string(Interface) + "::" + Name + ": " + Value.Text);
         return E_FAIL;
     }
