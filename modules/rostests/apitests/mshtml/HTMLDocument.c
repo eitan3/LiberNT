@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     CLSID_HTMLDocument without Wine Gecko: creation, loading from a stream and a moniker,
  *              in-place activation, script and window.external, script errors with a long page URL and
  *              long messages (from fix/mshtml-lntweb fad33b2d5bc)

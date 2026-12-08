@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     The WebBrowser control reaches its page without Wine Gecko: Navigate2, the
  *              DWebBrowserEvents2 sequence and the document, compared check by check with Windows 11
  *              (from fix/mshtml-lntweb 746ee4dc603)
