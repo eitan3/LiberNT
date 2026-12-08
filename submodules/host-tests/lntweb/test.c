@@ -217,6 +217,25 @@ NativeEvalScript(JSContext *Context, JSValueConst This, int Count, JSValueConst 
     return JS_UNDEFINED;
 }
 
+static JSValue
+NativeState(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)Context;
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeExternal(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    return JS_ThrowTypeError(Context, "window.external is not available");
+}
+
 static bool
 Eval(JSContext *Context, const char *Code, size_t Length, const char *Name)
 {
@@ -291,6 +310,16 @@ Query(JSContext *Context, const char *Expression)
     return Copy;
 }
 
+static char *
+ViewId(JSContext *Context, const char *Id)
+{
+    char Expression[256];
+
+    snprintf(Expression, sizeof(Expression),
+             "new DOMParser().parseFromString(__lntSerialize(), 'text/html').getElementById('%s').getAttribute('data-lntid')", Id);
+    return Query(Context, Expression);
+}
+
 static void
 Run(JSContext *Context, const char *Code)
 {
@@ -318,6 +347,8 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "request", JS_NewCFunction(Context, NativeRequest, "request", 4));
     JS_SetPropertyStr(Context, Native, "fetch", JS_NewCFunction(Context, NativeFetch, "fetch", 1));
     JS_SetPropertyStr(Context, Native, "evalScript", JS_NewCFunction(Context, NativeEvalScript, "evalScript", 2));
+    JS_SetPropertyStr(Context, Native, "external", JS_NewCFunction(Context, NativeExternal, "external", 1));
+    JS_SetPropertyStr(Context, Native, "state", JS_NewCFunction(Context, NativeState, "state", 1));
     JS_SetPropertyStr(Context, Native, "userAgent", JS_NewString(Context, "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"));
     JS_SetPropertyStr(Context, Native, "language", JS_NewString(Context, "en-US"));
     JS_SetPropertyStr(Context, Native, "screenWidth", JS_NewInt32(Context, 1280));
@@ -433,7 +464,7 @@ TestHash(const char *Library, size_t LibraryLength, const char *Bootstrap, size_
     Html = Query(Context, "__lntSerialize()");
     CHECK(strstr(Html, "data-lnt-target") == NULL, "no target before a fragment is set");
     free(Html);
-    Open_ = Query(Context, "document.getElementById('open').getAttribute('data-lntid')");
+    Open_ = ViewId(Context, "open");
     snprintf(Code, sizeof(Code), "__lntClick('%s', [])", Open_);
     Run(Context, Code);
     FireTimers(Runtime, Context);
@@ -505,10 +536,10 @@ TestHotel(const char *Library, size_t LibraryLength, const char *Bootstrap, size
     CHECK(strstr(Html, ">Ready<") != NULL, "the timer changed the page");
     free(Html);
 
-    Room = Query(Context, "document.getElementById('room').getAttribute('data-lntid')");
-    Accept = Query(Context, "document.getElementById('accept').getAttribute('data-lntid')");
-    Go = Query(Context, "document.getElementById('go').getAttribute('data-lntid')");
-    Plan = Query(Context, "document.getElementById('plan').getAttribute('data-lntid')");
+    Room = ViewId(Context, "room");
+    Accept = ViewId(Context, "accept");
+    Go = ViewId(Context, "go");
+    Plan = ViewId(Context, "plan");
 
     snprintf(Code, sizeof(Code), "__lntImplicitSubmit('%s', [{id: '%s', value: ''}])", Room, Room);
     Run(Context, Code);
@@ -564,10 +595,9 @@ TestApi(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t
     CHECK(strstr(RequestLine, "Content-Type: text/plain;charset=UTF-8|probe") != NULL,
           "fetch sends a default content type: %s", RequestLine);
 
-    Email = Query(Context, "document.getElementById('email').getAttribute('data-lntid') || (__lntSerialize(), "
-                           "document.getElementById('email').getAttribute('data-lntid'))");
-    Send = Query(Context, "document.getElementById('send').getAttribute('data-lntid')");
-    Stay = Query(Context, "document.getElementById('stay').getAttribute('data-lntid')");
+    Email = ViewId(Context, "email");
+    Send = ViewId(Context, "send");
+    Stay = ViewId(Context, "stay");
 
     snprintf(Code, sizeof(Code), "__lntClick('%s', [])", Stay);
     Run(Context, Code);
@@ -590,6 +620,61 @@ TestApi(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t
     Close(Runtime, Context);
 }
 
+static void
+TestEmptyPage(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    Load(Runtime, Context, "", "about:blank");
+    Value = Query(Context, "String(document.documentElement) + ' ' + String(document.body) + ' [' + __lntSerialize() + ']'");
+    CHECK(strcmp(Value, "null null []") == 0, "an empty page has no document element and serializes to nothing: %s", Value);
+    free(Value);
+    Run(Context, "document.open(); document.write('<p>fresh</p>'); document.close()");
+    FireTimers(Runtime, Context);
+    Value = Query(Context, "document.body.localName + ' ' + (__lntSerialize().indexOf('>fresh</p></body></html>') > 0)");
+    CHECK(strcmp(Value, "body true") == 0, "a page written into the empty page: %s", Value);
+    free(Value);
+    CHECK(Reports == 0, "%d script errors with an empty page", Reports);
+    Close(Runtime, Context);
+}
+
+static void
+TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char LongPage[] =
+        "file:///C:/NVIDIA/Display.Driver/long-directory-name-0123456789-abcd/long-directory-name-0123456789-abcd/"
+        "long-directory-name-0123456789-abcd/long-directory-name-0123456789-abcd/DynamicBillboardPresentations.htm";
+    static const char Caught[] =
+        "globalThis.__caught = null; try { (function () { return null.x_boom; })(); } catch (e) { globalThis.__caught = e; }";
+    static const char Uncaught[] = "(function () { return null.x_boom; })()";
+    static const char LongProperty[] =
+        "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp";
+    char Code[1024], *Value;
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    CHECK(strlen(LongPage) >= 200, "the page name has %zu characters", strlen(LongPage));
+    CHECK(Eval(Context, Caught, strlen(Caught), LongPage), "a script that catches its own error ran under the long page name");
+    Value = Query(Context, "globalThis.__caught.message + '|' + typeof globalThis.__caught.stack + '|' +"
+                           " (String(globalThis.__caught.stack).indexOf('DynamicBillboardPresentations.htm') >= 0) + '|' +"
+                           " String(globalThis.__caught.stack).split('\\n').length");
+    CHECK(strcmp(Value, "cannot read property 'x_boom' of null|string|true|3") == 0,
+          "the error caught under the long page name: %s", Value);
+    free(Value);
+    CHECK(!Eval(Context, Uncaught, strlen(Uncaught), LongPage), "an uncaught error under the long page name is reported");
+    snprintf(Code, sizeof(Code), "globalThis.__caught = null; try { var probe = null; probe.%s; } catch (e) { globalThis.__caught = e; }",
+             LongProperty);
+    CHECK(Eval(Context, Code, strlen(Code), LongPage), "a script that catches a TypeError on a long property name ran");
+    Value = Query(Context, "globalThis.__caught.message.length + '|' + /^[ -~]*$/.test(globalThis.__caught.message) + '|' +"
+                           " (globalThis.__caught.message.indexOf('cannot read property') === 0)");
+    CHECK(strcmp(Value, "94|true|true") == 0, "the TypeError message on a 300-character property name: %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
+
+
 int
 main(int argc, char **argv)
 {
@@ -611,6 +696,8 @@ main(int argc, char **argv)
     TestHotel(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestApi(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestHash(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestEmptyPage(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     free(Library);
     free(Bootstrap);
     printf("lntweb.script: %d failures\n", Failures);

@@ -12,9 +12,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <unknwn.h>
 #include <litehtml.h>
 #include <plutovg.h>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -180,13 +182,69 @@ public:
     HWND Window = nullptr;
 };
 
+class FrameBox : public litehtml::html_tag
+{
+public:
+    explicit FrameBox(const std::shared_ptr<litehtml::document> &Document) : litehtml::html_tag(Document) {}
+
+    bool is_replaced() const override;
+    void get_content_size(litehtml::size &Size, litehtml::pixel_t MaxWidth) override;
+    void parse_attributes() override;
+    std::shared_ptr<litehtml::render_item> create_render_item(
+        const std::shared_ptr<litehtml::render_item> &Parent) override;
+};
+
 struct LoadResult
 {
     LONG Sequence = 0;
     bool Scripted = false;
     bool Rerender = false;
+    LONG Stamp = 0;
     std::unique_ptr<Container> Owner;
     std::shared_ptr<litehtml::document> Document;
+    std::string Html;
+};
+
+struct ElementBox
+{
+    std::string Id;
+    double X = 0;
+    double Y = 0;
+    double Width = 0;
+    double Height = 0;
+    double BorderLeft = 0;
+    double BorderTop = 0;
+    bool Positioned = false;
+    bool Fixed = false;
+    bool InFixed = false;
+    bool ZAuto = true;
+    int ZIndex = 0;
+    int Layer = 0;
+    std::string FontFamily;
+    double FontSize = 0;
+    std::string Color;
+};
+
+struct LayoutSnapshot
+{
+    SRWLOCK Lock = SRWLOCK_INIT;
+    std::string Html;
+    std::vector<ElementBox> Boxes;
+    std::map<std::string, size_t> Index;
+    int ScrollX = 0;
+    int ScrollY = 0;
+    double DefaultFontSize = 0;
+};
+
+struct DialogRequest
+{
+    bool Prompt = false;
+    std::wstring Message;
+    bool HasDefault = false;
+    std::wstring Default;
+    bool Accepted = false;
+    bool HasText = false;
+    std::wstring Text;
 };
 
 struct FieldValue
@@ -203,7 +261,10 @@ enum class ScriptEvent
     Input,
     Change,
     Submit,
-    Eval
+    Eval,
+    Mouse,
+    Key,
+    Window
 };
 
 struct ScriptValue
@@ -216,6 +277,8 @@ struct ScriptValue
         Number,
         String,
         Object,
+        Function,
+        Host,
         Error
     };
 
@@ -225,15 +288,76 @@ struct ScriptValue
     std::string Text;
 };
 
+struct DocumentInfo
+{
+    std::string Referrer;
+    std::string LastModified;
+    std::string Security;
+    long long FileSize = -1;
+    int NavigationType = 0;
+    std::string MimeName;
+    bool Dialog = false;
+    ScriptValue DialogArguments;
+};
+
+struct FrameRequest
+{
+    std::string Id;
+    std::string Url;
+    double Handle = -1;
+};
+
+struct ModalRequest
+{
+    std::string Url;
+    ScriptValue Arguments;
+    double Width = std::numeric_limits<double>::quiet_NaN();
+    double Height = std::numeric_limits<double>::quiet_NaN();
+    double Left = std::numeric_limits<double>::quiet_NaN();
+    double Top = std::numeric_limits<double>::quiet_NaN();
+    bool Center = true;
+    ScriptValue Result;
+};
+
 struct EvalRequest
 {
     std::string Code;
     ScriptValue Result;
     HANDLE Done = nullptr;
+    bool Report = false;
+};
+
+struct ScrollRequest
+{
+    bool Set = false;
+    int X = 0;
+    int Y = 0;
+};
+
+struct ScriptError
+{
+    std::string Message;
+    std::string Source;
+    int Line = 0;
+    int Column = 0;
+};
+
+enum class ExternalOperation
+{
+    Call,
+    Get,
+    Put,
+    Describe,
+    Enumerate,
+    Next,
+    Release
 };
 
 struct ExternalCall
 {
+    ExternalOperation Operation = ExternalOperation::Call;
+    double Target = 0;
+    bool End = false;
     std::string Name;
     std::vector<ScriptValue> Arguments;
     ScriptValue Result;
@@ -244,6 +368,9 @@ class ViewSink
 public:
     virtual void External(ExternalCall &Call) = 0;
     virtual void StateChanged(const std::string &State) = 0;
+    virtual void ScriptFailed(const ScriptError &Error) = 0;
+    virtual bool ShowMessage(HWND, const std::wstring &, const std::wstring &, UINT, LRESULT &) { return false; }
+    virtual double HostObject(IUnknown *) { return -1; }
 };
 
 struct ScriptTask
@@ -252,6 +379,16 @@ struct ScriptTask
     std::string Id;
     std::vector<FieldValue> Fields;
     std::shared_ptr<EvalRequest> Request;
+    std::string Type;
+    std::string Related;
+    int X = 0;
+    int Y = 0;
+    int ScreenX = 0;
+    int ScreenY = 0;
+    int Top = 0;
+    int Button = 0;
+    int Code = 0;
+    int Keys = 0;
 };
 
 class Script;
@@ -260,14 +397,23 @@ LoadResult *BuildDocument(const std::shared_ptr<Resources> &Cache, const std::st
                           int Width, int Height, int Dpi);
 std::shared_ptr<Script> StartScript(HWND View, LONG Sequence, const LNTWEB_HOST &Host,
                                     const std::shared_ptr<Resources> &Cache, const std::string &Html,
-                                    const std::string &Url, int Width, int Height, int Dpi);
+                                    const std::string &Url, int Width, int Height, int Dpi,
+                                    const std::shared_ptr<LayoutSnapshot> &Snapshot, const DocumentInfo &Info);
+void MeasureDocument(LoadResult &Result, int Width, int Height, LayoutSnapshot &Snapshot);
 void PostScriptTask(const std::shared_ptr<Script> &Engine, ScriptTask &&Task);
 void ResizeScript(const std::shared_ptr<Script> &Engine, int Width, int Height);
 void StopScript(const std::shared_ptr<Script> &Engine);
-bool EvaluateScript(const std::shared_ptr<Script> &Engine, const std::string &Code, ScriptValue &Result);
-BOOL LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scripted);
+bool EvaluateScript(const std::shared_ptr<Script> &Engine, const std::string &Code, ScriptValue &Result,
+                    bool Report = false);
+bool PostScriptEval(const std::shared_ptr<Script> &Engine, const std::string &Code);
+BOOL LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scripted,
+              const DocumentInfo &Info = DocumentInfo());
 void SetViewSink(HWND Window, ViewSink *Sink);
 std::shared_ptr<Script> ViewScript(HWND Window);
+LONG NextRenderStamp();
+int GetViewScroll(HWND Window);
+void SetViewScroll(HWND Window, int Y);
+bool GetViewContentSize(HWND Window, SIZE *Pixels, int *Dpi);
 
 struct NavigateRequest
 {
@@ -283,10 +429,25 @@ struct NavigateRequest
 #define WM_LNTWEB_NAVIGATE (WM_APP + 0x102)
 #define WM_LNTWEB_EXTERNAL (WM_APP + 0x103)
 #define WM_LNTWEB_STATE (WM_APP + 0x104)
+#define WM_LNTWEB_SCRIPT_ERROR (WM_APP + 0x105)
+#define WM_LNTWEB_SCROLL (WM_APP + 0x106)
+#define WM_LNTWEB_DIALOG (WM_APP + 0x107)
+#define WM_LNTWEB_FRAME (WM_APP + 0x118)
+#define WM_LNTWEB_MODAL (WM_APP + 0x119)
+#define WM_LNTWEB_CLOSE (WM_APP + 0x11A)
 
 extern HINSTANCE Module;
 
 std::wstring Utf8ToWide(const std::string &Text);
+HWND CreateViewWindow(HWND Parent, INT Id, const LNTWEB_HOST *Host, PCWSTR ClassName, DWORD Style);
 std::string WideToUtf8(const std::wstring &Text);
+std::string ClipboardHtml(const std::string &Fragment);
+
+class ChildFrames;
+ChildFrames *CreateChildFrames();
+void DestroyChildFrames(ChildFrames *Frames);
+void AttachChildFrame(ChildFrames *Frames, HWND View, ViewSink *Sink, FrameRequest &Request);
+void PlaceChildFrames(ChildFrames *Frames, const std::shared_ptr<litehtml::document> &Document, int ScrollY);
+void ShowModalDialog(HWND View, const LNTWEB_HOST &Host, ModalRequest &Request);
 
 }
