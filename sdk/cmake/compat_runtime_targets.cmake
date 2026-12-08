@@ -341,6 +341,7 @@ set(COMPAT_RUNTIME_MODULES
     sfc
     sfc_os
     shcore
+    shdoclc
     shdocvw
     shell32
     shfolder
