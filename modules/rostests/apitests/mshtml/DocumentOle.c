@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     CLSID_HTMLDocument OLE members: monikers, data transfer, verbs, palettes, undo, help mode, drop target,
  *              mnemonics, frozen events, saving, browse contexts, view state, frozen drawing, natural extent,
  *              IDispatchEx enumeration, put_URL, the navigation bind callback, aggregation and refresh

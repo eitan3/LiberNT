@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # PROJECT:     LiberNT HTML document
-# LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     Generate the script bridges of the mshtml dual interfaces from mshtml.idl
 # COPYRIGHT:   Copyright 2026 Eitan Hadar
 
