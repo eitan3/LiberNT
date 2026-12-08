@@ -28,6 +28,15 @@ public:
                            VARIANT *Result) = 0;
 };
 
+class DelegateOwner
+{
+public:
+    virtual HRESULT DelegateQueryInterface(REFIID Iid, void **Object) = 0;
+    virtual ULONG DelegateAddRef() = 0;
+    virtual ULONG DelegateRelease() = 0;
+    virtual HRESULT DelegateTarget(REFIID Iid, void **Object) = 0;
+};
+
 class BridgeBase
 {
 public:
