@@ -4050,7 +4050,7 @@ co_WinPosWindowFromPoint(
 
    if( ScopeWin == NULL )
    {
-       ScopeWin = UserGetDesktopWindow();
+       ScopeWin = UserGetInputDesktopWindow();
        if(ScopeWin == NULL)
            return NULL;
    }

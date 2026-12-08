@@ -53,6 +53,7 @@ elseif(ARCH STREQUAL "riscv64")
     set(_mesa_triple riscv64-w64-mingw32)
     set(_mesa_arch_flags -march=${OARCH} -mabi=lp64 -mcmodel=medany -mno-relax)
     if(RV64X_COMPILER_LAUNCHER)
+        # FIXME: the RV64X launcher replaces ccache for this sub-build; ccache would hash the wrapper, not the compiler it runs
         list(APPEND _mesa_arch_flags -mllvm -riscv-rv64x)
         set(_mesa_compiler_launcher
             -DCMAKE_C_COMPILER_LAUNCHER:FILEPATH=${RV64X_COMPILER_LAUNCHER}
@@ -262,6 +263,48 @@ if(_mesa_llvmpipe_from_source)
         ExternalProject_Add_StepDependencies(mesa_gallium_build configure
             ${_mesa_configure_dependencies})
     endif()
+endif()
+
+if(ARCH STREQUAL "riscv64" AND ENABLE_FELIX86)
+    set(MESA_HOST_BINARY_DIR "${MESA_WORK_DIR}/host-build")
+    ExternalProject_Add(mesa_host_build
+        EXCLUDE_FROM_ALL TRUE
+        PREFIX "${MESA_WORK_DIR}/host-prefix"
+        SOURCE_DIR "${MESA_SOURCE_DIR}"
+        BINARY_DIR "${MESA_HOST_BINARY_DIR}"
+        DOWNLOAD_COMMAND ""
+        UPDATE_COMMAND ""
+        PATCH_COMMAND ""
+        CMAKE_GENERATOR Ninja
+        CMAKE_ARGS
+            ${MESA_CMAKE_ARGS}
+            -DREACTOS_SDK_ARCH:STRING=${_mesa_processor}
+            -DREACTOS_SDK_TRIPLE:STRING=${_mesa_triple}
+            "-DREACTOS_SDK_ARCH_FLAGS:STRING=${_mesa_arch_flags}"
+            -DREACTOS_SDK_SOURCE_DIR:PATH=${REACTOS_SOURCE_DIR}
+            -DREACTOS_SDK_BUILD_DIR:PATH=${REACTOS_BINARY_DIR}
+            -DREACTOS_SDK_LIBDIR:PATH=${MESA_SDK_LIBDIR}
+            -DREACTOS_SDK_CXX_RUNTIME:PATH=${REACTOS_LIBCXX_ROOT}
+            -DMESA_LIBERNT_SOURCE_DIR:PATH=${REACTOS_SOURCE_DIR}
+            -DMESA_LIBERNT_BUILD_DIR:PATH=${REACTOS_BINARY_DIR}
+            -DMESA_ARCH:STRING=${_mesa_arch}
+            -DMESA_WGL_DLL_NAME:STRING=mesa_gallium
+            -DMESA_ASSERTIONS:BOOL=${_mesa_assertions}
+            ${_mesa_compiler_launcher}
+            -DMESA_LLVMPIPE:BOOL=OFF
+            -DMESA_LAVAPIPE:BOOL=OFF
+            -DMESA_IMAGINATION:BOOL=OFF
+            -DMESA_ZINK:BOOL=ON
+            -DMESA_D3D12:BOOL=OFF
+            -DMESA_DOZEN:BOOL=OFF
+            -DMESA_ASAHI:BOOL=OFF
+        BUILD_COMMAND ${MESA_NINJA} -C <BINARY_DIR> -t recompact
+            COMMAND ${REACTOS_NESTED_BUILD} <BINARY_DIR> --target mesa_gallium
+        BUILD_ALWAYS TRUE
+        INSTALL_COMMAND ""
+        USES_TERMINAL_CONFIGURE TRUE
+        USES_TERMINAL_BUILD TRUE)
+    ExternalProject_Add_StepDependencies(mesa_host_build configure mesa_reactos_sdk_libs)
 endif()
 
 function(mesa_stage_dll _target _dll _stage_dir)
