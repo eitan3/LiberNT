@@ -1,12 +1,78 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_DocumentActivateMe(void);
+extern void func_DocumentAggregation(void);
+extern void func_DocumentBeforeUnload(void);
+extern void func_DocumentBindCallback(void);
+extern void func_DocumentCommands(void);
+extern void func_DocumentContainerLock(void);
+extern void func_DocumentCreate(void);
+extern void func_DocumentControl(void);
+extern void func_DocumentDispatchEx(void);
+extern void func_DocumentInPlaceObject(void);
+extern void func_DocumentNavigateUrl(void);
+extern void func_DocumentOleObject(void);
+extern void func_DocumentRefresh(void);
+extern void func_DocumentSave(void);
+extern void func_DocumentView(void);
+extern void func_DocumentPersistMoniker(void);
+extern void func_DocumentUnloaded(void);
+extern void func_DocumentElements(void);
+extern void func_DocumentExternal(void);
+extern void func_DocumentHandlers(void);
+extern void func_DocumentLoad(void);
+extern void func_DocumentMembers(void);
+extern void func_DocumentScript(void);
+extern void func_DocumentScriptError(void);
+extern void func_DocumentTimers(void);
+extern void func_DocumentWindowExtras(void);
+extern void func_DocumentWrite(void);
+extern void func_HTMLDocumentControlHost(void);
+extern void func_HTMLDocumentDom(void);
 extern void func_HTMLDocumentEmbed(void);
+extern void func_HTMLDocumentEvents(void);
+extern void func_HTMLDocumentExternalObjects(void);
+extern void func_HTMLDocumentInterfaces(void);
+extern void func_HTMLDocumentReentry(void);
 extern void func_WebBrowserEmbed(void);
 
 const struct test winetest_testlist[] =
 {
+    { "DocumentActivateMe", func_DocumentActivateMe },
+    { "DocumentAggregation", func_DocumentAggregation },
+    { "DocumentBeforeUnload", func_DocumentBeforeUnload },
+    { "DocumentBindCallback", func_DocumentBindCallback },
+    { "DocumentCommands", func_DocumentCommands },
+    { "DocumentContainerLock", func_DocumentContainerLock },
+    { "DocumentCreate", func_DocumentCreate },
+    { "DocumentControl", func_DocumentControl },
+    { "DocumentDispatchEx", func_DocumentDispatchEx },
+    { "DocumentInPlaceObject", func_DocumentInPlaceObject },
+    { "DocumentNavigateUrl", func_DocumentNavigateUrl },
+    { "DocumentOleObject", func_DocumentOleObject },
+    { "DocumentRefresh", func_DocumentRefresh },
+    { "DocumentSave", func_DocumentSave },
+    { "DocumentView", func_DocumentView },
+    { "DocumentPersistMoniker", func_DocumentPersistMoniker },
+    { "DocumentUnloaded", func_DocumentUnloaded },
+    { "DocumentElements", func_DocumentElements },
+    { "DocumentExternal", func_DocumentExternal },
+    { "DocumentHandlers", func_DocumentHandlers },
+    { "DocumentLoad", func_DocumentLoad },
+    { "DocumentMembers", func_DocumentMembers },
+    { "DocumentScript", func_DocumentScript },
+    { "DocumentScriptError", func_DocumentScriptError },
+    { "DocumentTimers", func_DocumentTimers },
+    { "DocumentWindowExtras", func_DocumentWindowExtras },
+    { "DocumentWrite", func_DocumentWrite },
+    { "HTMLDocumentControlHost", func_HTMLDocumentControlHost },
+    { "HTMLDocumentDom", func_HTMLDocumentDom },
     { "HTMLDocumentEmbed", func_HTMLDocumentEmbed },
+    { "HTMLDocumentEvents", func_HTMLDocumentEvents },
+    { "HTMLDocumentExternalObjects", func_HTMLDocumentExternalObjects },
+    { "HTMLDocumentInterfaces", func_HTMLDocumentInterfaces },
+    { "HTMLDocumentReentry", func_HTMLDocumentReentry },
     { "WebBrowserEmbed", func_WebBrowserEmbed },
     { 0, 0 }
 };

@@ -7,12 +7,20 @@
 
 #include <apitest.h>
 #include <ole2.h>
+#include <ocidl.h>
 #include <exdisp.h>
 #include <exdispid.h>
 #include <mshtml.h>
 #include <mshtmhst.h>
 #include <mshtmdid.h>
 #include <servprov.h>
+#include <dispex.h>
+#include <objsafe.h>
+#include <hlink.h>
+#include <urlmon.h>
+#include <olectl.h>
+#include <idispids.h>
+#include <perhist.h>
 #include <stdio.h>
 
 static const char g_Page[] =
@@ -42,6 +50,7 @@ struct HOST_STATE
     LONG ReadyInteractive;
     LONG ReadyComplete;
     BOOL OnloadCalled;
+    WCHAR Inspected[16];
     IHTMLDocument2 *Document;
 };
 
@@ -53,8 +62,53 @@ NextOrder(VOID)
     return ++g_State.Order;
 }
 
+static IDispatch *HostDataObject(VOID);
+
+enum
+{
+    REENTRY_PROPERTY_NOTIFY,
+    REENTRY_DOCUMENT_EVENTS,
+    REENTRY_WINDOW_LOAD,
+    REENTRY_EXTERNAL,
+    REENTRY_CONTEXTS
+};
+
+struct REENTRY_STATE
+{
+    LONG Calls[REENTRY_CONTEXTS];
+    LONG Bodies[REENTRY_CONTEXTS];
+    LONG Scripts[REENTRY_CONTEXTS];
+    LONG ScriptTotal;
+    BOOL Complete;
+    BOOL WindowLoad;
+    HANDLE Finished;
+};
+
+static REENTRY_STATE g_Reentry;
+
+static VOID TouchDom(ULONG Context);
+
 class CExternal : public IDispatch
 {
+    static HRESULT Inspect(DISPPARAMS *Params)
+    {
+        IHTMLElement *Element = NULL;
+        BSTR Tag = NULL;
+        HRESULT hr;
+
+        if (!Params || Params->cArgs != 1 || V_VT(&Params->rgvarg[0]) != VT_DISPATCH || !V_DISPATCH(&Params->rgvarg[0]))
+            return E_INVALIDARG;
+        hr = V_DISPATCH(&Params->rgvarg[0])->QueryInterface(IID_IHTMLElement, (void **)&Element);
+        if (FAILED(hr))
+            return hr;
+        hr = Element->get_tagName(&Tag);
+        if (SUCCEEDED(hr) && Tag)
+            wcsncpy(g_State.Inspected, Tag, 15);
+        SysFreeString(Tag);
+        Element->Release();
+        return hr;
+    }
+
 public:
     STDMETHODIMP QueryInterface(REFIID riid, void **ppv)
     {
@@ -78,11 +132,39 @@ public:
             Ids[0] = 1;
             return S_OK;
         }
+        if (Count == 1 && !_wcsicmp(Names[0], L"Data"))
+        {
+            Ids[0] = 2;
+            return S_OK;
+        }
+        if (Count == 1 && !_wcsicmp(Names[0], L"Inspect"))
+        {
+            Ids[0] = 3;
+            return S_OK;
+        }
+        if (Count == 1 && !_wcsicmp(Names[0], L"Touch"))
+        {
+            Ids[0] = 4;
+            return S_OK;
+        }
         Ids[0] = DISPID_UNKNOWN;
         return DISP_E_UNKNOWNNAME;
     }
     STDMETHODIMP Invoke(DISPID Id, REFIID, LCID, WORD, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *, UINT *)
     {
+        if (Id == 2 && Result)
+        {
+            V_VT(Result) = VT_DISPATCH;
+            V_DISPATCH(Result) = HostDataObject();
+            return S_OK;
+        }
+        if (Id == 3)
+            return Inspect(Params);
+        if (Id == 4)
+        {
+            TouchDom(REENTRY_EXTERNAL);
+            return S_OK;
+        }
         if (Id != 1)
             return DISP_E_MEMBERNOTFOUND;
         ok(Params && Params->cArgs == 1, "Ping: cArgs = %u\n", Params ? Params->cArgs : 0);
@@ -437,6 +519,27 @@ CheckDocument(IHTMLDocument2 *Document)
     ok(g_State.HostInfoCalls >= 1, "GetHostInfo calls = %ld\n", g_State.HostInfoCalls);
 }
 
+class CAdviseSink : public IAdviseSink
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv)
+    {
+        *ppv = NULL;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IAdviseSink))
+            *ppv = static_cast<IAdviseSink *>(this);
+        return *ppv ? S_OK : E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return 2; }
+    STDMETHODIMP_(ULONG) Release() { return 1; }
+    STDMETHODIMP_(void) OnDataChange(FORMATETC *, STGMEDIUM *) {}
+    STDMETHODIMP_(void) OnViewChange(DWORD, LONG) {}
+    STDMETHODIMP_(void) OnRename(IMoniker *) {}
+    STDMETHODIMP_(void) OnSave() {}
+    STDMETHODIMP_(void) OnClose() {}
+};
+
+static CAdviseSink g_AdviseSink;
+
 static LRESULT CALLBACK
 HostWndProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
@@ -642,6 +745,1750 @@ Release:
         OleObject->Release();
     Unknown->Release();
 Destroy:
+    DestroyHost();
+Uninit:
+    OleUninitialize();
+}
+
+START_TEST(HTMLDocumentControlHost)
+{
+    IUnknown *Unknown = NULL;
+    IOleObject *OleObject = NULL;
+    IPersistStreamInit *Persist = NULL;
+    IViewObjectEx *ViewEx = NULL;
+    IViewObject2 *View2 = NULL;
+    IViewObject *View = NULL;
+    IObjectWithSite *WithSite = NULL;
+    IOleDocument *OleDocument = NULL;
+    IOleDocumentView *DocumentView = NULL;
+    IAdviseSink *Sink;
+    IEnumSTATDATA *Enum;
+    IOleClientSite *Site;
+    DWORD Status, Aspects, Flags, Cookie, Hit;
+    SIZEL Extent;
+    RECTL Bounds;
+    RECT Rect;
+    POINT Point;
+    HDC Screen, Memory;
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    COLORREF Pixel;
+    HRESULT hr;
+
+    hr = OleInitialize(NULL);
+    ok(hr == S_OK, "OleInitialize: hr = 0x%08lx\n", hr);
+    if (!CreateHost())
+        goto Uninit;
+
+    hr = CoCreateInstance(CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, IID_IUnknown, (void **)&Unknown);
+    ok(hr == S_OK, "CoCreateInstance(CLSID_HTMLDocument): hr = 0x%08lx\n", hr);
+    if (FAILED(hr))
+        goto Destroy;
+
+    hr = Unknown->QueryInterface(IID_IOleObject, (void **)&OleObject);
+    ok(hr == S_OK, "QueryInterface(IOleObject): hr = 0x%08lx\n", hr);
+    hr = Unknown->QueryInterface(IID_IPersistStreamInit, (void **)&Persist);
+    ok(hr == S_OK, "QueryInterface(IPersistStreamInit): hr = 0x%08lx\n", hr);
+    if (!OleObject || !Persist)
+        goto Release;
+
+    Status = 0xdeadbeef;
+    hr = OleObject->GetMiscStatus(DVASPECT_CONTENT, &Status);
+    ok(hr == S_OK, "GetMiscStatus: hr = 0x%08lx\n", hr);
+    hr = Persist->InitNew();
+    ok(hr == S_OK, "InitNew: hr = 0x%08lx\n", hr);
+    hr = OleObject->SetClientSite(&g_Site);
+    ok(hr == S_OK, "SetClientSite: hr = 0x%08lx\n", hr);
+
+    hr = Unknown->QueryInterface(IID_IViewObjectEx, (void **)&ViewEx);
+    ok(hr == S_OK, "QueryInterface(IViewObjectEx): hr = 0x%08lx\n", hr);
+    hr = Unknown->QueryInterface(IID_IViewObject2, (void **)&View2);
+    ok(hr == S_OK, "QueryInterface(IViewObject2): hr = 0x%08lx\n", hr);
+    hr = Unknown->QueryInterface(IID_IViewObject, (void **)&View);
+    ok(hr == S_OK, "QueryInterface(IViewObject): hr = 0x%08lx\n", hr);
+
+    hr = Unknown->QueryInterface(IID_IOleDocument, (void **)&OleDocument);
+    ok(hr == S_OK, "QueryInterface(IOleDocument): hr = 0x%08lx\n", hr);
+    if (OleDocument)
+    {
+        hr = OleDocument->CreateView(static_cast<IOleInPlaceSite *>(&g_Site), NULL, 0, &DocumentView);
+        ok(hr == S_OK, "CreateView: hr = 0x%08lx\n", hr);
+        ok(DocumentView != NULL, "CreateView returned no view\n");
+        if (DocumentView)
+        {
+            hr = DocumentView->SetInPlaceSite(NULL);
+            ok(hr == S_OK, "SetInPlaceSite(NULL): hr = 0x%08lx\n", hr);
+            DocumentView->Release();
+        }
+        OleDocument->Release();
+    }
+
+    hr = OleObject->Unadvise(0);
+    ok(hr == OLE_E_NOCONNECTION, "Unadvise(0): hr = 0x%08lx\n", hr);
+    Enum = (IEnumSTATDATA *)0xdeadbeef;
+    hr = OleObject->EnumAdvise(&Enum);
+    ok(hr == S_OK, "EnumAdvise: hr = 0x%08lx\n", hr);
+    ok(Enum == NULL, "EnumAdvise returned %p\n", Enum);
+    Cookie = 0xdeadbeef;
+    hr = OleObject->Advise(NULL, &Cookie);
+    ok(hr == E_INVALIDARG, "Advise(NULL): hr = 0x%08lx\n", hr);
+    ok(Cookie == 0, "Advise(NULL) cookie = %lu\n", Cookie);
+    hr = OleObject->Advise(&g_AdviseSink, NULL);
+    ok(hr == E_INVALIDARG, "Advise(cookie NULL): hr = 0x%08lx\n", hr);
+    hr = OleObject->Advise(&g_AdviseSink, &Cookie);
+    ok(hr == S_OK, "Advise: hr = 0x%08lx\n", hr);
+    ok(Cookie == 1, "Advise cookie = %lu\n", Cookie);
+    hr = OleObject->Advise(&g_AdviseSink, &Cookie);
+    ok(hr == S_OK, "second Advise: hr = 0x%08lx\n", hr);
+    ok(Cookie == 2, "second Advise cookie = %lu\n", Cookie);
+    hr = OleObject->Unadvise(1);
+    ok(hr == S_OK, "Unadvise(1): hr = 0x%08lx\n", hr);
+    hr = OleObject->Unadvise(1);
+    ok(hr == OLE_E_NOCONNECTION, "second Unadvise(1): hr = 0x%08lx\n", hr);
+    hr = OleObject->Unadvise(2);
+    ok(hr == S_OK, "Unadvise(2): hr = 0x%08lx\n", hr);
+    hr = OleObject->Advise(&g_AdviseSink, &Cookie);
+    ok(hr == S_OK, "host Advise: hr = 0x%08lx\n", hr);
+
+    if (View)
+    {
+        hr = View->SetAdvise(DVASPECT_CONTENT, 0, &g_AdviseSink);
+        ok(hr == S_OK, "SetAdvise: hr = 0x%08lx\n", hr);
+        Sink = NULL;
+        Aspects = Flags = 0xdeadbeef;
+        hr = View->GetAdvise(&Aspects, &Flags, &Sink);
+        ok(hr == S_OK, "GetAdvise: hr = 0x%08lx\n", hr);
+        ok(Aspects == DVASPECT_CONTENT, "GetAdvise aspects = %lu\n", Aspects);
+        ok(Flags == 0, "GetAdvise flags = %lu\n", Flags);
+        ok(Sink == &g_AdviseSink, "GetAdvise sink = %p\n", Sink);
+    }
+
+    hr = OleObject->SetHostNames(L"AXWIN", NULL);
+    ok(hr == S_OK, "SetHostNames: hr = 0x%08lx\n", hr);
+
+    Extent.cx = Extent.cy = 0xdeadbeef;
+    hr = OleObject->GetExtent(DVASPECT_CONTENT, &Extent);
+    ok(hr == S_OK, "GetExtent: hr = 0x%08lx\n", hr);
+    ok(Extent.cx == 1 && Extent.cy == 1, "initial extent = {%ld %ld}\n", Extent.cx, Extent.cy);
+    Extent.cx = Extent.cy = 0xdeadbeef;
+    hr = OleObject->GetExtent(0, &Extent);
+    ok(hr == E_INVALIDARG, "GetExtent(0): hr = 0x%08lx\n", hr);
+    ok(Extent.cx == (LONG)0xdeadbeef, "GetExtent(0) wrote the extent\n");
+    Extent.cx = 800;
+    Extent.cy = 700;
+    hr = OleObject->SetExtent(7, &Extent);
+    ok(hr == E_INVALIDARG, "SetExtent(7): hr = 0x%08lx\n", hr);
+    Extent.cx = Extent.cy = 0xdeadbeef;
+    hr = OleObject->SetExtent(DVASPECT_CONTENT, &Extent);
+    ok(hr == E_FAIL, "SetExtent(negative): hr = 0x%08lx\n", hr);
+    Extent.cx = 16933;
+    Extent.cy = 12700;
+    hr = OleObject->SetExtent(DVASPECT_CONTENT, &Extent);
+    ok(hr == S_OK, "SetExtent: hr = 0x%08lx\n", hr);
+    Extent.cx = Extent.cy = 0;
+    hr = OleObject->GetExtent(DVASPECT_CONTENT, &Extent);
+    ok(hr == S_OK, "GetExtent after SetExtent: hr = 0x%08lx\n", hr);
+    ok(Extent.cx == 16933 && Extent.cy == 12700, "extent = {%ld %ld}\n", Extent.cx, Extent.cy);
+    if (View2)
+    {
+        Extent.cx = Extent.cy = 0;
+        hr = View2->GetExtent(DVASPECT_CONTENT, -1, NULL, &Extent);
+        ok(hr == S_OK, "IViewObject2::GetExtent: hr = 0x%08lx\n", hr);
+        ok(Extent.cx == 16933 && Extent.cy == 12700, "view extent = {%ld %ld}\n", Extent.cx, Extent.cy);
+    }
+
+    GetClientRect(g_State.Window, &Rect);
+    hr = OleObject->DoVerb(OLEIVERB_INPLACEACTIVATE, NULL, &g_Site, 0, g_State.Window, &Rect);
+    ok(hr == S_OK, "DoVerb(OLEIVERB_INPLACEACTIVATE): hr = 0x%08lx\n", hr);
+    ok(g_State.InPlaceActivations == 1, "OnInPlaceActivate calls = %ld\n", g_State.InPlaceActivations);
+    ok(g_State.UIActivations == 0, "OnUIActivate calls = %ld\n", g_State.UIActivations);
+
+    hr = Unknown->QueryInterface(IID_IObjectWithSite, (void **)&WithSite);
+    ok(hr == S_OK, "QueryInterface(IObjectWithSite): hr = 0x%08lx\n", hr);
+    if (WithSite)
+    {
+        Site = (IOleClientSite *)0xdeadbeef;
+        hr = WithSite->GetSite(IID_IOleClientSite, (void **)&Site);
+        ok(hr == E_FAIL, "GetSite before SetSite: hr = 0x%08lx\n", hr);
+        ok(Site == NULL, "GetSite before SetSite returned %p\n", Site);
+        hr = WithSite->SetSite(static_cast<IOleClientSite *>(&g_Site));
+        ok(hr == S_OK, "SetSite: hr = 0x%08lx\n", hr);
+        Site = NULL;
+        hr = WithSite->GetSite(IID_IOleClientSite, (void **)&Site);
+        ok(hr == S_OK, "GetSite: hr = 0x%08lx\n", hr);
+        ok(Site == static_cast<IOleClientSite *>(&g_Site), "GetSite returned %p\n", Site);
+    }
+
+    if (ViewEx)
+    {
+        Status = 0xdeadbeef;
+        hr = ViewEx->GetViewStatus(&Status);
+        ok(hr == S_OK, "GetViewStatus: hr = 0x%08lx\n", hr);
+        SetRect(&Rect, 0, 0, 100, 100);
+        Point.x = 50;
+        Point.y = 50;
+        Hit = 0xdeadbeef;
+        hr = ViewEx->QueryHitPoint(DVASPECT_CONTENT, &Rect, Point, 0, &Hit);
+        ok(hr == S_OK, "QueryHitPoint: hr = 0x%08lx\n", hr);
+        ok(Hit == HITRESULT_HIT, "QueryHitPoint inside = %lu\n", Hit);
+        Point.x = 150;
+        hr = ViewEx->QueryHitPoint(DVASPECT_CONTENT, &Rect, Point, 0, &Hit);
+        ok(hr == S_OK, "QueryHitPoint outside: hr = 0x%08lx\n", hr);
+        ok(Hit == HITRESULT_OUTSIDE, "QueryHitPoint outside = %lu\n", Hit);
+    }
+
+    if (View)
+    {
+        Screen = GetDC(NULL);
+        Memory = CreateCompatibleDC(Screen);
+        Bitmap = CreateCompatibleBitmap(Screen, 64, 64);
+        ReleaseDC(NULL, Screen);
+        Old = SelectObject(Memory, Bitmap);
+        PatBlt(Memory, 0, 0, 64, 64, BLACKNESS);
+        Bounds.left = 0;
+        Bounds.top = 0;
+        Bounds.right = 64;
+        Bounds.bottom = 64;
+        hr = View->Draw(DVASPECT_CONTENT, -1, NULL, NULL, NULL, Memory, &Bounds, NULL, NULL, 0);
+        ok(hr == S_OK, "Draw: hr = 0x%08lx\n", hr);
+        Pixel = GetPixel(Memory, 32, 32);
+        ok(Pixel == RGB(255, 255, 255), "Draw left pixel 0x%06lx in the blank document\n", Pixel);
+        SelectObject(Memory, Old);
+        DeleteObject(Bitmap);
+        DeleteDC(Memory);
+    }
+
+    if (WithSite)
+    {
+        hr = WithSite->SetSite(NULL);
+        ok(hr == S_OK, "SetSite(NULL): hr = 0x%08lx\n", hr);
+        WithSite->Release();
+    }
+    hr = OleObject->Close(OLECLOSE_NOSAVE);
+    ok(hr == S_OK, "Close: hr = 0x%08lx\n", hr);
+    hr = OleObject->Unadvise(Cookie);
+    ok(hr == S_OK, "host Unadvise: hr = 0x%08lx\n", hr);
+    if (View)
+    {
+        hr = View->SetAdvise(DVASPECT_CONTENT, 0, NULL);
+        ok(hr == S_OK, "SetAdvise(NULL): hr = 0x%08lx\n", hr);
+    }
+    OleObject->SetClientSite(NULL);
+Release:
+    if (View)
+        View->Release();
+    if (View2)
+        View2->Release();
+    if (ViewEx)
+        ViewEx->Release();
+    if (Persist)
+        Persist->Release();
+    if (OleObject)
+        OleObject->Release();
+    Unknown->Release();
+Destroy:
+    DestroyHost();
+Uninit:
+    OleUninitialize();
+}
+
+struct EVENT_STATE
+{
+    LONG DocEvents2ReadyState;
+    LONG DocEvents2TypeMatches;
+    LONG DocEventsReadyState;
+    LONG DocEventsArgs;
+    LONG WindowEvents2Load;
+    LONG WindowEvents2TypeMatches;
+    LONG WindowEventsLoad;
+    BOOL WindowAdvised;
+};
+
+static EVENT_STATE g_Events;
+
+class CEventSink : public IDispatch
+{
+public:
+    VOID SetIid(REFIID Iid) { m_Iid = Iid; }
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv)
+    {
+        *ppv = NULL;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IDispatch) || IsEqualIID(riid, m_Iid))
+            *ppv = static_cast<IDispatch *>(this);
+        return *ppv ? S_OK : E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return 2; }
+    STDMETHODIMP_(ULONG) Release() { return 1; }
+    STDMETHODIMP GetTypeInfoCount(UINT *Count) { *Count = 0; return S_OK; }
+    STDMETHODIMP GetTypeInfo(UINT, LCID, ITypeInfo **Info) { *Info = NULL; return E_NOTIMPL; }
+    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *, UINT, LCID, DISPID *) { return E_NOTIMPL; }
+    STDMETHODIMP Invoke(DISPID Id, REFIID, LCID, WORD, DISPPARAMS *Params, VARIANT *, EXCEPINFO *, UINT *)
+    {
+        if (IsEqualIID(m_Iid, DIID_HTMLDocumentEvents2) && Id == DISPID_HTMLDOCUMENTEVENTS2_ONREADYSTATECHANGE)
+        {
+            InterlockedIncrement(&g_Events.DocEvents2ReadyState);
+            if (HasType(Params, L"readystatechange"))
+                InterlockedIncrement(&g_Events.DocEvents2TypeMatches);
+        }
+        else if (IsEqualIID(m_Iid, DIID_HTMLDocumentEvents) && Id == DISPID_HTMLDOCUMENTEVENTS_ONREADYSTATECHANGE)
+        {
+            InterlockedIncrement(&g_Events.DocEventsReadyState);
+            if (Params && Params->cArgs)
+                InterlockedIncrement(&g_Events.DocEventsArgs);
+        }
+        else if (IsEqualIID(m_Iid, DIID_HTMLWindowEvents2) && Id == DISPID_HTMLWINDOWEVENTS2_ONLOAD)
+        {
+            InterlockedIncrement(&g_Events.WindowEvents2Load);
+            if (HasType(Params, L"load"))
+                InterlockedIncrement(&g_Events.WindowEvents2TypeMatches);
+        }
+        else if (IsEqualIID(m_Iid, DIID_HTMLWindowEvents) && Id == DISPID_HTMLWINDOWEVENTS_ONLOAD)
+        {
+            InterlockedIncrement(&g_Events.WindowEventsLoad);
+        }
+        return S_OK;
+    }
+
+private:
+    static BOOL HasType(DISPPARAMS *Params, PCWSTR Expected)
+    {
+        IHTMLEventObj *Event = NULL;
+        BSTR Type = NULL;
+        BOOL Match = FALSE;
+
+        if (!Params || Params->cArgs != 1 || V_VT(&Params->rgvarg[0]) != VT_DISPATCH || !V_DISPATCH(&Params->rgvarg[0]))
+            return FALSE;
+        if (FAILED(V_DISPATCH(&Params->rgvarg[0])->QueryInterface(IID_IHTMLEventObj, (void **)&Event)))
+            return FALSE;
+        if (SUCCEEDED(Event->get_type(&Type)) && Type)
+            Match = !wcscmp(Type, Expected);
+        SysFreeString(Type);
+        Event->Release();
+        return Match;
+    }
+
+    IID m_Iid = {};
+};
+
+static CEventSink g_DocEvents2Sink;
+static CEventSink g_DocEventsSink;
+static CEventSink g_WindowEvents2Sink;
+static CEventSink g_WindowEventsSink;
+static CEventSink g_PlainSink;
+
+static VOID
+CheckConnectionPoint(IConnectionPointContainer *Container, REFIID Iid, IUnknown *Sink, PCSTR Name)
+{
+    IConnectionPointContainer *Owner = NULL;
+    IConnectionPoint *Point = NULL;
+    IEnumConnections *Enum = NULL;
+    CONNECTDATA Data;
+    ULONG Fetched;
+    DWORD Cookie = 0;
+    IID Found;
+    HRESULT hr;
+
+    hr = Container->FindConnectionPoint(Iid, &Point);
+    ok(hr == S_OK, "%s: FindConnectionPoint: hr = 0x%08lx\n", Name, hr);
+    if (FAILED(hr))
+        return;
+
+    hr = Point->GetConnectionInterface(&Found);
+    ok(hr == S_OK, "%s: GetConnectionInterface: hr = 0x%08lx\n", Name, hr);
+    ok(IsEqualIID(Found, Iid), "%s: wrong connection interface\n", Name);
+    hr = Point->GetConnectionInterface(NULL);
+    ok(hr == E_POINTER, "%s: GetConnectionInterface(NULL): hr = 0x%08lx\n", Name, hr);
+    hr = Point->GetConnectionPointContainer(&Owner);
+    ok(hr == S_OK, "%s: GetConnectionPointContainer: hr = 0x%08lx\n", Name, hr);
+    ok(Owner == Container, "%s: container %p, expected %p\n", Name, Owner, Container);
+    if (Owner)
+        Owner->Release();
+    hr = Point->GetConnectionPointContainer(NULL);
+    ok(hr == E_POINTER, "%s: GetConnectionPointContainer(NULL): hr = 0x%08lx\n", Name, hr);
+
+    hr = Point->Advise(Sink, &Cookie);
+    ok(hr == S_OK, "%s: Advise: hr = 0x%08lx\n", Name, hr);
+    hr = Point->EnumConnections(&Enum);
+    ok(hr == S_OK, "%s: EnumConnections: hr = 0x%08lx\n", Name, hr);
+    if (Enum)
+    {
+        Fetched = 0;
+        ZeroMemory(&Data, sizeof(Data));
+        hr = Enum->Next(1, &Data, &Fetched);
+        ok(hr == S_OK && Fetched == 1, "%s: Next: hr = 0x%08lx, fetched %lu\n", Name, hr, Fetched);
+        ok(Data.pUnk == Sink, "%s: Next returned %p, expected %p\n", Name, Data.pUnk, Sink);
+        ok(Data.dwCookie == Cookie, "%s: Next cookie %lu, expected %lu\n", Name, Data.dwCookie, Cookie);
+        if (Data.pUnk)
+            Data.pUnk->Release();
+        Fetched = 0xdeadbeef;
+        hr = Enum->Next(1, &Data, &Fetched);
+        ok(hr == S_FALSE && Fetched == 0, "%s: second Next: hr = 0x%08lx, fetched %lu\n", Name, hr, Fetched);
+        Enum->Release();
+    }
+    hr = Point->Unadvise(Cookie);
+    ok(hr == S_OK, "%s: Unadvise: hr = 0x%08lx\n", Name, hr);
+    hr = Point->Unadvise(Cookie);
+    ok(hr == CONNECT_E_NOCONNECTION, "%s: second Unadvise: hr = 0x%08lx\n", Name, hr);
+    hr = Point->Advise(Sink, NULL);
+    ok(hr == S_OK, "%s: Advise(cookie NULL): hr = 0x%08lx\n", Name, hr);
+    Point->Release();
+}
+
+static VOID
+CheckQueryInterface(IUnknown *Unknown, REFIID Iid, BOOL Expected, PCSTR Name)
+{
+    IUnknown *Interface = (IUnknown *)0xdeadbeef;
+    HRESULT hr;
+
+    hr = Unknown->QueryInterface(Iid, (void **)&Interface);
+    if (Expected)
+    {
+        ok(hr == S_OK && Interface, "QueryInterface(%s): hr = 0x%08lx\n", Name, hr);
+        if (SUCCEEDED(hr) && Interface)
+            Interface->Release();
+    }
+    else
+    {
+        ok(hr == E_NOINTERFACE, "QueryInterface(%s): hr = 0x%08lx, expected E_NOINTERFACE\n", Name, hr);
+        ok(Interface == NULL, "QueryInterface(%s) returned %p\n", Name, Interface);
+    }
+}
+
+static BOOL
+SameObject(IUnknown *First, IUnknown *Second)
+{
+    IUnknown *A = NULL, *B = NULL;
+    BOOL Same;
+
+    if (!First || !Second)
+        return FALSE;
+    First->QueryInterface(IID_IUnknown, (void **)&A);
+    Second->QueryInterface(IID_IUnknown, (void **)&B);
+    Same = A && A == B;
+    if (A)
+        A->Release();
+    if (B)
+        B->Release();
+    return Same;
+}
+
+START_TEST(HTMLDocumentInterfaces)
+{
+    IUnknown *Unknown = NULL;
+    IOleObject *OleObject = NULL;
+    IPersistStreamInit *Persist = NULL;
+    IOleControl *Control = NULL;
+    IOleCommandTarget *Command = NULL;
+    IServiceProvider *Provider = NULL;
+    ICustomDoc *Custom = NULL;
+    IObjectSafety *Safety = NULL;
+    IOleContainer *Container = NULL;
+    IEnumUnknown *Objects = NULL;
+    ISupportErrorInfo *ErrorInfo = NULL;
+    IProvideClassInfo2 *ClassInfo = NULL;
+    IProvideMultipleClassInfo *MultipleInfo = NULL;
+    IPersistFile *PersistFile = NULL;
+    IPersistHistory *History = NULL;
+    IMonikerProp *MonikerProp = NULL;
+    IHlinkTarget *Hlink = NULL;
+    IDispatchEx *DispatchEx = NULL;
+    IHTMLDocument2 *Document = NULL;
+    IHTMLDocument3 *Document3 = NULL;
+    IUnknown *Service = NULL;
+    IUnknown *Buffer[4] = { (IUnknown *)0xdeadbeef };
+    ITypeInfo *TypeInfo = NULL;
+    TYPEATTR *Attributes = NULL;
+    OLECMD Commands[2];
+    BSTR Name;
+    DISPID Id;
+    DISPPARAMS NoArgs;
+    VARIANT Value;
+    ULONG Fetched, Count;
+    CLSID Class;
+    GUID Guid;
+    HRESULT hr;
+
+    hr = OleInitialize(NULL);
+    ok(hr == S_OK, "OleInitialize: hr = 0x%08lx\n", hr);
+    if (!CreateHost())
+        goto Uninit;
+
+    hr = CoCreateInstance(CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, IID_IUnknown, (void **)&Unknown);
+    ok(hr == S_OK, "CoCreateInstance(CLSID_HTMLDocument): hr = 0x%08lx\n", hr);
+    if (FAILED(hr))
+        goto Destroy;
+
+    CheckQueryInterface(Unknown, IID_IRunnableObject, FALSE, "IRunnableObject");
+    CheckQueryInterface(Unknown, IID_IHTMLDOMNode, FALSE, "IHTMLDOMNode");
+    CheckQueryInterface(Unknown, IID_IPersistPropertyBag, FALSE, "IPersistPropertyBag");
+    CheckQueryInterface(Unknown, IID_IMarshal, FALSE, "IMarshal");
+    CheckQueryInterface(Unknown, IID_IExternalConnection, FALSE, "IExternalConnection");
+    CheckQueryInterface(Unknown, IID_IStdMarshalInfo, FALSE, "IStdMarshalInfo");
+    CheckQueryInterface(Unknown, IID_IOleInPlaceObjectWindowless, TRUE, "IOleInPlaceObjectWindowless");
+    CheckQueryInterface(Unknown, IID_IPersistHistory, TRUE, "IPersistHistory");
+
+    Unknown->QueryInterface(IID_IOleObject, (void **)&OleObject);
+    Unknown->QueryInterface(IID_IPersistStreamInit, (void **)&Persist);
+    Unknown->QueryInterface(IID_IHTMLDocument2, (void **)&Document);
+    ok(OleObject && Persist && Document, "basic interfaces missing\n");
+    if (!OleObject || !Persist || !Document)
+        goto Release;
+
+    hr = Unknown->QueryInterface(IID_IOleControl, (void **)&Control);
+    ok(hr == S_OK, "QueryInterface(IOleControl): hr = 0x%08lx\n", hr);
+    if (Control)
+    {
+        hr = Control->OnAmbientPropertyChange(DISPID_AMBIENT_USERMODE);
+        ok(hr == S_OK, "OnAmbientPropertyChange(USERMODE) without a site: hr = 0x%08lx\n", hr);
+        hr = OleObject->SetClientSite(&g_Site);
+        ok(hr == S_OK, "SetClientSite: hr = 0x%08lx\n", hr);
+        hr = Control->OnAmbientPropertyChange(DISPID_AMBIENT_USERMODE);
+        ok(hr == S_OK, "OnAmbientPropertyChange(USERMODE): hr = 0x%08lx\n", hr);
+        hr = Control->OnAmbientPropertyChange(DISPID_AMBIENT_DLCONTROL);
+        ok(hr == S_OK, "OnAmbientPropertyChange(DLCONTROL): hr = 0x%08lx\n", hr);
+        hr = Control->OnAmbientPropertyChange(DISPID_AMBIENT_OFFLINEIFNOTCONNECTED);
+        ok(hr == S_OK, "OnAmbientPropertyChange(OFFLINEIFNOTCONNECTED): hr = 0x%08lx\n", hr);
+        hr = Control->OnAmbientPropertyChange(DISPID_AMBIENT_SILENT);
+        ok(hr == S_OK, "OnAmbientPropertyChange(SILENT): hr = 0x%08lx\n", hr);
+        hr = Control->OnAmbientPropertyChange(DISPID_AMBIENT_USERAGENT);
+        ok(hr == S_OK, "OnAmbientPropertyChange(USERAGENT): hr = 0x%08lx\n", hr);
+        hr = Control->OnAmbientPropertyChange(DISPID_AMBIENT_PALETTE);
+        ok(hr == S_OK, "OnAmbientPropertyChange(PALETTE): hr = 0x%08lx\n", hr);
+        Control->Release();
+    }
+    else
+    {
+        hr = OleObject->SetClientSite(&g_Site);
+        ok(hr == S_OK, "SetClientSite: hr = 0x%08lx\n", hr);
+    }
+    hr = Persist->InitNew();
+    ok(hr == S_OK, "InitNew: hr = 0x%08lx\n", hr);
+
+    hr = Unknown->QueryInterface(IID_IOleCommandTarget, (void **)&Command);
+    ok(hr == S_OK, "QueryInterface(IOleCommandTarget): hr = 0x%08lx\n", hr);
+    if (Command)
+    {
+        hr = Command->QueryStatus(NULL, 0, NULL, NULL);
+        ok(hr == S_OK, "QueryStatus(0): hr = 0x%08lx\n", hr);
+        Commands[0].cmdID = OLECMDID_OPEN;
+        Commands[0].cmdf = 0xf0f0;
+        Commands[1].cmdID = OLECMDID_GETPRINTTEMPLATE + 1;
+        Commands[1].cmdf = 0xf0f0;
+        hr = Command->QueryStatus(NULL, 2, Commands, NULL);
+        ok(hr == OLECMDERR_E_NOTSUPPORTED, "QueryStatus: hr = 0x%08lx\n", hr);
+        ok(Commands[0].cmdf == OLECMDF_SUPPORTED, "OLECMDID_OPEN cmdf = 0x%lx\n", Commands[0].cmdf);
+        ok(Commands[1].cmdf == 0, "unknown command cmdf = 0x%lx\n", Commands[1].cmdf);
+        Commands[0].cmdID = OLECMDID_SELECTALL;
+        Commands[0].cmdf = 0;
+        hr = Command->QueryStatus(NULL, 1, Commands, NULL);
+        ok(hr == S_OK, "QueryStatus(SELECTALL): hr = 0x%08lx\n", hr);
+        ok(Commands[0].cmdf == (OLECMDF_SUPPORTED | OLECMDF_ENABLED), "OLECMDID_SELECTALL cmdf = 0x%lx\n", Commands[0].cmdf);
+        hr = Command->QueryStatus(&IID_IHTMLDocument2, 2, Commands, NULL);
+        ok(hr == OLECMDERR_E_UNKNOWNGROUP, "QueryStatus(unknown group): hr = 0x%08lx\n", hr);
+        hr = Command->Exec(NULL, OLECMDID_GETPRINTTEMPLATE + 1, OLECMDEXECOPT_DODEFAULT, NULL, NULL);
+        ok(hr == OLECMDERR_E_NOTSUPPORTED, "Exec(unknown): hr = 0x%08lx\n", hr);
+        hr = Command->Exec(&IID_IHTMLDocument2, OLECMDID_OPEN, OLECMDEXECOPT_DODEFAULT, NULL, NULL);
+        ok(hr == OLECMDERR_E_UNKNOWNGROUP, "Exec(unknown group): hr = 0x%08lx\n", hr);
+        Command->Release();
+    }
+
+    hr = Unknown->QueryInterface(IID_IServiceProvider, (void **)&Provider);
+    ok(hr == S_OK, "QueryInterface(IServiceProvider): hr = 0x%08lx\n", hr);
+    if (Provider)
+    {
+        hr = Provider->QueryService(SID_SContainerDispatch, IID_IHTMLDocument2, (void **)&Service);
+        ok(hr == S_OK, "QueryService(SContainerDispatch, IHTMLDocument2): hr = 0x%08lx\n", hr);
+        ok(SameObject(Service, Document), "QueryService returned %p, expected %p\n", Service, Document);
+        if (Service)
+            Service->Release();
+        Service = NULL;
+        hr = Provider->QueryService(SID_SContainerDispatch, IID_IHTMLDocument3, (void **)&Service);
+        ok(hr == S_OK, "QueryService(SContainerDispatch, IHTMLDocument3): hr = 0x%08lx\n", hr);
+        Unknown->QueryInterface(IID_IHTMLDocument3, (void **)&Document3);
+        ok(SameObject(Service, Document3), "QueryService returned %p, expected %p\n", Service, Document3);
+        if (Document3)
+            Document3->Release();
+        if (Service)
+            Service->Release();
+        Service = NULL;
+        hr = Provider->QueryService(SID_SContainerDispatch, IID_IUnknown, (void **)&Service);
+        ok(hr == S_OK, "QueryService(SContainerDispatch, IUnknown): hr = 0x%08lx\n", hr);
+        ok(SameObject(Service, Unknown), "QueryService returned %p, expected %p\n", Service, Unknown);
+        if (Service)
+            Service->Release();
+        Provider->Release();
+    }
+
+    hr = Unknown->QueryInterface(IID_ICustomDoc, (void **)&Custom);
+    ok(hr == S_OK, "QueryInterface(ICustomDoc): hr = 0x%08lx\n", hr);
+    if (Custom)
+    {
+        hr = Custom->SetUIHandler(static_cast<IDocHostUIHandler *>(&g_Site));
+        ok(hr == S_OK, "SetUIHandler: hr = 0x%08lx\n", hr);
+        hr = Custom->SetUIHandler(NULL);
+        ok(hr == S_OK, "SetUIHandler(NULL): hr = 0x%08lx\n", hr);
+        Custom->Release();
+    }
+
+    hr = Unknown->QueryInterface(IID_IObjectSafety, (void **)&Safety);
+    ok(hr == S_OK, "QueryInterface(IObjectSafety): hr = 0x%08lx\n", hr);
+    if (Safety)
+    {
+        hr = Safety->SetInterfaceSafetyOptions(IID_IPersistMoniker, INTERFACESAFE_FOR_UNTRUSTED_DATA,
+                                               INTERFACESAFE_FOR_UNTRUSTED_DATA);
+        ok(hr == S_OK, "SetInterfaceSafetyOptions(IPersistMoniker): hr = 0x%08lx\n", hr);
+        Safety->Release();
+    }
+
+    hr = Unknown->QueryInterface(IID_IOleContainer, (void **)&Container);
+    ok(hr == S_OK, "QueryInterface(IOleContainer): hr = 0x%08lx\n", hr);
+    if (Container)
+    {
+        hr = Container->EnumObjects(OLECONTF_EMBEDDINGS, &Objects);
+        ok(hr == S_OK && Objects, "EnumObjects: hr = 0x%08lx, %p\n", hr, Objects);
+        if (Objects)
+        {
+            Fetched = 0xdeadbeef;
+            hr = Objects->Next(_countof(Buffer), Buffer, &Fetched);
+            ok(hr == S_FALSE && Fetched == 0, "EnumObjects Next: hr = 0x%08lx, fetched %lu\n", hr, Fetched);
+            ok(Buffer[0] == (IUnknown *)0xdeadbeef, "EnumObjects Next wrote %p\n", Buffer[0]);
+            hr = Objects->Next(1, Buffer, NULL);
+            ok(hr == S_FALSE, "EnumObjects Next(NULL): hr = 0x%08lx\n", hr);
+            Objects->Release();
+        }
+        Container->Release();
+    }
+
+    hr = Unknown->QueryInterface(IID_ISupportErrorInfo, (void **)&ErrorInfo);
+    ok(hr == S_OK, "QueryInterface(ISupportErrorInfo): hr = 0x%08lx\n", hr);
+    if (ErrorInfo)
+    {
+        hr = ErrorInfo->InterfaceSupportsErrorInfo(IID_IErrorInfo);
+        ok(hr == S_FALSE, "InterfaceSupportsErrorInfo: hr = 0x%08lx\n", hr);
+        ErrorInfo->Release();
+    }
+
+    hr = Unknown->QueryInterface(IID_IProvideClassInfo2, (void **)&ClassInfo);
+    ok(hr == S_OK, "QueryInterface(IProvideClassInfo2): hr = 0x%08lx\n", hr);
+    if (ClassInfo)
+    {
+        hr = ClassInfo->GetClassInfo(&TypeInfo);
+        ok(hr == S_OK && TypeInfo, "GetClassInfo: hr = 0x%08lx\n", hr);
+        if (TypeInfo)
+        {
+            hr = TypeInfo->GetTypeAttr(&Attributes);
+            ok(hr == S_OK, "GetTypeAttr: hr = 0x%08lx\n", hr);
+            if (Attributes)
+            {
+                ok(IsEqualGUID(Attributes->guid, CLSID_HTMLDocument), "class info is not CLSID_HTMLDocument\n");
+                TypeInfo->ReleaseTypeAttr(Attributes);
+            }
+            TypeInfo->Release();
+        }
+        hr = ClassInfo->GetGUID(GUIDKIND_DEFAULT_SOURCE_DISP_IID, &Guid);
+        ok(hr == S_OK, "GetGUID: hr = 0x%08lx\n", hr);
+        ok(IsEqualGUID(Guid, DIID_HTMLDocumentEvents), "GetGUID returned the wrong source interface\n");
+        ClassInfo->Release();
+    }
+    hr = Unknown->QueryInterface(IID_IProvideMultipleClassInfo, (void **)&MultipleInfo);
+    ok(hr == S_OK, "QueryInterface(IProvideMultipleClassInfo): hr = 0x%08lx\n", hr);
+    if (MultipleInfo)
+    {
+        Count = 0;
+        hr = MultipleInfo->GetMultiTypeInfoCount(&Count);
+        ok(hr == S_OK && Count == 1, "GetMultiTypeInfoCount: hr = 0x%08lx, count %lu\n", hr, Count);
+        MultipleInfo->Release();
+    }
+
+    hr = Unknown->QueryInterface(IID_IPersistFile, (void **)&PersistFile);
+    ok(hr == S_OK, "QueryInterface(IPersistFile): hr = 0x%08lx\n", hr);
+    if (PersistFile)
+    {
+        hr = PersistFile->GetClassID(NULL);
+        ok(hr == E_INVALIDARG, "IPersistFile::GetClassID(NULL): hr = 0x%08lx\n", hr);
+        hr = PersistFile->GetClassID(&Class);
+        ok(hr == S_OK && IsEqualCLSID(Class, CLSID_HTMLDocument), "IPersistFile::GetClassID: hr = 0x%08lx\n", hr);
+        hr = PersistFile->IsDirty();
+        ok(hr == S_FALSE, "IPersistFile::IsDirty: hr = 0x%08lx\n", hr);
+        PersistFile->Release();
+    }
+    hr = Unknown->QueryInterface(IID_IPersistHistory, (void **)&History);
+    if (History)
+    {
+        hr = History->GetClassID(&Class);
+        ok(hr == S_OK && IsEqualCLSID(Class, CLSID_HTMLDocument), "IPersistHistory::GetClassID: hr = 0x%08lx\n", hr);
+        History->Release();
+    }
+
+    hr = Unknown->QueryInterface(IID_IMonikerProp, (void **)&MonikerProp);
+    ok(hr == S_OK, "QueryInterface(IMonikerProp): hr = 0x%08lx\n", hr);
+    if (MonikerProp)
+    {
+        hr = MonikerProp->PutProperty(MIMETYPEPROP, L"text/html");
+        ok(hr == S_OK, "PutProperty(MIMETYPEPROP): hr = 0x%08lx\n", hr);
+        hr = MonikerProp->PutProperty(CLASSIDPROP, L"{25336920-03F9-11cf-8FD0-00AA00686F13}");
+        ok(hr == S_OK, "PutProperty(CLASSIDPROP): hr = 0x%08lx\n", hr);
+        MonikerProp->Release();
+    }
+
+    hr = Unknown->QueryInterface(IID_IHlinkTarget, (void **)&Hlink);
+    ok(hr == S_OK, "QueryInterface(IHlinkTarget): hr = 0x%08lx\n", hr);
+    if (Hlink)
+        Hlink->Release();
+
+    hr = Unknown->QueryInterface(IID_IDispatchEx, (void **)&DispatchEx);
+    ok(hr == S_OK, "QueryInterface(IDispatchEx): hr = 0x%08lx\n", hr);
+    if (DispatchEx)
+    {
+        Name = SysAllocString(L"title");
+        Id = DISPID_UNKNOWN;
+        hr = DispatchEx->GetDispID(Name, fdexNameCaseSensitive, &Id);
+        ok(hr == S_OK && Id != DISPID_UNKNOWN, "GetDispID(title): hr = 0x%08lx, id %ld\n", hr, Id);
+        hr = Document->put_title(Name);
+        ok(hr == S_OK, "put_title: hr = 0x%08lx\n", hr);
+        VariantInit(&Value);
+        ZeroMemory(&NoArgs, sizeof(NoArgs));
+        hr = DispatchEx->InvokeEx(Id, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYGET, &NoArgs, &Value, NULL, NULL);
+        ok(hr == S_OK, "InvokeEx(title): hr = 0x%08lx\n", hr);
+        ok(V_VT(&Value) == VT_BSTR && V_BSTR(&Value) && !wcscmp(V_BSTR(&Value), L"title"),
+           "InvokeEx(title) = %s\n", V_VT(&Value) == VT_BSTR ? wine_dbgstr_w(V_BSTR(&Value)) : "(not a string)");
+        VariantClear(&Value);
+        SysFreeString(Name);
+        DispatchEx->Release();
+    }
+
+    hr = OleObject->Close(OLECLOSE_NOSAVE);
+    ok(hr == S_OK, "Close: hr = 0x%08lx\n", hr);
+    OleObject->SetClientSite(NULL);
+Release:
+    if (Document)
+        Document->Release();
+    if (Persist)
+        Persist->Release();
+    if (OleObject)
+        OleObject->Release();
+    Unknown->Release();
+Destroy:
+    DestroyHost();
+Uninit:
+    OleUninitialize();
+}
+
+static BOOL
+EventsDone(VOID)
+{
+    return g_State.ReadyComplete && g_State.OnloadCalled && (!g_Events.WindowAdvised || g_Events.WindowEvents2Load);
+}
+
+START_TEST(HTMLDocumentEvents)
+{
+    IUnknown *Unknown = NULL;
+    IOleObject *OleObject = NULL;
+    IPersistStreamInit *Persist = NULL;
+    IConnectionPointContainer *Container = NULL;
+    IConnectionPointContainer *WindowContainer = NULL;
+    IConnectionPoint *Point = NULL;
+    IEnumConnectionPoints *Points = NULL;
+    IHTMLWindow2 *Window = NULL;
+    IStream *Stream = NULL;
+    HGLOBAL Memory;
+    ULONG Fetched;
+    RECT Rect;
+    HRESULT hr;
+
+    ZeroMemory(&g_Events, sizeof(g_Events));
+    g_DocEvents2Sink.SetIid(DIID_HTMLDocumentEvents2);
+    g_DocEventsSink.SetIid(DIID_HTMLDocumentEvents);
+    g_WindowEvents2Sink.SetIid(DIID_HTMLWindowEvents2);
+    g_WindowEventsSink.SetIid(DIID_HTMLWindowEvents);
+    g_PlainSink.SetIid(IID_IDispatch);
+    hr = OleInitialize(NULL);
+    ok(hr == S_OK, "OleInitialize: hr = 0x%08lx\n", hr);
+    if (!CreateHost())
+        goto Uninit;
+
+    hr = CoCreateInstance(CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, IID_IUnknown, (void **)&Unknown);
+    ok(hr == S_OK, "CoCreateInstance(CLSID_HTMLDocument): hr = 0x%08lx\n", hr);
+    if (FAILED(hr))
+        goto Destroy;
+    Unknown->QueryInterface(IID_IOleObject, (void **)&OleObject);
+    Unknown->QueryInterface(IID_IHTMLDocument2, (void **)&g_State.Document);
+    Unknown->QueryInterface(IID_IPersistStreamInit, (void **)&Persist);
+    hr = Unknown->QueryInterface(IID_IConnectionPointContainer, (void **)&Container);
+    ok(hr == S_OK, "QueryInterface(IConnectionPointContainer): hr = 0x%08lx\n", hr);
+    if (!OleObject || !g_State.Document || !Persist || !Container)
+        goto Release;
+
+    CheckConnectionPoint(Container, IID_IDispatch, static_cast<IDispatch *>(&g_PlainSink), "IDispatch");
+    CheckConnectionPoint(Container, IID_IPropertyNotifySink, static_cast<IPropertyNotifySink *>(&g_Sink), "IPropertyNotifySink");
+    CheckConnectionPoint(Container, DIID_HTMLDocumentEvents, &g_DocEventsSink, "HTMLDocumentEvents");
+    CheckConnectionPoint(Container, DIID_HTMLDocumentEvents2, &g_DocEvents2Sink, "HTMLDocumentEvents2");
+    Point = (IConnectionPoint *)0xdeadbeef;
+    hr = Container->FindConnectionPoint(IID_IOleObject, &Point);
+    ok(hr == CONNECT_E_NOCONNECTION, "FindConnectionPoint(IOleObject): hr = 0x%08lx\n", hr);
+    ok(Point == NULL, "FindConnectionPoint(IOleObject) returned %p\n", Point);
+    hr = Container->EnumConnectionPoints(&Points);
+    ok(hr == S_OK && Points, "EnumConnectionPoints: hr = 0x%08lx\n", hr);
+    if (Points)
+    {
+        Point = NULL;
+        Fetched = 0;
+        hr = Points->Next(1, &Point, &Fetched);
+        ok(hr == S_OK && Fetched == 1 && Point, "EnumConnectionPoints Next: hr = 0x%08lx, fetched %lu\n", hr, Fetched);
+        if (Point)
+            Point->Release();
+        Points->Release();
+    }
+
+    hr = g_State.Document->get_parentWindow(&Window);
+    ok(hr == S_OK && Window, "get_parentWindow: hr = 0x%08lx\n", hr);
+    if (Window)
+    {
+        hr = Window->QueryInterface(IID_IConnectionPointContainer, (void **)&WindowContainer);
+        ok(hr == S_OK, "window QueryInterface(IConnectionPointContainer): hr = 0x%08lx\n", hr);
+        if (WindowContainer)
+        {
+            CheckConnectionPoint(WindowContainer, DIID_HTMLWindowEvents, &g_WindowEventsSink, "HTMLWindowEvents");
+            CheckConnectionPoint(WindowContainer, DIID_HTMLWindowEvents2, &g_WindowEvents2Sink, "HTMLWindowEvents2");
+            g_Events.WindowAdvised = TRUE;
+        }
+    }
+
+    hr = OleObject->SetClientSite(&g_Site);
+    ok(hr == S_OK, "SetClientSite: hr = 0x%08lx\n", hr);
+    hr = Persist->InitNew();
+    ok(hr == S_OK, "InitNew: hr = 0x%08lx\n", hr);
+    Memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(g_Page) - 1);
+    memcpy(GlobalLock(Memory), g_Page, sizeof(g_Page) - 1);
+    GlobalUnlock(Memory);
+    hr = CreateStreamOnHGlobal(Memory, TRUE, &Stream);
+    ok(hr == S_OK, "CreateStreamOnHGlobal: hr = 0x%08lx\n", hr);
+    hr = Persist->Load(Stream);
+    ok(hr == S_OK, "Load: hr = 0x%08lx\n", hr);
+    Stream->Release();
+    GetClientRect(g_State.Window, &Rect);
+    hr = OleObject->DoVerb(OLEIVERB_SHOW, NULL, &g_Site, 0, g_State.Window, &Rect);
+    ok(hr == S_OK, "DoVerb(OLEIVERB_SHOW): hr = 0x%08lx\n", hr);
+
+    PumpUntil(EventsDone);
+
+    ok(g_Events.DocEvents2ReadyState >= 1, "HTMLDocumentEvents2 onreadystatechange calls = %ld\n", g_Events.DocEvents2ReadyState);
+    ok(g_Events.DocEvents2TypeMatches == g_Events.DocEvents2ReadyState,
+       "HTMLDocumentEvents2 event objects of type readystatechange = %ld of %ld\n",
+       g_Events.DocEvents2TypeMatches, g_Events.DocEvents2ReadyState);
+    ok(g_Events.DocEventsReadyState >= 1, "HTMLDocumentEvents onreadystatechange calls = %ld\n", g_Events.DocEventsReadyState);
+    ok(g_Events.DocEventsArgs == 0, "HTMLDocumentEvents passed arguments %ld times\n", g_Events.DocEventsArgs);
+    ok(g_Events.WindowEvents2Load == 1, "HTMLWindowEvents2 onload calls = %ld\n", g_Events.WindowEvents2Load);
+    ok(g_Events.WindowEvents2TypeMatches == 1, "HTMLWindowEvents2 load event objects = %ld\n", g_Events.WindowEvents2TypeMatches);
+    ok(g_Events.WindowEventsLoad == 1, "HTMLWindowEvents onload calls = %ld\n", g_Events.WindowEventsLoad);
+
+    hr = OleObject->Close(OLECLOSE_NOSAVE);
+    ok(hr == S_OK, "Close: hr = 0x%08lx\n", hr);
+    OleObject->SetClientSite(NULL);
+Release:
+    if (WindowContainer)
+        WindowContainer->Release();
+    if (Window)
+        Window->Release();
+    if (Container)
+        Container->Release();
+    if (Persist)
+        Persist->Release();
+    if (g_State.Document)
+        g_State.Document->Release();
+    g_State.Document = NULL;
+    if (OleObject)
+        OleObject->Release();
+    Unknown->Release();
+Destroy:
+    DestroyHost();
+Uninit:
+    OleUninitialize();
+}
+
+static const char g_HostPage[] =
+    "<html><head><title>host objects</title>\r\n"
+    "<script type=\"text/javascript\">\r\n"
+    "function onLoaded() {\r\n"
+    "  var d = window.external.Data;\r\n"
+    "  var ids = [];\r\n"
+    "  for (var e = new Enumerator(d.ids); !e.atEnd(); e.moveNext()) ids.push(e.item());\r\n"
+    "  d.read(function (code, text) { document.getElementById('cb').innerHTML = code + ':' + text; return code + 1; }, 'GET', 'x');\r\n"
+    "  document.getElementById('btn').attachEvent('onclick', function () {\r\n"
+    "    document.getElementById('ae').innerHTML = window.event.type + ':' + (this === window ? 'w' : 'e'); });\r\n"
+    "  document.getElementById('x').innerHTML = 'name=' + d.name + ';ids=' + ids.join(',') + ';json=' +\r\n"
+    "    (JSON.stringify({ n: d.name }) === '{\"n\":\"nvidia\"}');\r\n"
+    "  window.external.Ping('onload');\r\n"
+    "}\r\n"
+    "</script></head>\r\n"
+    "<body onload=\"onLoaded()\"><div id=\"x\">static</div><div id=\"cb\">none</div><div id=\"ae\">none</div>"
+    "<button id=\"btn\">b</button></body></html>\r\n";
+
+#define HOSTDATA_NAME 1
+#define HOSTDATA_IDS 2
+#define HOSTDATA_READ 3
+
+class CIdEnum : public IEnumVARIANT
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv)
+    {
+        *ppv = NULL;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IEnumVARIANT))
+            *ppv = static_cast<IEnumVARIANT *>(this);
+        return *ppv ? S_OK : E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return 2; }
+    STDMETHODIMP_(ULONG) Release() { return 1; }
+    STDMETHODIMP Next(ULONG Count, VARIANT *Items, ULONG *Fetched)
+    {
+        static PCWSTR const Ids[] = { L"a", L"b", L"c" };
+        ULONG Done = 0;
+
+        while (Done < Count && m_Position < _countof(Ids))
+        {
+            V_VT(&Items[Done]) = VT_BSTR;
+            V_BSTR(&Items[Done]) = SysAllocString(Ids[m_Position++]);
+            Done++;
+        }
+        if (Fetched)
+            *Fetched = Done;
+        return Done == Count ? S_OK : S_FALSE;
+    }
+    STDMETHODIMP Skip(ULONG Count) { m_Position += Count; return S_OK; }
+    STDMETHODIMP Reset() { m_Position = 0; return S_OK; }
+    STDMETHODIMP Clone(IEnumVARIANT **Clone) { *Clone = NULL; return E_NOTIMPL; }
+
+    ULONG m_Position = 0;
+};
+
+static CIdEnum g_IdEnum;
+
+class CIdList : public IDispatch
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv)
+    {
+        *ppv = NULL;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IDispatch))
+            *ppv = static_cast<IDispatch *>(this);
+        return *ppv ? S_OK : E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return 2; }
+    STDMETHODIMP_(ULONG) Release() { return 1; }
+    STDMETHODIMP GetTypeInfoCount(UINT *Count) { *Count = 0; return S_OK; }
+    STDMETHODIMP GetTypeInfo(UINT, LCID, ITypeInfo **Info) { *Info = NULL; return DISP_E_BADINDEX; }
+    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *, UINT, LCID, DISPID *Ids) { Ids[0] = DISPID_UNKNOWN; return DISP_E_UNKNOWNNAME; }
+    STDMETHODIMP Invoke(DISPID Id, REFIID, LCID, WORD, DISPPARAMS *, VARIANT *Result, EXCEPINFO *, UINT *)
+    {
+        if (Id != DISPID_NEWENUM || !Result)
+            return DISP_E_MEMBERNOTFOUND;
+        g_IdEnum.m_Position = 0;
+        V_VT(Result) = VT_UNKNOWN;
+        V_UNKNOWN(Result) = static_cast<IEnumVARIANT *>(&g_IdEnum);
+        return S_OK;
+    }
+};
+
+static CIdList g_IdList;
+
+struct HOSTDATA_STATE
+{
+    LONG Reads;
+    LONG BadFlags;
+    IDispatch *Callback;
+    HRESULT CallbackResult;
+};
+
+static HOSTDATA_STATE g_HostData;
+
+class CHostData : public IDispatch
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv)
+    {
+        *ppv = NULL;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IDispatch))
+            *ppv = static_cast<IDispatch *>(this);
+        return *ppv ? S_OK : E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return 2; }
+    STDMETHODIMP_(ULONG) Release() { return 1; }
+    STDMETHODIMP GetTypeInfoCount(UINT *Count) { *Count = 1; return S_OK; }
+    STDMETHODIMP GetTypeInfo(UINT Index, LCID, ITypeInfo **Info)
+    {
+        static PARAMDATA ReadParams[] = {
+            { (OLECHAR *)L"callback", VT_DISPATCH }, { (OLECHAR *)L"method", VT_BSTR }, { (OLECHAR *)L"url", VT_BSTR }
+        };
+        static METHODDATA Methods[] = {
+            { (OLECHAR *)L"name", NULL, HOSTDATA_NAME, 7, CC_STDCALL, 0, DISPATCH_PROPERTYGET, VT_BSTR },
+            { (OLECHAR *)L"ids", NULL, HOSTDATA_IDS, 8, CC_STDCALL, 0, DISPATCH_PROPERTYGET, VT_DISPATCH },
+            { (OLECHAR *)L"read", ReadParams, HOSTDATA_READ, 9, CC_STDCALL, 3, DISPATCH_METHOD, VT_EMPTY },
+        };
+        static INTERFACEDATA Data = { Methods, _countof(Methods) };
+        HRESULT hr;
+
+        *Info = NULL;
+        if (Index)
+            return DISP_E_BADINDEX;
+        if (!m_Info)
+        {
+            hr = CreateDispTypeInfo(&Data, LOCALE_SYSTEM_DEFAULT, &m_Info);
+            if (FAILED(hr))
+                return hr;
+        }
+        m_Info->AddRef();
+        *Info = m_Info;
+        return S_OK;
+    }
+    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *Names, UINT Count, LCID, DISPID *Ids)
+    {
+        if (Count != 1)
+            return E_INVALIDARG;
+        if (!_wcsicmp(Names[0], L"name"))
+            Ids[0] = HOSTDATA_NAME;
+        else if (!_wcsicmp(Names[0], L"ids"))
+            Ids[0] = HOSTDATA_IDS;
+        else if (!_wcsicmp(Names[0], L"read"))
+            Ids[0] = HOSTDATA_READ;
+        else
+        {
+            Ids[0] = DISPID_UNKNOWN;
+            return DISP_E_UNKNOWNNAME;
+        }
+        return S_OK;
+    }
+    STDMETHODIMP Invoke(DISPID Id, REFIID, LCID, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *, UINT *)
+    {
+        DISPPARAMS Args;
+        VARIANT Arguments[2];
+
+        switch (Id)
+        {
+            case HOSTDATA_NAME:
+            case HOSTDATA_IDS:
+                if (!(Flags & DISPATCH_PROPERTYGET) || !Result)
+                {
+                    g_HostData.BadFlags++;
+                    return DISP_E_MEMBERNOTFOUND;
+                }
+                if (Id == HOSTDATA_NAME)
+                {
+                    V_VT(Result) = VT_BSTR;
+                    V_BSTR(Result) = SysAllocString(L"nvidia");
+                }
+                else
+                {
+                    V_VT(Result) = VT_DISPATCH;
+                    V_DISPATCH(Result) = &g_IdList;
+                }
+                return S_OK;
+            case HOSTDATA_READ:
+                if (!(Flags & DISPATCH_METHOD))
+                {
+                    g_HostData.BadFlags++;
+                    return DISP_E_MEMBERNOTFOUND;
+                }
+                if (!Params || Params->cArgs != 3 || V_VT(&Params->rgvarg[2]) != VT_DISPATCH || !V_DISPATCH(&Params->rgvarg[2]))
+                    return DISP_E_TYPEMISMATCH;
+                g_HostData.Reads++;
+                if (!g_HostData.Callback)
+                {
+                    g_HostData.Callback = V_DISPATCH(&Params->rgvarg[2]);
+                    g_HostData.Callback->AddRef();
+                }
+                V_VT(&Arguments[1]) = VT_I4;
+                V_I4(&Arguments[1]) = 200;
+                V_VT(&Arguments[0]) = VT_BSTR;
+                V_BSTR(&Arguments[0]) = SysAllocString(L"body");
+                Args.rgvarg = Arguments;
+                Args.rgdispidNamedArgs = NULL;
+                Args.cArgs = 2;
+                Args.cNamedArgs = 0;
+                g_HostData.CallbackResult = V_DISPATCH(&Params->rgvarg[2])->Invoke(
+                    DISPID_VALUE, IID_NULL, LOCALE_SYSTEM_DEFAULT, DISPATCH_METHOD, &Args, NULL, NULL, NULL);
+                VariantClear(&Arguments[0]);
+                if (Result)
+                    VariantInit(Result);
+                return S_OK;
+        }
+        return DISP_E_MEMBERNOTFOUND;
+    }
+
+private:
+    ITypeInfo *m_Info = NULL;
+};
+
+static CHostData g_HostDataObject;
+
+static VOID
+CheckElementText(IHTMLDocument3 *Document, PCWSTR Id, PCWSTR Expected)
+{
+    IHTMLElement *Element = NULL;
+    BSTR Name = SysAllocString(Id);
+    BSTR Value = NULL;
+    HRESULT hr;
+
+    hr = Document->getElementById(Name, &Element);
+    ok(hr == S_OK && Element, "getElementById(%s): hr = 0x%08lx\n", wine_dbgstr_w(Id), hr);
+    if (Element)
+    {
+        hr = Element->get_innerHTML(&Value);
+        ok(hr == S_OK, "get_innerHTML(%s): hr = 0x%08lx\n", wine_dbgstr_w(Id), hr);
+        ok(Value && !wcscmp(Value, Expected), "%s = %s, expected %s\n", wine_dbgstr_w(Id), wine_dbgstr_w(Value),
+           wine_dbgstr_w(Expected));
+        SysFreeString(Value);
+        Element->Release();
+    }
+    SysFreeString(Name);
+}
+
+START_TEST(HTMLDocumentExternalObjects)
+{
+    IUnknown *Unknown = NULL;
+    IOleObject *OleObject = NULL;
+    IPersistStreamInit *Persist = NULL;
+    IHTMLDocument3 *Document3 = NULL;
+    IHTMLElement *Button = NULL;
+    IStream *Stream = NULL;
+    HGLOBAL Memory;
+    DISPPARAMS Args;
+    VARIANT Arguments[2], Result;
+    BSTR Name;
+    RECT Rect;
+    HRESULT hr;
+
+    ZeroMemory(&g_HostData, sizeof(g_HostData));
+    hr = OleInitialize(NULL);
+    ok(hr == S_OK, "OleInitialize: hr = 0x%08lx\n", hr);
+    if (!CreateHost())
+        goto Uninit;
+
+    hr = CoCreateInstance(CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, IID_IUnknown, (void **)&Unknown);
+    ok(hr == S_OK, "CoCreateInstance(CLSID_HTMLDocument): hr = 0x%08lx\n", hr);
+    if (FAILED(hr))
+        goto Destroy;
+    Unknown->QueryInterface(IID_IOleObject, (void **)&OleObject);
+    Unknown->QueryInterface(IID_IHTMLDocument2, (void **)&g_State.Document);
+    Unknown->QueryInterface(IID_IHTMLDocument3, (void **)&Document3);
+    Unknown->QueryInterface(IID_IPersistStreamInit, (void **)&Persist);
+    if (!OleObject || !g_State.Document || !Document3 || !Persist)
+        goto Release;
+
+    hr = OleObject->SetClientSite(&g_Site);
+    ok(hr == S_OK, "SetClientSite: hr = 0x%08lx\n", hr);
+    hr = Advise(Unknown, IID_IPropertyNotifySink, static_cast<IPropertyNotifySink *>(&g_Sink));
+    ok(hr == S_OK, "Advise(IPropertyNotifySink): hr = 0x%08lx\n", hr);
+    hr = Persist->InitNew();
+    ok(hr == S_OK, "InitNew: hr = 0x%08lx\n", hr);
+    Memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(g_HostPage) - 1);
+    memcpy(GlobalLock(Memory), g_HostPage, sizeof(g_HostPage) - 1);
+    GlobalUnlock(Memory);
+    hr = CreateStreamOnHGlobal(Memory, TRUE, &Stream);
+    ok(hr == S_OK, "CreateStreamOnHGlobal: hr = 0x%08lx\n", hr);
+    hr = Persist->Load(Stream);
+    ok(hr == S_OK, "Load: hr = 0x%08lx\n", hr);
+    Stream->Release();
+    GetClientRect(g_State.Window, &Rect);
+    hr = OleObject->DoVerb(OLEIVERB_SHOW, NULL, &g_Site, 0, g_State.Window, &Rect);
+    ok(hr == S_OK, "DoVerb(OLEIVERB_SHOW): hr = 0x%08lx\n", hr);
+
+    PumpUntil(DocumentDone);
+
+    ok(g_HostData.Reads == 1, "read calls = %ld\n", g_HostData.Reads);
+    ok(g_HostData.BadFlags == 0, "host members invoked with the wrong flags %ld times\n", g_HostData.BadFlags);
+    ok(g_HostData.CallbackResult == S_OK, "callback during read: hr = 0x%08lx\n", g_HostData.CallbackResult);
+    CheckElementText(Document3, L"x", L"name=nvidia;ids=a,b,c;json=true");
+    CheckElementText(Document3, L"cb", L"200:body");
+
+    ok(g_HostData.Callback != NULL, "read kept no callback\n");
+    if (g_HostData.Callback)
+    {
+        V_VT(&Arguments[1]) = VT_I4;
+        V_I4(&Arguments[1]) = 201;
+        V_VT(&Arguments[0]) = VT_BSTR;
+        V_BSTR(&Arguments[0]) = SysAllocString(L"late");
+        Args.rgvarg = Arguments;
+        Args.rgdispidNamedArgs = NULL;
+        Args.cArgs = 2;
+        Args.cNamedArgs = 0;
+        VariantInit(&Result);
+        hr = g_HostData.Callback->Invoke(DISPID_VALUE, IID_NULL, LOCALE_SYSTEM_DEFAULT, DISPATCH_METHOD, &Args, &Result,
+                                         NULL, NULL);
+        ok(hr == S_OK, "callback Invoke: hr = 0x%08lx\n", hr);
+        hr = VariantChangeType(&Result, &Result, 0, VT_I4);
+        ok(hr == S_OK && V_I4(&Result) == 202, "callback returned %ld\n", V_I4(&Result));
+        VariantClear(&Arguments[0]);
+        VariantClear(&Result);
+        CheckElementText(Document3, L"cb", L"201:late");
+        g_HostData.Callback->Release();
+        g_HostData.Callback = NULL;
+    }
+
+    Name = SysAllocString(L"btn");
+    hr = Document3->getElementById(Name, &Button);
+    SysFreeString(Name);
+    ok(hr == S_OK && Button, "getElementById(btn): hr = 0x%08lx\n", hr);
+    if (Button)
+    {
+        hr = Button->click();
+        ok(hr == S_OK, "click: hr = 0x%08lx\n", hr);
+        Button->Release();
+        CheckElementText(Document3, L"ae", L"click:w");
+    }
+
+    hr = OleObject->Close(OLECLOSE_NOSAVE);
+    ok(hr == S_OK, "Close: hr = 0x%08lx\n", hr);
+    OleObject->SetClientSite(NULL);
+Release:
+    if (Persist)
+        Persist->Release();
+    if (Document3)
+        Document3->Release();
+    if (g_State.Document)
+        g_State.Document->Release();
+    g_State.Document = NULL;
+    if (OleObject)
+        OleObject->Release();
+    if (Unknown)
+        Unknown->Release();
+Destroy:
+    DestroyHost();
+Uninit:
+    OleUninitialize();
+}
+
+static IDispatch *
+HostDataObject(VOID)
+{
+    return &g_HostDataObject;
+}
+
+static const char g_DomPage[] =
+    "<html><head><title>dom page</title></head>\r\n"
+    "<body onload=\"window.external.Inspect(document.getElementById('d1')); window.external.Ping('onload')\"><div id=\"d1\" class=\"c1\">one<span id=\"s1\">two</span></div>"
+    "<a id=\"a1\" href=\"http://example.invalid/x\">link</a><input id=\"i1\" value=\"v\"></body></html>\r\n";
+
+static IHTMLElement *
+FindElement(IHTMLDocument3 *Document, PCWSTR Id)
+{
+    IHTMLElement *Element = NULL;
+    BSTR Name = SysAllocString(Id);
+    HRESULT hr;
+
+    hr = Document->getElementById(Name, &Element);
+    ok(hr == S_OK && Element, "getElementById(%s): hr = 0x%08lx\n", wine_dbgstr_w(Id), hr);
+    SysFreeString(Name);
+    return Element;
+}
+
+static VOID
+CheckString(HRESULT hr, BSTR Value, PCWSTR Expected, PCSTR What)
+{
+    ok(hr == S_OK, "%s: hr = 0x%08lx\n", What, hr);
+    ok(Value && !wcscmp(Value, Expected), "%s = %s, expected %s\n", What, wine_dbgstr_w(Value), wine_dbgstr_w(Expected));
+    SysFreeString(Value);
+}
+
+static VOID
+CheckDomDocument(IHTMLDocument2 *Document)
+{
+    IHTMLDocument5 *Document5 = NULL;
+    IHTMLDocument7 *Document7 = NULL;
+    IHTMLWindow2 *Window = NULL;
+    IHTMLWindow2 *View = NULL;
+    IHTMLElementCollection *All = NULL;
+    BSTR Value = NULL;
+    LONG Length = -1;
+    HRESULT hr;
+
+    CheckQueryInterface(Document, IID_IHTMLDocument4, TRUE, "IHTMLDocument4");
+    CheckQueryInterface(Document, IID_IHTMLDocument5, TRUE, "IHTMLDocument5");
+    CheckQueryInterface(Document, IID_IHTMLDocument6, TRUE, "IHTMLDocument6");
+    CheckQueryInterface(Document, IID_IHTMLDocument7, TRUE, "IHTMLDocument7");
+
+    hr = Document->QueryInterface(IID_IHTMLDocument5, (void **)&Document5);
+    if (SUCCEEDED(hr))
+    {
+        hr = Document5->get_compatMode(&Value);
+        CheckString(hr, Value, L"BackCompat", "IHTMLDocument5::get_compatMode");
+        Document5->Release();
+    }
+
+    hr = Document->get_parentWindow(&Window);
+    ok(hr == S_OK && Window, "get_parentWindow: hr = 0x%08lx\n", hr);
+    hr = Document->QueryInterface(IID_IHTMLDocument7, (void **)&Document7);
+    if (SUCCEEDED(hr))
+    {
+        hr = Document7->get_defaultView(&View);
+        ok(hr == S_OK && View, "IHTMLDocument7::get_defaultView: hr = 0x%08lx\n", hr);
+        ok(SameObject(View, Window), "defaultView is not the parent window\n");
+        if (View)
+            View->Release();
+        Document7->Release();
+    }
+    if (Window)
+    {
+        CheckQueryInterface(Window, IID_IHTMLWindow3, TRUE, "IHTMLWindow3");
+        CheckQueryInterface(Window, IID_IHTMLWindow4, TRUE, "IHTMLWindow4");
+        CheckQueryInterface(Window, IID_IHTMLWindow5, TRUE, "IHTMLWindow5");
+        CheckQueryInterface(Window, IID_IHTMLWindow6, TRUE, "IHTMLWindow6");
+        CheckQueryInterface(Window, IID_IHTMLWindow7, TRUE, "IHTMLWindow7");
+        Window->Release();
+    }
+
+    hr = Document->get_all(&All);
+    ok(hr == S_OK && All, "get_all: hr = 0x%08lx\n", hr);
+    if (All)
+    {
+        hr = All->get_length(&Length);
+        ok(hr == S_OK && Length == 8, "all.length = %ld, hr = 0x%08lx\n", Length, hr);
+        All->Release();
+    }
+}
+
+static VOID
+CheckDomElements(IHTMLDocument3 *Document)
+{
+    IHTMLElement *Div = FindElement(Document, L"d1");
+    IHTMLElement *Again = FindElement(Document, L"d1");
+    IHTMLElement *Anchor = FindElement(Document, L"a1");
+    IHTMLElement *Input = FindElement(Document, L"i1");
+    IHTMLElement2 *Div2 = NULL;
+    IHTMLDOMNode *Node = NULL;
+    IDispatch *Children = NULL;
+    IHTMLDOMChildrenCollection *ChildList = NULL;
+    IHTMLElementCollection *Spans = NULL;
+    IHTMLAnchorElement *Link = NULL;
+    IHTMLInputElement *Field = NULL;
+    IDispatch *Item = NULL;
+    IHTMLElement *Span = NULL;
+    VARIANT Name, Index, Result;
+    DISPPARAMS NoArgs = { NULL, NULL, 0, 0 };
+    LPOLESTR Member = (LPOLESTR)L"innerText";
+    DISPID Id = DISPID_UNKNOWN;
+    BSTR Value = NULL;
+    LONG Number = -1;
+    HRESULT hr;
+
+    ok(SameObject(Div, Again), "getElementById returned two objects for one element\n");
+    if (Div)
+    {
+        hr = Div->get_tagName(&Value);
+        CheckString(hr, Value, L"DIV", "IHTMLElement::get_tagName");
+        hr = Div->get_innerText(&Value);
+        CheckString(hr, Value, L"onetwo", "IHTMLElement::get_innerText");
+
+        hr = Div->QueryInterface(IID_IHTMLDOMNode, (void **)&Node);
+        ok(hr == S_OK, "QI(IHTMLDOMNode): hr = 0x%08lx\n", hr);
+        if (Node)
+        {
+            hr = Node->get_nodeType(&Number);
+            ok(hr == S_OK && Number == 1, "nodeType = %ld, hr = 0x%08lx\n", Number, hr);
+            hr = Node->get_childNodes(&Children);
+            ok(hr == S_OK && Children, "get_childNodes: hr = 0x%08lx\n", hr);
+            if (Children)
+            {
+                hr = Children->QueryInterface(IID_IHTMLDOMChildrenCollection, (void **)&ChildList);
+                ok(hr == S_OK, "QI(IHTMLDOMChildrenCollection): hr = 0x%08lx\n", hr);
+                if (ChildList)
+                {
+                    Number = -1;
+                    hr = ChildList->get_length(&Number);
+                    ok(hr == S_OK && Number == 2, "childNodes.length = %ld, hr = 0x%08lx\n", Number, hr);
+                    ChildList->Release();
+                }
+                Children->Release();
+            }
+            Node->Release();
+        }
+
+        hr = Div->QueryInterface(IID_IHTMLElement2, (void **)&Div2);
+        ok(hr == S_OK, "QI(IHTMLElement2): hr = 0x%08lx\n", hr);
+        if (Div2)
+        {
+            Value = SysAllocString(L"span");
+            hr = Div2->getElementsByTagName(Value, &Spans);
+            SysFreeString(Value);
+            ok(hr == S_OK && Spans, "getElementsByTagName(span): hr = 0x%08lx\n", hr);
+            if (Spans)
+            {
+                Number = -1;
+                hr = Spans->get_length(&Number);
+                ok(hr == S_OK && Number == 1, "span count = %ld, hr = 0x%08lx\n", Number, hr);
+                V_VT(&Name) = VT_I4;
+                V_I4(&Name) = 0;
+                V_VT(&Index) = VT_EMPTY;
+                hr = Spans->item(Name, Index, &Item);
+                ok(hr == S_OK && Item, "item(0): hr = 0x%08lx\n", hr);
+                if (Item)
+                {
+                    Item->QueryInterface(IID_IHTMLElement, (void **)&Span);
+                    ok(Span != NULL, "item(0) is not an element\n");
+                    if (Span)
+                    {
+                        hr = Span->get_id(&Value);
+                        CheckString(hr, Value, L"s1", "item(0).id");
+                        Span->Release();
+                    }
+                    Item->Release();
+                }
+                Spans->Release();
+            }
+            Div2->Release();
+        }
+
+        hr = Div->GetIDsOfNames(IID_NULL, &Member, 1, LOCALE_SYSTEM_DEFAULT, &Id);
+        ok(hr == S_OK, "GetIDsOfNames(innerText): hr = 0x%08lx\n", hr);
+        VariantInit(&Result);
+        hr = Div->Invoke(Id, IID_NULL, LOCALE_SYSTEM_DEFAULT, DISPATCH_PROPERTYGET, &NoArgs, &Result, NULL, NULL);
+        ok(hr == S_OK && V_VT(&Result) == VT_BSTR && !wcscmp(V_BSTR(&Result), L"onetwo"),
+           "Invoke(innerText): hr = 0x%08lx, vt %u\n", hr, V_VT(&Result));
+        VariantClear(&Result);
+    }
+    if (Anchor)
+    {
+        hr = Anchor->QueryInterface(IID_IHTMLAnchorElement, (void **)&Link);
+        ok(hr == S_OK, "QI(IHTMLAnchorElement): hr = 0x%08lx\n", hr);
+        if (Link)
+        {
+            hr = Link->get_href(&Value);
+            CheckString(hr, Value, L"http://example.invalid/x", "IHTMLAnchorElement::get_href");
+            Link->Release();
+        }
+    }
+    if (Input)
+    {
+        hr = Input->QueryInterface(IID_IHTMLInputElement, (void **)&Field);
+        ok(hr == S_OK, "QI(IHTMLInputElement): hr = 0x%08lx\n", hr);
+        if (Field)
+        {
+            hr = Field->get_value(&Value);
+            CheckString(hr, Value, L"v", "IHTMLInputElement::get_value");
+            Field->Release();
+        }
+    }
+    if (Div)
+        Div->Release();
+    if (Again)
+        Again->Release();
+    if (Anchor)
+        Anchor->Release();
+    if (Input)
+        Input->Release();
+}
+
+START_TEST(HTMLDocumentDom)
+{
+    IUnknown *Unknown = NULL;
+    IOleObject *OleObject = NULL;
+    IPersistStreamInit *Persist = NULL;
+    IHTMLDocument3 *Document3 = NULL;
+    IStream *Stream = NULL;
+    HGLOBAL Memory;
+    RECT Rect;
+    HRESULT hr;
+
+    hr = OleInitialize(NULL);
+    ok(hr == S_OK, "OleInitialize: hr = 0x%08lx\n", hr);
+    if (!CreateHost())
+        goto Uninit;
+
+    hr = CoCreateInstance(CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, IID_IUnknown, (void **)&Unknown);
+    ok(hr == S_OK, "CoCreateInstance(CLSID_HTMLDocument): hr = 0x%08lx\n", hr);
+    if (FAILED(hr))
+        goto Destroy;
+    Unknown->QueryInterface(IID_IOleObject, (void **)&OleObject);
+    Unknown->QueryInterface(IID_IHTMLDocument2, (void **)&g_State.Document);
+    Unknown->QueryInterface(IID_IHTMLDocument3, (void **)&Document3);
+    Unknown->QueryInterface(IID_IPersistStreamInit, (void **)&Persist);
+    if (!OleObject || !g_State.Document || !Document3 || !Persist)
+        goto Release;
+
+    hr = OleObject->SetClientSite(&g_Site);
+    ok(hr == S_OK, "SetClientSite: hr = 0x%08lx\n", hr);
+    hr = Advise(Unknown, IID_IPropertyNotifySink, static_cast<IPropertyNotifySink *>(&g_Sink));
+    ok(hr == S_OK, "Advise(IPropertyNotifySink): hr = 0x%08lx\n", hr);
+    hr = Persist->InitNew();
+    ok(hr == S_OK, "InitNew: hr = 0x%08lx\n", hr);
+    Memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(g_DomPage) - 1);
+    memcpy(GlobalLock(Memory), g_DomPage, sizeof(g_DomPage) - 1);
+    GlobalUnlock(Memory);
+    hr = CreateStreamOnHGlobal(Memory, TRUE, &Stream);
+    ok(hr == S_OK, "CreateStreamOnHGlobal: hr = 0x%08lx\n", hr);
+    hr = Persist->Load(Stream);
+    ok(hr == S_OK, "Load: hr = 0x%08lx\n", hr);
+    Stream->Release();
+    GetClientRect(g_State.Window, &Rect);
+    hr = OleObject->DoVerb(OLEIVERB_SHOW, NULL, &g_Site, 0, g_State.Window, &Rect);
+    ok(hr == S_OK, "DoVerb(OLEIVERB_SHOW): hr = 0x%08lx\n", hr);
+
+    PumpUntil(DocumentDone);
+
+    ok(!wcscmp(g_State.Inspected, L"DIV"), "host saw tag %s during an external call\n", wine_dbgstr_w(g_State.Inspected));
+    CheckDomDocument(g_State.Document);
+    CheckDomElements(Document3);
+
+    hr = OleObject->Close(OLECLOSE_NOSAVE);
+    ok(hr == S_OK, "Close: hr = 0x%08lx\n", hr);
+    OleObject->SetClientSite(NULL);
+Release:
+    if (Persist)
+        Persist->Release();
+    if (Document3)
+        Document3->Release();
+    if (g_State.Document)
+        g_State.Document->Release();
+    g_State.Document = NULL;
+    if (OleObject)
+        OleObject->Release();
+    if (Unknown)
+        Unknown->Release();
+Destroy:
+    DestroyHost();
+Uninit:
+    OleUninitialize();
+}
+
+static const char g_ReentryPage[] =
+    "<html><head><title>reentry</title></head>\r\n"
+    "<body onload=\"window.external.Touch(); window.external.Ping('onload')\"><div id=\"x\">static</div></body></html>\r\n";
+
+
+static BOOL
+DocumentComplete(VOID)
+{
+    BSTR State = NULL;
+    BOOL Complete;
+
+    if (FAILED(g_State.Document->get_readyState(&State)) || !State)
+        return FALSE;
+    Complete = !wcscmp(State, L"complete");
+    SysFreeString(State);
+    return Complete;
+}
+
+static VOID
+TouchDom(ULONG Context)
+{
+    IHTMLElement *Body = NULL;
+    IHTMLWindow2 *Window = NULL;
+    BSTR Tag = NULL, Code, Language;
+    VARIANT Result;
+
+    if (!g_State.Document)
+        return;
+    g_Reentry.Calls[Context]++;
+    if (SUCCEEDED(g_State.Document->get_body(&Body)) && Body)
+    {
+        if (SUCCEEDED(Body->get_tagName(&Tag)) && Tag && !wcscmp(Tag, L"BODY"))
+            g_Reentry.Bodies[Context]++;
+        SysFreeString(Tag);
+        Body->Release();
+    }
+    if (SUCCEEDED(g_State.Document->get_parentWindow(&Window)) && Window)
+    {
+        Code = SysAllocString(L"window.__touched = (window.__touched || 0) + 1;");
+        Language = SysAllocString(L"JavaScript");
+        VariantInit(&Result);
+        if (Window->execScript(Code, Language, &Result) == S_OK)
+        {
+            g_Reentry.Scripts[Context]++;
+            g_Reentry.ScriptTotal++;
+        }
+        VariantClear(&Result);
+        SysFreeString(Language);
+        SysFreeString(Code);
+        Window->Release();
+    }
+}
+
+class CReentrySink : public IDispatch, public IPropertyNotifySink
+{
+public:
+    VOID SetIid(REFIID Iid) { m_Iid = Iid; }
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv)
+    {
+        *ppv = NULL;
+        if (IsEqualIID(riid, IID_IPropertyNotifySink))
+            *ppv = static_cast<IPropertyNotifySink *>(this);
+        else if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IDispatch) || IsEqualIID(riid, m_Iid))
+            *ppv = static_cast<IDispatch *>(this);
+        return *ppv ? S_OK : E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return 2; }
+    STDMETHODIMP_(ULONG) Release() { return 1; }
+    STDMETHODIMP GetTypeInfoCount(UINT *Count) { *Count = 0; return S_OK; }
+    STDMETHODIMP GetTypeInfo(UINT, LCID, ITypeInfo **Info) { *Info = NULL; return E_NOTIMPL; }
+    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *, UINT, LCID, DISPID *) { return E_NOTIMPL; }
+    STDMETHODIMP Invoke(DISPID Id, REFIID, LCID, WORD, DISPPARAMS *, VARIANT *, EXCEPINFO *, UINT *)
+    {
+        if (IsEqualIID(m_Iid, DIID_HTMLDocumentEvents2) && Id == DISPID_HTMLDOCUMENTEVENTS2_ONREADYSTATECHANGE)
+        {
+            if (DocumentComplete())
+                TouchDom(REENTRY_DOCUMENT_EVENTS);
+        }
+        else if (IsEqualIID(m_Iid, DIID_HTMLWindowEvents2) && Id == DISPID_HTMLWINDOWEVENTS2_ONLOAD)
+        {
+            TouchDom(REENTRY_WINDOW_LOAD);
+            g_Reentry.WindowLoad = TRUE;
+        }
+        return S_OK;
+    }
+    STDMETHODIMP OnChanged(DISPID Id)
+    {
+        if (Id == DISPID_READYSTATE && g_State.Document && DocumentComplete())
+        {
+            TouchDom(REENTRY_PROPERTY_NOTIFY);
+            g_Reentry.Complete = TRUE;
+        }
+        return S_OK;
+    }
+    STDMETHODIMP OnRequestEdit(DISPID) { return S_OK; }
+
+private:
+    IID m_Iid = {};
+};
+
+static CReentrySink g_ReentryNotify;
+static CReentrySink g_ReentryDocument;
+static CReentrySink g_ReentryWindow;
+
+static BOOL
+ReentryDone(VOID)
+{
+    return g_Reentry.Complete && g_Reentry.WindowLoad && g_State.OnloadCalled;
+}
+
+static DWORD WINAPI
+ReentryWatchdog(LPVOID)
+{
+    if (WaitForSingleObject(g_Reentry.Finished, 60000) == WAIT_OBJECT_0)
+        return 0;
+    ok(FALSE, "the document deadlocked: complete %d, window load %d, onload %d\n",
+       g_Reentry.Complete, g_Reentry.WindowLoad, g_State.OnloadCalled);
+    ExitProcess(1);
+}
+
+START_TEST(HTMLDocumentReentry)
+{
+    static const PCSTR Names[REENTRY_CONTEXTS] = { "IPropertyNotifySink::OnChanged", "HTMLDocumentEvents2 onreadystatechange",
+                                                   "HTMLWindowEvents2 onload", "window.external" };
+    IUnknown *Unknown = NULL;
+    IOleObject *OleObject = NULL;
+    IPersistStreamInit *Persist = NULL;
+    IHTMLWindow2 *Window = NULL;
+    IStream *Stream = NULL;
+    HANDLE Watchdog = NULL;
+    HGLOBAL Memory;
+    WCHAR Expected[32];
+    BSTR Title = NULL, Code, Language;
+    VARIANT Result;
+    RECT Rect;
+    ULONG Context;
+    HRESULT hr;
+
+    ZeroMemory(&g_Reentry, sizeof(g_Reentry));
+    g_ReentryNotify.SetIid(IID_IPropertyNotifySink);
+    g_ReentryDocument.SetIid(DIID_HTMLDocumentEvents2);
+    g_ReentryWindow.SetIid(DIID_HTMLWindowEvents2);
+    hr = OleInitialize(NULL);
+    ok(hr == S_OK, "OleInitialize: hr = 0x%08lx\n", hr);
+    if (!CreateHost())
+        goto Uninit;
+    g_Reentry.Finished = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Watchdog = CreateThread(NULL, 0, ReentryWatchdog, NULL, 0, NULL);
+    ok(g_Reentry.Finished && Watchdog, "watchdog setup failed: %lu\n", GetLastError());
+
+    hr = CoCreateInstance(CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, IID_IUnknown, (void **)&Unknown);
+    ok(hr == S_OK, "CoCreateInstance(CLSID_HTMLDocument): hr = 0x%08lx\n", hr);
+    if (FAILED(hr))
+        goto Destroy;
+    Unknown->QueryInterface(IID_IOleObject, (void **)&OleObject);
+    Unknown->QueryInterface(IID_IHTMLDocument2, (void **)&g_State.Document);
+    Unknown->QueryInterface(IID_IPersistStreamInit, (void **)&Persist);
+    if (!OleObject || !g_State.Document || !Persist)
+        goto Release;
+
+    hr = OleObject->SetClientSite(&g_Site);
+    ok(hr == S_OK, "SetClientSite: hr = 0x%08lx\n", hr);
+    hr = Advise(Unknown, IID_IPropertyNotifySink, static_cast<IPropertyNotifySink *>(&g_ReentryNotify));
+    ok(hr == S_OK, "Advise(IPropertyNotifySink): hr = 0x%08lx\n", hr);
+    hr = Advise(Unknown, DIID_HTMLDocumentEvents2, static_cast<IDispatch *>(&g_ReentryDocument));
+    ok(hr == S_OK, "Advise(HTMLDocumentEvents2): hr = 0x%08lx\n", hr);
+    hr = g_State.Document->get_parentWindow(&Window);
+    ok(hr == S_OK && Window, "get_parentWindow: hr = 0x%08lx\n", hr);
+    if (Window)
+    {
+        hr = Advise(Window, DIID_HTMLWindowEvents2, static_cast<IDispatch *>(&g_ReentryWindow));
+        ok(hr == S_OK, "Advise(HTMLWindowEvents2): hr = 0x%08lx\n", hr);
+    }
+    hr = Persist->InitNew();
+    ok(hr == S_OK, "InitNew: hr = 0x%08lx\n", hr);
+    Memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(g_ReentryPage) - 1);
+    memcpy(GlobalLock(Memory), g_ReentryPage, sizeof(g_ReentryPage) - 1);
+    GlobalUnlock(Memory);
+    hr = CreateStreamOnHGlobal(Memory, TRUE, &Stream);
+    ok(hr == S_OK, "CreateStreamOnHGlobal: hr = 0x%08lx\n", hr);
+    hr = Persist->Load(Stream);
+    ok(hr == S_OK, "Load: hr = 0x%08lx\n", hr);
+    Stream->Release();
+    GetClientRect(g_State.Window, &Rect);
+    hr = OleObject->DoVerb(OLEIVERB_SHOW, NULL, &g_Site, 0, g_State.Window, &Rect);
+    ok(hr == S_OK, "DoVerb(OLEIVERB_SHOW): hr = 0x%08lx\n", hr);
+
+    PumpUntil(ReentryDone);
+    SetEvent(g_Reentry.Finished);
+
+    for (Context = 0; Context < REENTRY_CONTEXTS; Context++)
+    {
+        ok(g_Reentry.Calls[Context] >= 1, "%s: host never called back into the document\n", Names[Context]);
+        ok(g_Reentry.Bodies[Context] == g_Reentry.Calls[Context], "%s: body read %ld of %ld times\n",
+           Names[Context], g_Reentry.Bodies[Context], g_Reentry.Calls[Context]);
+        ok(g_Reentry.Scripts[Context] == g_Reentry.Calls[Context], "%s: execScript ran %ld of %ld times\n",
+           Names[Context], g_Reentry.Scripts[Context], g_Reentry.Calls[Context]);
+    }
+    if (Window)
+    {
+        Code = SysAllocString(L"document.title = 'touched ' + window.__touched;");
+        Language = SysAllocString(L"JavaScript");
+        VariantInit(&Result);
+        hr = Window->execScript(Code, Language, &Result);
+        ok(hr == S_OK, "execScript: hr = 0x%08lx\n", hr);
+        VariantClear(&Result);
+        SysFreeString(Language);
+        SysFreeString(Code);
+        hr = g_State.Document->get_title(&Title);
+        ok(hr == S_OK, "get_title: hr = 0x%08lx\n", hr);
+        _snwprintf(Expected, 32, L"touched %ld", g_Reentry.ScriptTotal);
+        CheckBstr(Title, Expected, "title after the nested scripts");
+        SysFreeString(Title);
+    }
+
+    hr = OleObject->Close(OLECLOSE_NOSAVE);
+    ok(hr == S_OK, "Close: hr = 0x%08lx\n", hr);
+    OleObject->SetClientSite(NULL);
+Release:
+    if (Window)
+        Window->Release();
+    if (Persist)
+        Persist->Release();
+    if (g_State.Document)
+        g_State.Document->Release();
+    g_State.Document = NULL;
+    if (OleObject)
+        OleObject->Release();
+    Unknown->Release();
+Destroy:
+    if (g_Reentry.Finished)
+        SetEvent(g_Reentry.Finished);
+    if (Watchdog)
+    {
+        WaitForSingleObject(Watchdog, INFINITE);
+        CloseHandle(Watchdog);
+    }
+    if (g_Reentry.Finished)
+        CloseHandle(g_Reentry.Finished);
     DestroyHost();
 Uninit:
     OleUninitialize();
