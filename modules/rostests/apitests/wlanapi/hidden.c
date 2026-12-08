@@ -200,9 +200,9 @@ static void TestHiddenNetwork(HANDLE Client, const GUID *Interface)
         {
             ok(Attr->wlanAssociationAttributes.dot11Ssid.uSSIDLength == Ssid.uSSIDLength &&
                memcmp(Attr->wlanAssociationAttributes.dot11Ssid.ucSSID, Ssid.ucSSID, Ssid.uSSIDLength) == 0,
-               "Connected to SSID %.*hs, expected %s\n",
+               "Connected to SSID %.*s, expected %s\n",
                (int)Attr->wlanAssociationAttributes.dot11Ssid.uSSIDLength,
-               Attr->wlanAssociationAttributes.dot11Ssid.ucSSID, VWIFI_HIDDEN_SSID);
+               (const char*)Attr->wlanAssociationAttributes.dot11Ssid.ucSSID, VWIFI_HIDDEN_SSID);
             ok(memcmp(Attr->wlanAssociationAttributes.dot11Bssid, HiddenBssid, sizeof(HiddenBssid)) == 0,
                "Connected to another BSS than the hidden one\n");
             ok(lstrcmpW(Attr->strProfileName, L"HiddenNet") == 0, "Connected by profile %ls\n", Attr->strProfileName);
