@@ -604,6 +604,7 @@ struct JSContext {
     JSValue array_proto_values;
     JSValue throw_type_error;
     JSValue delete_hook;
+    JSValue implicit_globals;
     JSValue function_caller_getter;
     JSValue function_arguments_getter;
     JSValue eval_obj;
@@ -2889,6 +2890,7 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
         ctx->class_proto[i] = JS_NULL;
     ctx->array_ctor = JS_NULL;
     ctx->delete_hook = JS_UNDEFINED;
+    ctx->implicit_globals = JS_UNDEFINED;
     ctx->function_caller_getter = JS_UNDEFINED;
     ctx->function_arguments_getter = JS_UNDEFINED;
     ctx->iterator_ctor = JS_NULL;
@@ -3020,6 +3022,7 @@ static void JS_MarkContext(JSRuntime *rt, JSContext *ctx,
 
     JS_MarkValue(rt, ctx->throw_type_error, mark_func);
     JS_MarkValue(rt, ctx->delete_hook, mark_func);
+    JS_MarkValue(rt, ctx->implicit_globals, mark_func);
     JS_MarkValue(rt, ctx->function_caller_getter, mark_func);
     JS_MarkValue(rt, ctx->function_arguments_getter, mark_func);
     JS_MarkValue(rt, ctx->eval_obj, mark_func);
@@ -3105,6 +3108,7 @@ void JS_FreeContext(JSContext *ctx)
 
     JS_FreeValue(ctx, ctx->throw_type_error);
     JS_FreeValue(ctx, ctx->delete_hook);
+    JS_FreeValue(ctx, ctx->implicit_globals);
     JS_FreeValue(ctx, ctx->function_caller_getter);
     JS_FreeValue(ctx, ctx->function_arguments_getter);
     JS_FreeValue(ctx, ctx->eval_obj);
@@ -11877,8 +11881,21 @@ static JSValue JS_GetGlobalVar(JSContext *ctx, JSAtom prop,
         if (likely((prs->flags & JS_PROP_TMASK) == 0))
             return js_dup(pr->u.value);
     }
-    return JS_GetPropertyInternal(ctx, ctx->global_obj, prop,
-                                 ctx->global_obj, throw_ref_error);
+    {
+        JSValue val;
+        int ret;
+
+        val = JS_GetPropertyInternal(ctx, ctx->global_obj, prop,
+                                     ctx->global_obj, throw_ref_error);
+        if (!throw_ref_error || !JS_IsUndefined(val))
+            return val;
+        ret = JS_HasProperty(ctx, ctx->global_obj, prop);
+        if (ret < 0)
+            return JS_EXCEPTION;
+        if (!ret)
+            return JS_ThrowReferenceErrorNotDefined(ctx, prop);
+        return val;
+    }
 }
 
 /* construct a reference to a global variable */
@@ -11915,6 +11932,56 @@ static int JS_GetGlobalVarRef(JSContext *ctx, JSAtom prop, JSValue *sp)
         }
     }
     sp[1] = JS_AtomToValue(ctx, prop);
+    return 0;
+}
+
+static bool js_global_delete_hooked(JSContext *ctx)
+{
+    return JS_VALUE_GET_TAG(ctx->delete_hook) == JS_TAG_OBJECT &&
+        JS_VALUE_GET_OBJ(ctx->global_obj)->has_delete_hook;
+}
+
+static int js_note_implicit_global(JSContext *ctx, JSAtom prop)
+{
+    if (JS_VALUE_GET_TAG(ctx->implicit_globals) != JS_TAG_OBJECT) {
+        JSValue set = JS_NewObjectProto(ctx, JS_NULL);
+        if (JS_IsException(set))
+            return -1;
+        ctx->implicit_globals = set;
+    }
+    return JS_DefinePropertyValue(ctx, ctx->implicit_globals, prop, JS_TRUE,
+                                  JS_PROP_C_W_E);
+}
+
+static int js_check_global_delete(JSContext *ctx, JSAtom prop)
+{
+    JSValue args[2], hook, res;
+    JSPropertyDescriptor desc;
+    int ret;
+
+    ret = JS_GetOwnPropertyInternal(ctx, &desc, JS_VALUE_GET_OBJ(ctx->global_obj), prop);
+    if (ret <= 0)
+        return ret;
+    js_free_desc(ctx, &desc);
+    if (!(desc.flags & JS_PROP_CONFIGURABLE))
+        return 0;
+    if (JS_VALUE_GET_TAG(ctx->implicit_globals) == JS_TAG_OBJECT) {
+        ret = JS_GetOwnPropertyInternal(ctx, NULL, JS_VALUE_GET_OBJ(ctx->implicit_globals), prop);
+        if (ret < 0)
+            return -1;
+        if (ret)
+            return JS_DeleteProperty(ctx, ctx->implicit_globals, prop, 0) < 0 ? -1 : 0;
+    }
+    hook = js_dup(ctx->delete_hook);
+    args[0] = js_dup(ctx->global_obj);
+    args[1] = JS_AtomToValue(ctx, prop);
+    res = JS_Call(ctx, hook, JS_UNDEFINED, 2, vc(args));
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+    JS_FreeValue(ctx, hook);
+    if (JS_IsException(res))
+        return -1;
+    JS_FreeValue(ctx, res);
     return 0;
 }
 
@@ -11970,6 +12037,11 @@ static inline int JS_SetGlobalVar(JSContext *ctx, JSAtom prop, JSValue val,
         JS_ThrowReferenceErrorNotDefined(ctx, prop);
         return -1;
     }
+    if (ret == 0 && js_global_delete_hooked(ctx) &&
+        js_note_implicit_global(ctx, prop) < 0) {
+        JS_FreeValue(ctx, val);
+        return -1;
+    }
     return JS_SetPropertyInternal(ctx, ctx->global_obj, prop, val,
                                   JS_PROP_THROW_STRICT);
 }
@@ -11984,6 +12056,8 @@ static int JS_DeleteGlobalVar(JSContext *ctx, JSAtom prop)
     p = JS_VALUE_GET_OBJ(ctx->global_var_obj);
     if (find_own_property(&pr, p, prop))
         return false; /* lexical variables cannot be deleted */
+    if (js_global_delete_hooked(ctx) && js_check_global_delete(ctx, prop) < 0)
+        return -1;
     p = JS_VALUE_GET_OBJ(ctx->global_obj);
     return delete_property(ctx, p, prop);
 }
