@@ -963,6 +963,13 @@ Document::NavigateTask()
     m_NextBody = std::move(m_PendingBody);
     m_NextContentType = std::move(m_PendingContentType);
     m_PendingPost = false;
+    {
+        ScriptValue Ignored;
+
+        RunHook("__lntBeforeUnload()", Ignored);
+        if (m_View)
+            BeforeUnloadViewFrames(m_View);
+    }
     m_BindMode = BindMode::Navigated;
     LoadMoniker(Moniker, nullptr);
     m_BindMode = BindMode::Load;
@@ -998,6 +1005,99 @@ Document::TranslateHostUrl(std::wstring &Url)
     if (m_UIHandler && m_UIHandler->TranslateUrl(0, &Url[0], &Translated) == S_OK && Translated)
         Url = Translated;
     CoTaskMemFree(Translated);
+}
+
+static HRESULT
+OpenBrowserWindow(BSTR Url, BSTR Name, IHTMLWindow2 **Result)
+{
+    IWebBrowser2 *Browser = nullptr;
+    IServiceProvider *Services = nullptr;
+    VARIANT Target, Empty;
+    HRESULT hr;
+
+    hr = CoCreateInstance(CLSID_InternetExplorer, nullptr, CLSCTX_LOCAL_SERVER, IID_IWebBrowser2, (void **)&Browser);
+    if (FAILED(hr))
+        return hr;
+    V_VT(&Target) = VT_BSTR;
+    V_BSTR(&Target) = Url;
+    VariantInit(&Empty);
+    hr = Browser->Navigate2(&Target, &Empty, &Empty, &Empty, &Empty);
+    if (SUCCEEDED(hr))
+        hr = Browser->QueryInterface(IID_IServiceProvider, (void **)&Services);
+    if (SUCCEEDED(hr))
+    {
+        hr = Services->QueryService(SID_SHTMLWindow, IID_IHTMLWindow2, (void **)Result);
+        Services->Release();
+    }
+    if (SUCCEEDED(hr) && Name && Name[0] && Name[0] != L'_')
+        hr = (*Result)->put_name(Name);
+    if (FAILED(hr))
+    {
+        if (*Result)
+            (*Result)->Release();
+        *Result = nullptr;
+        Browser->Quit();
+        Browser->Release();
+        return hr;
+    }
+    Browser->put_Visible(VARIANT_TRUE);
+    Browser->Release();
+    return S_OK;
+}
+
+HRESULT
+Document::OpenWindow(BSTR Url, BSTR Name, BSTR Features, bool Replace, IHTMLWindow2 **Result)
+{
+    std::wstring Target = Url ? Url : L"";
+    IServiceProvider *Services = nullptr;
+    INewWindowManager *Manager = nullptr;
+    IUri *Base = nullptr, *Resolved = nullptr;
+    BSTR Display = nullptr, Context = nullptr;
+    HRESULT hr;
+
+    assert(Result && !*Result);
+    if (!Target.empty())
+        TranslateHostUrl(Target);
+    hr = CreateUri(Utf8ToWide(m_Url.substr(0, m_Url.find('#'))).c_str(), 0, 0, &Base);
+    if (SUCCEEDED(hr))
+        hr = CoInternetCombineUrlEx(Base, Target.c_str(), URL_ESCAPE_SPACES_ONLY | URL_DONT_ESCAPE_EXTRA_INFO, &Resolved, 0);
+    if (SUCCEEDED(hr))
+        hr = Resolved->GetDisplayUri(&Display);
+    if (SUCCEEDED(hr))
+        hr = Base->GetDisplayUri(&Context);
+    if (SUCCEEDED(hr) && m_Site)
+    {
+        hr = m_Site->QueryInterface(IID_IServiceProvider, (void **)&Services);
+        if (SUCCEEDED(hr))
+        {
+            hr = Services->QueryService(SID_SNewWindowManager, IID_INewWindowManager, (void **)&Manager);
+            Services->Release();
+        }
+        if (SUCCEEDED(hr))
+        {
+            hr = Manager->EvaluateNewWindow(Display, Name, Context, Features, Replace, m_HasPopup ? 0 : NWMF_FIRST, 0);
+            m_HasPopup = true;
+            Manager->Release();
+            if (FAILED(hr))
+            {
+                Trace("open blocked by the new window manager");
+                SysFreeString(Display);
+                SysFreeString(Context);
+                Resolved->Release();
+                Base->Release();
+                return S_OK;
+            }
+        }
+    }
+    if (SUCCEEDED(hr))
+        hr = OpenBrowserWindow(Display, Name, Result);
+    SysFreeString(Display);
+    SysFreeString(Context);
+    if (Resolved)
+        Resolved->Release();
+    if (Base)
+        Base->Release();
+    return hr;
 }
 
 HRESULT

@@ -4,6 +4,8 @@
 # PURPOSE:     Generate the script bridges and the interface layout of the mshtml dual interfaces
 # COPYRIGHT:   Copyright 2026 Eitan Hadar
 
+import json
+import os
 import re
 import sys
 
@@ -84,7 +86,7 @@ def parse(path):
                     ptype = re.sub(r'^const ', '', ctype)
                     params.append({'attrs': pattrs, 'type': ptype, 'ctype': ctype, 'name': pm.group(3)})
             remote = any(a.startswith('call_as') for a in mattrs)
-            methods.append({'kind': kind, 'name': mm.group(2), 'params': params, 'bad': bad, 'remote': remote})
+            methods.append({'kind': kind, 'name': mm.group(2), 'params': params, 'bad': bad, 'remote': remote, 'restricted': 'restricted' in mattrs})
         interfaces[name] = {'base': base, 'attrs': attrs, 'methods': methods}
     return interfaces
 
@@ -249,7 +251,8 @@ class Layout:
                 self.dispname.setdefault(m.group(2), m.group(3))
             for m in re.finditer(r'\[([^\]]*?id\((\w+)\)[^\]]*)\]\s*[\w\s\*]+?(\w+)\s*\(', text):
                 self.dispname.setdefault(m.group(2), m.group(3))
-        self.tids, self.objects, self.funcs = {}, {}, {}
+        self.tids, self.objects, self.funcs, self.hook_funcs = {}, {}, {}, {}
+        self.sdk = {}
         for path in sources:
             text = strip_comments(open(path, encoding='latin-1').read())
             for m in re.finditer(r'tid_t\s+(\w+)\[\]\s*=\s*\{([^}]*)\}', text):
@@ -258,14 +261,31 @@ class Layout:
                 body = m.group(2)
                 field = lambda k: (re.search(r'\.' + k + r'\s*=\s*([^,\n]+)', body) or [None, ''])[1].strip()
                 if field('id'):
-                    self.objects[field('id')] = {'proto': field('prototype_id'), 'tids': field('iface_tids'), 'init': field('init_info')}
+                    self.objects[field('id')] = {'proto': field('prototype_id'), 'tids': field('iface_tids'), 'init': field('init_info'),
+                                                 'disp': field('disp_tid')[:-4] if field('disp_tid').endswith('_tid') else None}
+            for m in re.finditer(r'\nstatic\s+const\s+dispex_hook_t\s*\*\s*(\w+)\s*\(\s*compat_mode_t\s+\w+\s*\)\s*\{', text):
+                self.hook_funcs[m.group(1)] = text[m.end():block_end(text, m.end()) - 1]
             for m in re.finditer(r'\n(?:static\s+)?void\s+(\w*init_dispex_info\w*)\s*\(\s*dispex_data_t\s*\*\s*\w+\s*,\s*compat_mode_t\s+\w+\s*\)\s*\{', text):
                 self.funcs[m.group(1)] = text[m.end():block_end(text, m.end()) - 1]
 
     def members(self, iface):
         out = set()
         while iface in self.idl:
-            out |= {m['name'] for m in self.idl[iface]['methods']}
+            out |= {m['name'] for m in self.idl[iface]['methods'] if not m['restricted']}
+            iface = self.idl[iface]['base']
+        return out
+
+    def declarations(self, iface, names):
+        out = {}
+        while iface in self.idl:
+            for m in self.idl[iface]['methods']:
+                if m['name'] in names and not m['restricted']:
+                    ifaces, kinds = out.setdefault(m['name'], ([], set()))
+                    if iface not in ifaces:
+                        ifaces.append(iface)
+                    kinds.add({'Call': 'f', 'Get': 'g'}.get(m['kind'], 'p'))
+                    if m['kind'] == 'Get' and m['params'] and m['params'][-1]['type'].replace(' ', '') == 'BSTR*':
+                        kinds.add('s')
             iface = self.idl[iface]['base']
         return out
 
@@ -307,16 +327,38 @@ class Layout:
                     out |= {name, '+' + renamed.group(1)}
         return out
 
-    def run(self, func, mode, out, depth=0):
-        body = self.funcs.get(func)
-        if body is None or depth > 10:
-            return
-        hooks, dispids = {}, {}
+    def hook_arrays(self, body):
+        hooks = {}
         for m in re.finditer(r'dispex_hook_t\s+(\w+)\[\]\s*=\s*\{(.*?)\};', body, re.S):
             hooks[m.group(1)] = re.findall(r'\{([^{}]*)\}', m.group(2))
         for m in re.finditer(r'dispex_hook_t\s*\*\s*const\s+(\w+)\s*=\s*(\w+)\s*\+\s*(\d+)\s*;', body):
             if m.group(2) in hooks:
                 hooks[m.group(1)] = hooks[m.group(2)][int(m.group(3)):]
+        return hooks
+
+    def hook_entries(self, hooks, expr, mode):
+        expr = self.pick(expr, mode)
+        m = re.fullmatch(r'(\w+)\s*\+\s*(\d+)', expr)
+        if m:
+            return self.hook_entries(hooks, m.group(1), mode)[int(m.group(2)):]
+        if expr in hooks:
+            return hooks[expr]
+        m = re.fullmatch(r'(\w+)\s*\(\s*mode\s*\)?', expr)
+        body = self.hook_funcs.get(m.group(1)) if m else None
+        if body is None:
+            return []
+        local = self.hook_arrays(body)
+        for r in re.finditer(r'(?:if\s*\((?P<c>[^{};]*?)\)\s*)?return\s+(?P<e>[^;]+);', body):
+            ok = self.cond(r.group('c'), mode) if r.group('c') is not None else True
+            if ok or ok is None:
+                return self.hook_entries(local, r.group('e'), mode)
+        return []
+
+    def run(self, func, mode, out, depth=0):
+        body = self.funcs.get(func)
+        if body is None or depth > 10:
+            return
+        hooks, dispids = self.hook_arrays(body), {}
         for m in re.finditer(r'DISPID\s+(\w+)\[\]\s*=\s*\{(.*?)\};', body, re.S):
             dispids[m.group(1)] = [x.strip() for x in m.group(2).split(',') if x.strip() and x.strip() != 'DISPID_UNKNOWN']
         tokens = r'if\s*\((?P<c>[^{};]*?)\)\s*(?P<b>\{)?|else\s*(?P<eb>\{)?|(?P<call>\w+)\s*\(\s*info\s*,\s*(?P<arg>[^;]*?)\)\s*;|(?P<close>\})'
@@ -344,8 +386,9 @@ class Layout:
                 if not here:
                     continue
                 call, args = m.group('call'), split_top(m.group('arg'), ',')
+                args[0] = self.pick(args[0], mode)
                 if call == 'dispex_info_add_interface' and args[0].strip().endswith('_tid'):
-                    hid = self.hidden(hooks.get(self.pick(args[1], mode) if len(args) > 1 else '', []))
+                    hid = self.hidden(self.hook_entries(hooks, args[1], mode) if len(args) > 1 else [])
                     out.append((args[0].strip()[:-4], None, hid))
                 elif call == 'dispex_info_add_dispids':
                     names = {self.dispname.get(x) for x in dispids.get(args[1].strip(), [])} - {None}
@@ -353,26 +396,46 @@ class Layout:
                 elif call in self.funcs:
                     self.run(call, mode, out, depth + 1)
 
-    def interface_members(self, objid, mode):
+    def entries(self, objid, mode):
         d = self.objects.get(objid)
         if not d:
-            return set()
+            return []
         entries = [(x, None, set()) for x in self.tids.get(d['tids'], [])]
         if d['init']:
             self.run(d['init'], mode, entries)
+        return entries
+
+    def interface_members(self, objid, mode):
         out = set()
-        for tid, only, hid in entries:
+        for tid, only, hid in self.entries(objid, mode):
             out |= {x[1:] for x in hid if x.startswith('+')}
             out |= (self.members(tid) if only is None else only) - hid
         return out
 
-    def own(self, objid, mode):
-        mem = self.interface_members(objid, mode)
+    def kinds(self, objid, mode, names):
+        out = {}
+        for tid, only, hid in self.entries(objid, mode):
+            for name, (ifaces, kinds) in self.declarations(tid, (names if only is None else names & only) - hid).items():
+                cur = out.setdefault(name, ([], set()))
+                cur[0].extend(i for i in ifaces if i not in cur[0])
+                cur[1].update(kinds)
+        return {k: ','.join(v[0]) + ':' + ''.join(sorted(v[1])) for k, v in out.items()}
+
+    def inherited(self, objid, mode):
+        mem = set()
         proto = self.objects[objid]['proto']
         while proto in self.objects:
-            mem -= self.interface_members(proto, mode)
+            mem |= self.interface_members(proto, mode) | self.sdk_members(proto, mode)
             proto = self.objects[proto]['proto']
-        return mem - IDISPATCH_MEMBERS
+        return mem
+
+    def sdk_members(self, objid, mode):
+        extra = self.sdk.get(objid[len('OBJID_'):], {})
+        return {n for n, v in extra.items() if v[2] <= mode <= v[3]}
+
+    def own(self, objid, mode):
+        mem = self.interface_members(objid, mode) | self.sdk_members(objid, mode)
+        return mem - self.inherited(objid, mode) - IDISPATCH_MEMBERS
 
     def table(self, mode):
         out = {}
@@ -380,15 +443,32 @@ class Layout:
             if not d['init'] and not d['tids']:
                 continue
             parent = d['proto'][len('OBJID_'):] or None
-            out[objid[len('OBJID_'):]] = [parent, sorted(self.own(objid, mode))]
+            own = self.own(objid, mode)
+            kinds = self.kinds(objid, mode, own)
+            for n, v in self.sdk.get(objid[len('OBJID_'):], {}).items():
+                if n in own and n not in kinds:
+                    kinds[n] = v[0] + ':' + v[1]
+            out[objid[len('OBJID_'):]] = [parent, sorted(own), kinds]
         return out
+
+
+EXTRA_MEMBERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ielayout_extra.txt')
+
+
+def extra_members(path):
+    out = {}
+    for line in open(path, encoding='utf-8'):
+        if line.strip():
+            obj, name, iface, kinds, first, last = line.split()
+            out.setdefault(obj, {})[name] = [iface, kinds, int(first), int(last)]
+    return out
 
 
 def layout(argv):
     output = argv[0]
     split = argv.index('--')
     data = Layout(argv[1:split], argv[split + 1:])
-    import json
+    data.sdk = extra_members(EXTRA_MEMBERS)
     tables = {str(mode): data.table(mode) for mode in (9, 10, 11)}
     open(output, 'w', newline='\n').write(json.dumps(tables, sort_keys=True, separators=(',', ':')))
     print(len(tables['11']), 'layout objects')

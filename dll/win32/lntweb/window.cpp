@@ -709,6 +709,19 @@ Window::Bridge(const char *Interface, const char *Name, BridgeKind Kind, VARIANT
 }
 
 STDMETHODIMP
+Window::open(BSTR Url, BSTR Name, BSTR Features, VARIANT_BOOL Replace, IHTMLWindow2 **Result)
+{
+    if (!Result)
+        return E_POINTER;
+    *Result = nullptr;
+    if (!m_Owner)
+        return E_ACCESSDENIED;
+    if (Name && Name[0] == L'_' && wcscmp(Name, L"_blank"))
+        return BridgeImplIHTMLWindow2::open(Url, Name, Features, Replace, Result);
+    return m_Owner->OpenWindow(Url, Name, Features, Replace != VARIANT_FALSE, Result);
+}
+
+STDMETHODIMP
 Window::get_parent(IHTMLWindow2 **Value)
 {
     IHTMLWindow2 *Parent = m_Owner ? m_Owner->FrameParent() : nullptr;

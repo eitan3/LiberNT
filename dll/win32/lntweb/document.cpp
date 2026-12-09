@@ -131,7 +131,7 @@ FetchResource(const std::wstring &Url, PSTR *Data, SIZE_T *Length)
     if (Slash != std::wstring::npos)
     {
         Type = Module.substr(Slash + 1);
-        Module = Module.substr(0, Slash);
+        Module.resize(Slash);
     }
     if (Module.empty() || Name.empty())
         return FALSE;
@@ -1037,6 +1037,27 @@ ScriptObject::BridgeNames(REFIID, LPOLESTR *Names, UINT Count, DISPID *Ids)
 }
 
 HRESULT
+ScriptObject::RawMessageData(REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result)
+{
+    ScriptValue Mode;
+    DISPID Dynamic;
+    HRESULT hr;
+
+    if (Id != DISPID_IDOMMESSAGEEVENT_DATA || !IsEqualIID(Iid, IID_IDOMMessageEvent) || Flags != DISPATCH_PROPERTYGET ||
+        !Result || !m_Owner->Evaluate("__lntDocumentMode()", Mode) || Mode.Type != ScriptValue::Kind::Number ||
+        Mode.Number < 10)
+    {
+        return S_FALSE;
+    }
+    hr = m_Owner->DynamicId(Target(), "data", true, &Dynamic);
+    if (FAILED(hr))
+        return hr;
+    hr = m_Owner->DynamicInvoke(Target(), Dynamic, Flags, Params, Result);
+    assert(hr != S_FALSE);
+    return hr;
+}
+
+HRESULT
 ScriptObject::BridgeDispatch(void *Object, REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
                              EXCEPINFO *Exception, UINT *ArgError)
 {
@@ -1044,6 +1065,9 @@ ScriptObject::BridgeDispatch(void *Object, REFIID Iid, DISPID Id, WORD Flags, DI
 
     HRESULT hr;
 
+    hr = RawMessageData(Iid, Id, Flags, Params, Result);
+    if (hr != S_FALSE)
+        return hr;
     if (Entry && !IsEqualIID(*Entry->Iid, Iid))
         return Invoke(Id, IID_NULL, 0, Flags, Params, Result, Exception, ArgError);
     hr = BridgeInvoke(Object, Iid, Id, Flags, Params, Result, Exception, ArgError);
@@ -1085,6 +1109,10 @@ ScriptObject::InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *R
             SysFreeString(Method);
             return FAILED(hr) ? hr : m_Owner->DynamicInvoke(Target(), Dynamic, Flags, Params, Result);
         }
+        HRESULT Raw = RawMessageData(*Entry->Iid, Id, Flags, Params, Result);
+
+        if (Raw != S_FALSE)
+            return Raw;
         IUnknown *Typed = m_Bridges.Find(Entry, this);
 
         if (!Typed)
@@ -2550,24 +2578,6 @@ Document::get_Script(IDispatch **Value)
     hr = get_parentWindow(&Found);
     *Value = Found;
     return hr;
-}
-
-HRESULT
-DetachedLocation(BridgeImplIHTMLWindow2 *Source, bool Protocol, BSTR *Value)
-{
-    if (!Source || static_cast<Window *>(Source)->Owner())
-        return S_FALSE;
-    if (!Value)
-        return E_POINTER;
-    /* FIXME: only href, protocol and toString answer from the released document's URL; the other members fail */
-    std::wstring Url = Utf8ToWide(static_cast<Window *>(Source)->DetachedUrl());
-    size_t Colon = Url.find(L':');
-    if (Url.empty())
-        Url = L"about:blank";
-    if (Protocol)
-        Url = Colon == std::wstring::npos ? std::wstring(L"about:") : Url.substr(0, Colon + 1);
-    *Value = SysAllocString(Url.c_str());
-    return *Value ? S_OK : E_OUTOFMEMORY;
 }
 
 STDMETHODIMP

@@ -105,7 +105,12 @@ public:
     JSContext *Context = nullptr;
     std::map<int32_t, ULONGLONG> Timers;
     ULONGLONG TaskStart = 0;
+    ULONGLONG TimeLimit = LNTWEB_SCRIPT_TIME_LIMIT;
+    ULONGLONG Ticks = 1;
+    bool TickClock = false;
     ULONGLONG LastRender = 0;
+
+    ULONGLONG Clock() const { return TickClock ? Ticks : GetTickCount64(); }
     bool Dirty = false;
     std::string LastHtml;
     std::shared_ptr<LayoutSnapshot> Snapshot;
@@ -185,7 +190,9 @@ Interrupt(JSContext *, void *Opaque)
 
     if (Self->Stopping)
         return 1;
-    return Self->TaskStart && GetTickCount64() - Self->TaskStart > LNTWEB_SCRIPT_TIME_LIMIT;
+    if (Self->TickClock)
+        Self->Ticks++;
+    return Self->TaskStart && Self->Clock() - Self->TaskStart > Self->TimeLimit;
 }
 
 static bool
@@ -222,6 +229,63 @@ SetLayout(JSContext *Context)
 }
 
 static SRWLOCK CompiledLock = SRWLOCK_INIT;
+static SRWLOCK SyncRequestLock = SRWLOCK_INIT;
+static std::map<DWORD, LONG> SyncRequests;
+static std::vector<std::pair<DWORD, HANDLE>> SyncWaiters;
+
+static void
+BeginSyncRequest(DWORD Thread)
+{
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    SyncRequests[Thread]++;
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+}
+
+static void
+EndSyncRequest(DWORD Thread)
+{
+    std::vector<HANDLE> Wake;
+
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    auto Entry = SyncRequests.find(Thread);
+    assert(Entry != SyncRequests.end() && Entry->second > 0);
+    if (--Entry->second == 0)
+    {
+        SyncRequests.erase(Entry);
+        for (auto It = SyncWaiters.begin(); It != SyncWaiters.end();)
+        {
+            if (It->first == Thread)
+            {
+                Wake.push_back(It->second);
+                It = SyncWaiters.erase(It);
+            }
+            else
+            {
+                ++It;
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+    for (HANDLE Event : Wake)
+    {
+        SetEvent(Event);
+        CloseHandle(Event);
+    }
+}
+
+static bool
+SyncRequestBlocks(DWORD Thread, HANDLE Wake)
+{
+    HANDLE Copy;
+    bool Blocked;
+
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    Blocked = SyncRequests.find(Thread) != SyncRequests.end();
+    if (Blocked && DuplicateHandle(GetCurrentProcess(), Wake, GetCurrentProcess(), &Copy, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        SyncWaiters.emplace_back(Thread, Copy);
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+    return Blocked;
+}
 static std::map<int, std::shared_ptr<const std::vector<uint8_t>>> CompiledCode;
 
 static bool
@@ -234,7 +298,7 @@ static void
 Restart(Script *Self)
 {
     if (Self->TaskStart)
-        Self->TaskStart = GetTickCount64();
+        Self->TaskStart = Self->Clock();
 }
 
 static JSValue
@@ -433,6 +497,9 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
         }
         return JS_TRUE;
     }
+    DWORD Thread = GetWindowThreadProcessId(Self->View, nullptr);
+
+    BeginSyncRequest(Thread);
     if (Self->Host.Request)
     {
         Done = Self->Host.Request(Self->Host.Context, Method.c_str(), Url.c_str(), RequestHeaders.c_str(),
@@ -444,6 +511,7 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
         Done = Self->Host.Fetch(Self->Host.Context, Url.c_str(), &Data, &Length) != FALSE;
         Status = 200;
     }
+    EndSyncRequest(Thread);
     Restart(Self);
     if (!Done)
         return JS_NULL;
@@ -680,7 +748,24 @@ NativeLegacyScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Ar
 
     JS_SetKeywordPropertyNamesForbidden(Context, Legacy);
     JS_SetIndirectEvalScope(Context, Legacy);
+    JS_SetLegacyArguments(Context, Legacy);
     return JS_UNDEFINED;
+}
+
+static JSValue
+NativeJScriptFunctions(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    JS_SetJScriptFunctions(Context, Count >= 1 && JS_ToBool(Context, Arguments[0]) > 0);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeTypeofUnknown(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    if (Count < 1)
+        return JS_UNDEFINED;
+    JS_SetTypeofUnknown(Context, Arguments[0]);
+    return JS_DupValue(Context, Arguments[0]);
 }
 
 static JSValue
@@ -1333,6 +1418,7 @@ Script::Install()
         { "navigate", NativeNavigate, 4 }, { "request", NativeRequest, 4 }, { "storage", NativeStorage, 5 },    { "fetch", NativeFetch, 1 }, { "stylesheet", NativeStylesheet, 2 },
         { "evalScript", NativeEvalScript, 2 }, { "external", NativeExternal, 1 },  { "state", NativeState, 1 },
         { "discarded", NativeDiscarded, 0 }, { "hostMethod", NativeHostMethod, 1 }, { "deleteHook", NativeDeleteHook, 2 }, { "legacyScript", NativeLegacyScript, 1 },
+        { "jscriptFunctions", NativeJScriptFunctions, 1 }, { "typeofUnknown", NativeTypeofUnknown, 1 },
         { "scroll", NativeScroll, 2 },
         { "measure", NativeMeasure, 0 },   { "box", NativeBox, 1 },            { "boxes", NativeBoxes, 0 },
         { "clipboard", NativeClipboard, 2 },
@@ -1399,10 +1485,16 @@ Script::EvalResource(int Id, const char *Name)
         if (!LoadText(Id, Text))
             return false;
         if (Id == IDR_BOOTSTRAP || Id == IDR_LINKEDOM)
-            Text = "(function (Map, Set, WeakMap, WeakSet, console, Proxy, Reflect, Symbol, Promise, WeakRef, Iterator, Intl, ArrayBuffer, DataView, Uint8Array, Uint16Array, Object) {" + Text +
+            Text = "(function (Map, Set, WeakMap, WeakSet, console, Proxy, Reflect, Symbol, Promise, WeakRef, Iterator, Intl, ArrayBuffer, DataView, Uint8Array, Uint16Array, Object, Array, String, Number, Boolean, RegExp, Error, TypeError, RangeError, SyntaxError, ReferenceError, EvalError, URIError, JSON, Math, Date, Function, parseInt, parseFloat, isNaN, isFinite, encodeURI, decodeURI, encodeURIComponent, decodeURIComponent, escape, unescape, Int8Array, Int16Array, Int32Array, Uint8ClampedArray, Uint32Array, Float32Array, Float64Array) {" + Text +
                    "\n})(globalThis.Map, globalThis.Set, globalThis.WeakMap, globalThis.WeakSet, globalThis.console, globalThis.Proxy, "
                    "globalThis.Reflect, globalThis.Symbol, globalThis.Promise, globalThis.WeakRef, globalThis.Iterator, "
-                   "globalThis.Intl, globalThis.ArrayBuffer, globalThis.DataView, globalThis.Uint8Array, globalThis.Uint16Array, globalThis.Object);";
+                   "globalThis.Intl, globalThis.ArrayBuffer, globalThis.DataView, globalThis.Uint8Array, globalThis.Uint16Array, globalThis.Object, "
+                   "globalThis.Array, globalThis.String, globalThis.Number, globalThis.Boolean, globalThis.RegExp, globalThis.Error, "
+                   "globalThis.TypeError, globalThis.RangeError, globalThis.SyntaxError, globalThis.ReferenceError, globalThis.EvalError, globalThis.URIError, "
+                   "globalThis.JSON, globalThis.Math, globalThis.Date, globalThis.Function, globalThis.parseInt, globalThis.parseFloat, "
+                   "globalThis.isNaN, globalThis.isFinite, globalThis.encodeURI, globalThis.decodeURI, globalThis.encodeURIComponent, globalThis.decodeURIComponent, "
+                   "globalThis.escape, globalThis.unescape, globalThis.Int8Array, globalThis.Int16Array, globalThis.Int32Array, globalThis.Uint8ClampedArray, "
+                   "globalThis.Uint32Array, globalThis.Float32Array, globalThis.Float64Array);";
         Function = JS_Eval(Context, Text.c_str(), Text.size(), Name, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
         if (JS_IsException(Function))
         {
@@ -1559,7 +1651,7 @@ Script::WaitHost(volatile LONG &Finished)
         ReleaseSRWLockExclusive(&Lock);
         for (const auto &Task : Nested)
         {
-            TaskStart = GetTickCount64();
+            TaskStart = Clock();
             Evaluate(*Task.Request);
             SetEvent(Task.Request->Done);
         }
@@ -1628,6 +1720,8 @@ Script::FinishRequests()
 {
     std::deque<RequestJob *> Finished;
 
+    if (SyncRequestBlocks(GetWindowThreadProcessId(View, nullptr), Wake))
+        return;
     AcquireSRWLockExclusive(&Requests->Lock);
     Finished.swap(Requests->Finished);
     ReleaseSRWLockExclusive(&Requests->Lock);
@@ -1668,6 +1762,16 @@ Script::Post(const std::string &Text, bool Scripted, bool Rerender)
 void
 Script::Render(bool First)
 {
+    JSValue Changed = CallGlobal("__lntRenderCheck", 0, nullptr);
+    bool Needed = JS_IsUndefined(Changed) || JS_ToBool(Context, Changed) != 0;
+
+    JS_FreeValue(Context, Changed);
+    if (!First && !Needed)
+    {
+        Dirty = false;
+        LastRender = GetTickCount64();
+        return;
+    }
     JSValue Value = CallGlobal("__lntSerialize", 0, nullptr);
     std::string Text = JS_IsString(Value) ? ToString(Context, Value) : std::string();
 
@@ -1694,6 +1798,13 @@ Script::Run()
     Runtime = JS_NewRuntime();
     if (Runtime)
     {
+        CHAR Limit[16];
+
+        if (GetEnvironmentVariableA("LNTWEB_SCRIPT_TICK_LIMIT", Limit, sizeof(Limit)) - 1 < sizeof(Limit) - 1)
+        {
+            TickClock = true;
+            TimeLimit = strtoull(Limit, nullptr, 10);
+        }
         JS_SetMaxStackSize(Runtime, LNTWEB_SCRIPT_STACK - 512 * 1024);
         JS_SetMemoryLimit(Runtime, LNTWEB_SCRIPT_MEMORY);
         JS_SetInterruptHandler(Runtime, Interrupt, this);
@@ -1705,7 +1816,6 @@ Script::Run()
         JS_SetTypedArrayCallable(Context, true);
         JS_SetFunctionCaller(Context, true);
         JS_SetDatePrototypeDate(Context);
-        TaskStart = GetTickCount64();
         if (Install() && SetLayout(Context) && EvalResource(IDR_BOOTSTRAP, "bootstrap.js") && EvalResource(IDR_LINKEDOM, "linkedom.js"))
         {
             JSValue Arguments[3] = { JS_NewStringLen(Context, Html.data(), Html.size()),
@@ -1743,6 +1853,7 @@ Script::Run()
     }
     else
     {
+        TaskStart = Clock();
         JS_FreeValue(Context, CallGlobal("__lntRunScripts", 0, nullptr));
         DrainJobs();
         JS_FreeValue(Context, CallGlobal("__lntReady", 0, nullptr));
@@ -1771,7 +1882,7 @@ Script::Run()
         AcquireSRWLockExclusive(&Lock);
         Pending.swap(Tasks);
         ReleaseSRWLockExclusive(&Lock);
-        TaskStart = GetTickCount64();
+        TaskStart = Clock();
         for (const auto &Task : Pending)
         {
             if (Stopping)

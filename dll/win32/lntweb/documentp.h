@@ -438,6 +438,7 @@ public:
 private:
     std::string Target() const;
     bool DispName(std::string &Name);
+    HRESULT RawMessageData(REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result);
     ITypeInfo *TypeInfo();
     HRESULT InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
                          UINT *ArgError, IServiceProvider *Caller);
@@ -664,7 +665,6 @@ private:
 };
 
 HRESULT CurrentLocation(BridgeImplIHTMLWindow2 *Source, IHTMLLocation **Current);
-HRESULT DetachedLocation(BridgeImplIHTMLWindow2 *Source, bool Protocol, BSTR *Value);
 
 class LocationProxy final : public IHTMLLocation, public IDispatchEx
 {
@@ -742,21 +742,9 @@ public:
         LNTWEB_LOCATION_FORWARD(Invoke(Id, Iid, Lcid, Flags, Params, Result, Exception, ArgError))
 
     STDMETHODIMP put_href(BSTR v) override LNTWEB_LOCATION_FORWARD(put_href(v))
-    STDMETHODIMP get_href(BSTR *p) override
-    {
-        HRESULT Detached = DetachedLocation(m_Source, false, p);
-        if (Detached != S_FALSE)
-            return Detached;
-        LNTWEB_LOCATION_FORWARD(get_href(p))
-    }
+    STDMETHODIMP get_href(BSTR *p) override LNTWEB_LOCATION_FORWARD(get_href(p))
     STDMETHODIMP put_protocol(BSTR v) override LNTWEB_LOCATION_FORWARD(put_protocol(v))
-    STDMETHODIMP get_protocol(BSTR *p) override
-    {
-        HRESULT Detached = DetachedLocation(m_Source, true, p);
-        if (Detached != S_FALSE)
-            return Detached;
-        LNTWEB_LOCATION_FORWARD(get_protocol(p))
-    }
+    STDMETHODIMP get_protocol(BSTR *p) override LNTWEB_LOCATION_FORWARD(get_protocol(p))
     STDMETHODIMP put_host(BSTR v) override LNTWEB_LOCATION_FORWARD(put_host(v))
     STDMETHODIMP get_host(BSTR *p) override LNTWEB_LOCATION_FORWARD(get_host(p))
     STDMETHODIMP put_hostname(BSTR v) override LNTWEB_LOCATION_FORWARD(put_hostname(v))
@@ -772,13 +760,7 @@ public:
     STDMETHODIMP reload(VARIANT_BOOL flag) override LNTWEB_LOCATION_FORWARD(reload(flag))
     STDMETHODIMP replace(BSTR bstr) override LNTWEB_LOCATION_FORWARD(replace(bstr))
     STDMETHODIMP assign(BSTR bstr) override LNTWEB_LOCATION_FORWARD(assign(bstr))
-    STDMETHODIMP toString(BSTR *String) override
-    {
-        HRESULT Detached = DetachedLocation(m_Source, false, String);
-        if (Detached != S_FALSE)
-            return Detached;
-        LNTWEB_LOCATION_FORWARD(toString(String))
-    }
+    STDMETHODIMP toString(BSTR *String) override LNTWEB_LOCATION_FORWARD(toString(String))
 
     STDMETHODIMP GetDispID(BSTR Name, DWORD Flags, DISPID *Id) override
         LNTWEB_LOCATION_FORWARD_EX(GetDispID(Name, Flags, Id))
@@ -854,6 +836,7 @@ public:
     STDMETHODIMP get_parent(IHTMLWindow2 **Value) override;
     STDMETHODIMP get_top(IHTMLWindow2 **Value) override;
     STDMETHODIMP get_location(IHTMLLocation **Value) override;
+    STDMETHODIMP open(BSTR Url, BSTR Name, BSTR Features, VARIANT_BOOL Replace, IHTMLWindow2 **Result) override;
     STDMETHODIMP focus() override;
 
     STDMETHODIMP EnumConnectionPoints(IEnumConnectionPoints **Points) override;
@@ -1605,6 +1588,7 @@ public:
     HRESULT HostNavigate(const std::string &Target, BSTR Url, bool Replace);
     HRESULT Refresh(DWORD Option, VARIANT *In, VARIANT *Out, bool AskHost);
     void TranslateHostUrl(std::wstring &Url);
+    HRESULT OpenWindow(BSTR Url, BSTR Name, BSTR Features, bool Replace, IHTMLWindow2 **Result);
     bool IsMainLocation(const std::string &Target);
     bool TravelLogEntries(DWORD &Entries);
     const std::string &CurrentUrl() const { return m_Url; }
@@ -1761,6 +1745,7 @@ private:
     bool m_UIActive = false;
     bool m_Pending = false;
     bool m_Started = false;
+    bool m_HasPopup = false;
     bool m_Written = false;
     bool m_EmptyLoad = false;
     bool m_StreamLoad = false;
@@ -1975,9 +1960,6 @@ public:
 
 HRESULT
 CurrentLocation(BridgeImplIHTMLWindow2 *Source, IHTMLLocation **Current);
-
-HRESULT
-DetachedLocation(BridgeImplIHTMLWindow2 *Source, bool Protocol, BSTR *Value);
 
 class ScriptCaller final : public IServiceProvider
 {
