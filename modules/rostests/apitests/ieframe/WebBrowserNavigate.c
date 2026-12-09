@@ -17,6 +17,7 @@
 #include <mshtml.h>
 #include <mshtmhst.h>
 #include <urlmon.h>
+#include <hlink.h>
 #include <wininet.h>
 #include <shlwapi.h>
 #include <strsafe.h>
@@ -696,6 +697,46 @@ START_TEST(WebBrowserNavigate)
         }
         VariantClear(&Location);
         CheckDocument(Browser, L"target page", "page navigation");
+    }
+    DeleteFileW(Path);
+
+    GetTempPathW(MAX_PATH, Path);
+    StringCchCatW(Path, MAX_PATH, L"mshtml57-hlink.html");
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile(%ls) failed %lu\n", Path, GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        WriteFile(File, PageHtml, sizeof(PageHtml) - 1, &Written, NULL);
+        CloseHandle(File);
+    }
+    Size = ARRAYSIZE(FileUrl);
+    hr = UrlCreateFromPathW(Path, FileUrl, &Size, 0);
+    ok(hr == S_OK, "UrlCreateFromPath(hlink) returned %08lx\n", hr);
+    {
+        IHlinkFrame *Frame = NULL;
+        IHlink *Link = NULL;
+
+        hr = IWebBrowser2_QueryInterface(Browser, &IID_IHlinkFrame, (VOID **)&Frame);
+        ok(hr == S_OK && Frame, "QueryInterface(IHlinkFrame) returned %08lx %p\n", hr, Frame);
+        hr = HlinkCreateFromString(FileUrl, NULL, NULL, NULL, 0, NULL, &IID_IHlink, (VOID **)&Link);
+        ok(hr == S_OK && Link, "HlinkCreateFromString returned %08lx %p\n", hr, Link);
+        if (Frame && Link)
+        {
+            InterlockedExchange(&Sink->DocumentComplete, 0);
+            hr = IHlinkFrame_Navigate(Frame, 0, NULL, NULL, Link);
+            ok(hr == S_OK, "IHlinkFrame::Navigate with no bind status callback returned %08lx\n", hr);
+            if (hr == S_OK)
+            {
+                BOOL Reached = PumpUntil(&Sink->DocumentComplete);
+                ok(Reached, "hlink navigation: DocumentComplete was not fired\n");
+                CheckEventUrl(Sink, DISPID_DOCUMENTCOMPLETE, L"mshtml57-hlink.html", "hlink navigation");
+                CheckDocument(Browser, L"WebBrowser page", "hlink navigation");
+            }
+        }
+        if (Link)
+            IHlink_Release(Link);
+        if (Frame)
+            IHlinkFrame_Release(Frame);
     }
     DeleteFileW(Path);
 
