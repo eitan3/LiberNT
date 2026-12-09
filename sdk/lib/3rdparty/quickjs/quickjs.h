@@ -1199,6 +1199,9 @@ JS_EXTERN void JS_SetIsHTMLDDA(JSContext *ctx, JSValueConst obj);
 JS_EXTERN void JS_SetIsHostObject(JSContext *ctx, JSValueConst obj);
 JS_EXTERN void JS_SetTypedArrayCallable(JSContext *ctx, bool callable);
 JS_EXTERN void JS_SetKeywordPropertyNamesForbidden(JSContext *ctx, bool forbidden);
+JS_EXTERN void JS_SetIndirectEvalScope(JSContext *ctx, bool enabled);
+JS_EXTERN void JS_SetDeleteHook(JSContext *ctx, JSValueConst obj, JSValueConst func);
+JS_EXTERN void JS_SetFunctionCaller(JSContext *ctx, bool enabled);
 JS_EXTERN void JS_SetDatePrototypeDate(JSContext *ctx);
 
 typedef struct JSModuleDef JSModuleDef;
