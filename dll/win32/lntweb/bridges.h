@@ -18,6 +18,10 @@ enum class BridgeKind
     PutRef = 3
 };
 
+HRESULT BridgeIds(REFIID Iid, LPOLESTR *Names, UINT Count, DISPID *Ids);
+HRESULT BridgeInvoke(void *Object, REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
+                     EXCEPINFO *Exception, UINT *ArgError);
+
 class BridgeOwner
 {
 public:
@@ -26,6 +30,15 @@ public:
     virtual ULONG BridgeRelease() = 0;
     virtual HRESULT Bridge(const char *Interface, const char *Name, BridgeKind Kind, VARIANT *Args, UINT Count,
                            VARIANT *Result) = 0;
+    virtual HRESULT BridgeNames(REFIID Iid, LPOLESTR *Names, UINT Count, DISPID *Ids)
+    {
+        return BridgeIds(Iid, Names, Count, Ids);
+    }
+    virtual HRESULT BridgeDispatch(void *Object, REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
+                                   EXCEPINFO *Exception, UINT *ArgError)
+    {
+        return BridgeInvoke(Object, Iid, Id, Flags, Params, Result, Exception, ArgError);
+    }
 };
 
 class DelegateOwner
@@ -54,9 +67,8 @@ struct BridgeEntry
 const BridgeEntry *FindBridge(REFIID Iid);
 const BridgeEntry *FindBridge(const std::string &Name);
 HRESULT BridgeTypeInfo(REFIID Iid, UINT Index, ITypeInfo **Info);
-HRESULT BridgeIds(REFIID Iid, LPOLESTR *Names, UINT Count, DISPID *Ids);
-HRESULT BridgeInvoke(void *Object, REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
-                     EXCEPINFO *Exception, UINT *ArgError);
+HRESULT BridgeNamedTypeInfo(const std::wstring &Name, ITypeInfo **Info);
+HRESULT BridgeEventId(REFIID Events, const std::string &Type, DISPID *Id);
 HRESULT BridgeUnsupported(const char *Interface, const char *Name);
 HRESULT BridgeOutObject(HRESULT Status, VARIANT &Result, REFIID Iid, void **Value);
 

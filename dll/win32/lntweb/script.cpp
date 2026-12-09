@@ -339,6 +339,22 @@ Script::ToValue(JSValueConst Value)
     }
     else if (JS_IsObject(Value))
     {
+        JSValue Vt = JS_GetPropertyStr(Context, Value, "__lntVt");
+
+        if (JS_IsException(Vt))
+            JS_FreeValue(Context, JS_GetException(Context));
+        else if (JS_IsNumber(Vt))
+        {
+            int32_t Type = VT_EMPTY;
+            JSValue Inner = JS_GetPropertyStr(Context, Value, "v");
+
+            JS_ToInt32(Context, &Type, Vt);
+            Result = ToValue(Inner);
+            JS_FreeValue(Context, Inner);
+            Result.Vt = (VARTYPE)Type;
+            return Result;
+        }
+        JS_FreeValue(Context, Vt);
         JSValue Argument = JS_DupValue(Context, Value);
         JSValue Handle = CallGlobal("__lntHostId", 1, &Argument);
         JS_FreeValue(Context, Argument);
@@ -448,7 +464,7 @@ NativeExternal(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
     int32_t Operation = 0;
 
     if (Count < 3 || JS_ToInt32(Context, &Operation, Arguments[0]) ||
-        Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::Object ||
+        Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::CallEx ||
         JS_ToFloat64(Context, &Call.Target, Arguments[1]))
         return JS_ThrowTypeError(Context, "bad external request");
     Call.Operation = (ExternalOperation)Operation;
@@ -980,6 +996,77 @@ NativeCacheDate(JSContext *Context, JSValueConst, int Count, JSValueConst *Argum
     return JS_NewFloat64(Context, LocalMilliseconds(Entry->LastSyncTime));
 }
 
+static size_t
+WideLength(const std::string &Text)
+{
+    return Text.empty() ? 0 : (size_t)MultiByteToWideChar(CP_UTF8, 0, Text.data(), (int)Text.size(), nullptr, 0);
+}
+
+static JSValue
+NativeStorage(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    typedef std::vector<std::pair<std::string, std::string>> StorageArea;
+    static SRWLOCK Lock = SRWLOCK_INIT;
+    /* FIXME: localStorage is kept for the process only, not persisted per origin */
+    static std::map<std::string, StorageArea> Areas;
+    const LONG Quota = 5000000;
+    int32_t Operation = -1, Index = 0;
+    std::string Key, Value;
+    JSValue Result = JS_UNDEFINED;
+
+    if (Count < 2 || JS_ToInt32(Context, &Operation, Arguments[0]))
+        return JS_ThrowTypeError(Context, "bad storage request");
+    std::string Name = ToString(Context, Arguments[1]);
+    if (Count > 2)
+        Key = ToString(Context, Arguments[2]);
+    if (Count > 3)
+        Value = ToString(Context, Arguments[3]);
+    if (Count > 4 && JS_ToInt32(Context, &Index, Arguments[4]))
+        return JS_EXCEPTION;
+    AcquireSRWLockExclusive(&Lock);
+    StorageArea &Area = Areas[Name];
+    auto Found = std::find_if(Area.begin(), Area.end(), [&](const auto &Item) { return Item.first == Key; });
+    switch (Operation)
+    {
+        case 0:
+            Result = JS_NewInt32(Context, (int32_t)Area.size());
+            break;
+        case 1:
+            Result = Index >= 0 && (size_t)Index < Area.size() ? JS_NewString(Context, Area[Index].first.c_str()) : JS_NULL;
+            break;
+        case 2:
+            Result = Found != Area.end() ? JS_NewStringLen(Context, Found->second.data(), Found->second.size()) : JS_NULL;
+            break;
+        case 3:
+            if (Found != Area.end())
+                Found->second = Value;
+            else
+                Area.emplace_back(Key, Value);
+            break;
+        case 4:
+            if (Found != Area.end())
+                Area.erase(Found);
+            break;
+        case 5:
+            Area.clear();
+            break;
+        case 6:
+        {
+            LONG Used = 0;
+
+            for (const auto &Item : Area)
+                Used += (LONG)(WideLength(Item.first) + WideLength(Item.second));
+            Result = JS_NewInt32(Context, Quota - Used);
+            break;
+        }
+        default:
+            Result = JS_ThrowTypeError(Context, "bad storage operation");
+            break;
+    }
+    ReleaseSRWLockExclusive(&Lock);
+    return Result;
+}
+
 bool
 Script::Install()
 {
@@ -990,7 +1077,7 @@ Script::Install()
         int Length;
     } Functions[] = {
         { "report", NativeReport, 1 },     { "setTimer", NativeSetTimer, 2 },  { "clearTimer", NativeClearTimer, 1 },
-        { "navigate", NativeNavigate, 4 }, { "request", NativeRequest, 4 },    { "fetch", NativeFetch, 1 }, { "stylesheet", NativeStylesheet, 2 },
+        { "navigate", NativeNavigate, 4 }, { "request", NativeRequest, 4 }, { "storage", NativeStorage, 5 },    { "fetch", NativeFetch, 1 }, { "stylesheet", NativeStylesheet, 2 },
         { "evalScript", NativeEvalScript, 2 }, { "external", NativeExternal, 1 },  { "state", NativeState, 1 },
         { "scroll", NativeScroll, 2 },
         { "measure", NativeMeasure, 0 },   { "box", NativeBox, 1 },            { "boxes", NativeBoxes, 0 },
@@ -1209,6 +1296,8 @@ Script::FireTimers()
         if (Stopping || Timer == Timers.end() || Timer->second != Entry.first)
             continue;
         Timers.erase(Timer);
+        if (PostMessageW(View, WM_LNTWEB_TIMER, (WPARAM)Sequence, (LPARAM)Entry.second))
+            continue;
         JSValue Id = JS_NewInt32(Context, Entry.second);
         JS_FreeValue(Context, CallGlobal("__lntFire", 1, &Id));
         DrainJobs();
