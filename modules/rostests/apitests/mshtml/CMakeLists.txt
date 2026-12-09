@@ -12,6 +12,7 @@ list(APPEND SOURCE
     DocumentScriptState.c
     DocumentSite.c
     DocumentWindowExtras.c
+    DocumentXmlMime.c
     Embed.cpp
     HTMLAttributeCollection.c
     HTMLTableElement.c
