@@ -201,6 +201,26 @@ LoadText(int Id, std::string &Text)
     return true;
 }
 
+static bool
+SetLayout(JSContext *Context)
+{
+    std::string Text;
+    JSValue Layout, Global;
+
+    if (!LoadText(IDR_IELAYOUT, Text))
+        return false;
+    Layout = JS_ParseJSON(Context, Text.c_str(), Text.size(), "ielayout.json");
+    if (JS_IsException(Layout))
+    {
+        JS_FreeValue(Context, JS_GetException(Context));
+        return false;
+    }
+    Global = JS_GetGlobalObject(Context);
+    JS_SetPropertyStr(Context, Global, "__lntIeLayout", Layout);
+    JS_FreeValue(Context, Global);
+    return true;
+}
+
 static SRWLOCK CompiledLock = SRWLOCK_INIT;
 static std::map<int, std::shared_ptr<const std::vector<uint8_t>>> CompiledCode;
 
@@ -654,9 +674,20 @@ NativeDiscarded(JSContext *Context, JSValueConst, int, JSValueConst *)
 }
 
 static JSValue
-NativeKeywordNames(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+NativeLegacyScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
-    JS_SetKeywordPropertyNamesForbidden(Context, Count >= 1 && JS_ToBool(Context, Arguments[0]) > 0);
+    bool Legacy = Count >= 1 && JS_ToBool(Context, Arguments[0]) > 0;
+
+    JS_SetKeywordPropertyNamesForbidden(Context, Legacy);
+    JS_SetIndirectEvalScope(Context, Legacy);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeDeleteHook(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    if (Count >= 2)
+        JS_SetDeleteHook(Context, Arguments[0], Arguments[1]);
     return JS_UNDEFINED;
 }
 
@@ -1301,7 +1332,7 @@ Script::Install()
         { "report", NativeReport, 1 },     { "setTimer", NativeSetTimer, 2 },  { "clearTimer", NativeClearTimer, 1 },
         { "navigate", NativeNavigate, 4 }, { "request", NativeRequest, 4 }, { "storage", NativeStorage, 5 },    { "fetch", NativeFetch, 1 }, { "stylesheet", NativeStylesheet, 2 },
         { "evalScript", NativeEvalScript, 2 }, { "external", NativeExternal, 1 },  { "state", NativeState, 1 },
-        { "discarded", NativeDiscarded, 0 }, { "hostMethod", NativeHostMethod, 1 }, { "keywordNames", NativeKeywordNames, 1 },
+        { "discarded", NativeDiscarded, 0 }, { "hostMethod", NativeHostMethod, 1 }, { "deleteHook", NativeDeleteHook, 2 }, { "legacyScript", NativeLegacyScript, 1 },
         { "scroll", NativeScroll, 2 },
         { "measure", NativeMeasure, 0 },   { "box", NativeBox, 1 },            { "boxes", NativeBoxes, 0 },
         { "clipboard", NativeClipboard, 2 },
@@ -1672,9 +1703,10 @@ Script::Run()
     {
         JS_SetContextOpaque(Context, this);
         JS_SetTypedArrayCallable(Context, true);
+        JS_SetFunctionCaller(Context, true);
         JS_SetDatePrototypeDate(Context);
         TaskStart = GetTickCount64();
-        if (Install() && EvalResource(IDR_BOOTSTRAP, "bootstrap.js") && EvalResource(IDR_LINKEDOM, "linkedom.js"))
+        if (Install() && SetLayout(Context) && EvalResource(IDR_BOOTSTRAP, "bootstrap.js") && EvalResource(IDR_LINKEDOM, "linkedom.js"))
         {
             JSValue Arguments[3] = { JS_NewStringLen(Context, Html.data(), Html.size()),
                                      JS_NewStringLen(Context, Url.data(), Url.size()), JS_NewObject(Context) };
