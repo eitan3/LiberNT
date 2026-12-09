@@ -81,7 +81,7 @@ DEFINE_GUID( device_path_guid, 0x00000000, 0x0000, 0x0000, 0x8d, 0x4a, 0x23, 0x9
  */
 #define UUID_TIME_TO_SYSTEM_TIME_DAYS ((ULONG64)((365 * 18) + 5 + 17 + 30 + 31))
 #define UUID_TIME_TO_SYSTEM_TIME_NS_DIFFERENCE ((UUID_TIME_TO_SYSTEM_TIME_DAYS) * 24 * 60 * 60 * 10000000)
-DEFINE_GUID( dinput_joystick_uuid_init, 0x00000000, 0x0000, 0x1000, 0x80, 0x00, 0x00, 0x00, 'D', 'E', 'S', 'T' );
+DEFINE_GUID( dinput_joystick_uuid_init, 0x00000000, 0x0000, 0x1000, 0x80, 0x00, 'D', 'E', 'S', 'T', 0x00, 0x00 );
 
 static GUID create_instance_uuid(void)
 {
@@ -788,6 +788,23 @@ static void check_pid_effect_axis_caps( struct hid_joystick *impl, DIDEVICEOBJEC
     instance->dwFlags |= DIDOI_FFACTUATOR;
 }
 
+#ifdef __REACTOS__
+/* The aspect an axis gets from a non-zero HID unit: only units of length to the first power have one. */
+static DWORD aspect_from_units( ULONG units )
+{
+    if (units & 0xffff0000) return 0;
+    if ((units & 0xff) < 0x11 || (units & 0xff) > 0x14) return 0;
+    switch (units & 0xff00)
+    {
+    case 0x0000: return DIDOI_ASPECTPOSITION;
+    case 0xf000: return DIDOI_ASPECTVELOCITY;
+    case 0xe000: return DIDOI_ASPECTACCEL;
+    case 0xe100: return DIDOI_ASPECTFORCE;
+    }
+    return 0;
+}
+
+#endif
 static void set_axis_type( DIDEVICEOBJECTINSTANCEW *instance, BOOL *seen, DWORD i, DWORD *count )
 {
     if (!seen[i]) instance->dwType = DIDFT_ABSAXIS | DIDFT_MAKEINSTANCE( i );
@@ -868,6 +885,9 @@ static BOOL enum_objects( struct hid_joystick *impl, const DIPROPHEADER *filter,
                 instance.dwFlags = 0;
                 break;
             }
+#ifdef __REACTOS__
+            if (caps->units && (instance.dwType & DIDFT_AXIS)) instance.dwFlags = aspect_from_units( caps->units );
+#endif
             instance.wUsagePage = caps->usage_page;
             instance.wUsage = j;
             instance.guidType = *object_usage_to_guid( instance.wUsagePage, instance.wUsage );
@@ -1070,6 +1090,15 @@ static HRESULT hid_joystick_get_property( IDirectInputDevice8W *iface, DWORD pro
         value->dwData = impl->joy_id;
         return DI_OK;
     }
+#ifdef __REACTOS__
+    case (DWORD_PTR)DIPROP_TYPENAME:
+    {
+        DIPROPSTRING *value = (DIPROPSTRING *)header;
+        if (!impl->attrs.VendorID || !impl->attrs.ProductID) return DIERR_UNSUPPORTED;
+        swprintf( value->wsz, ARRAY_SIZE(value->wsz), L"VID_%04X&PID_%04X", impl->attrs.VendorID, impl->attrs.ProductID );
+        return DI_OK;
+    }
+#endif
     case (DWORD_PTR)DIPROP_GUIDANDPATH:
     {
         DIPROPGUIDANDPATH *value = (DIPROPGUIDANDPATH *)header;
@@ -1474,22 +1503,37 @@ static BOOL read_device_state_value( struct dinput_device *device, UINT index, s
     struct object_properties *properties;
     LONG old_value, value;
     NTSTATUS status;
+#ifdef __REACTOS__
+    BOOL relative;
+#endif
 
     if (index == -1) return DIENUM_STOP;
     properties = device->object_properties + index;
 
     if (instance->wReportId != impl->base.device_state_report_id) return DIENUM_CONTINUE;
 
-    status = HidP_GetUsageValue( HidP_Input, instance->wUsagePage, 0, instance->wUsage,
+    status = HidP_GetUsageValue( HidP_Input, instance->wUsagePage, instance->wCollectionNumber, instance->wUsage,
                                  &logical_value, impl->preparsed, report_buf, report_len );
     if (status != HIDP_STATUS_SUCCESS) WARN( "HidP_GetUsageValue %04x:%04x returned %#lx\n",
                                              instance->wUsagePage, instance->wUsage, status );
     if (instance->dwType & DIDFT_AXIS) value = scale_axis_value( logical_value, properties );
     else value = scale_value( logical_value, properties );
+#ifdef __REACTOS__
+    /* FIXME: before version 7 a raw axis may also be offset by its calibration */
+    if ((instance->dwType & DIDFT_AXIS) && properties->calibration_mode == DIPROPCALIBRATIONMODE_RAW)
+        value = sign_extend( logical_value, properties );
+    relative = (instance->dwType & DIDFT_ABSAXIS) && (impl->base.user_format.dwFlags & DIDF_RELAXIS);
+    /* In relative mode absolute axes keep their logical value and report how much it moved. */
+    if (relative) value = sign_extend( logical_value, properties );
+#endif
 
     old_value = *(LONG *)(params->old_state + instance->dwOfs);
     *(LONG *)(impl->base.device_state + instance->dwOfs) = value;
+#ifdef __REACTOS__
+    if (old_value != value) queue_event( iface, index, relative ? value - old_value : value, params->time, params->seq );
+#else
     if (old_value != value) queue_event( iface, index, value, params->time, params->seq );
+#endif
 
     return DIENUM_CONTINUE;
 }
@@ -1538,6 +1582,12 @@ static HRESULT hid_joystick_read( IDirectInputDevice8W *iface )
                                    impl->preparsed, report_buf, report_len );
         if (status != HIDP_STATUS_SUCCESS) WARN( "HidP_GetUsagesEx returned %#lx\n", status );
 
+#ifdef __REACTOS__
+        /* A data format without objects leaves the state and the notification alone. */
+        if (report_buf[0] == impl->base.device_state_report_id && !dinput_device_has_mapped_objects( &impl->base ))
+            TRACE( "no object in the data format, ignoring the state report\n" );
+        else
+#endif
         if (report_buf[0] == impl->base.device_state_report_id)
         {
             params.time = GetCurrentTime();
@@ -1642,16 +1692,64 @@ static const struct dinput_device_vtbl hid_joystick_vtbl =
     hid_joystick_enum_created_effect_objects,
 };
 
+#ifdef __REACTOS__
+static BOOL preparsed_has_rudder( PHIDP_PREPARSED_DATA preparsed )
+{
+    HIDP_VALUE_CAPS value;
+    USHORT count = 1;
+    NTSTATUS status;
+
+    status = HidP_GetSpecificValueCaps( HidP_Input, HID_USAGE_PAGE_SIMULATION, 0, HID_USAGE_SIMULATION_RUDDER,
+                                        &value, &count, preparsed );
+    return status == HIDP_STATUS_SUCCESS && count;
+}
+
+/* A usage with several value caps is still present when only one fits the buffer. */
+static BOOL preparsed_has_value( PHIDP_PREPARSED_DATA preparsed, USAGE page, USAGE usage )
+{
+    HIDP_VALUE_CAPS value;
+    USHORT count = 1;
+    NTSTATUS status;
+
+    status = HidP_GetSpecificValueCaps( HidP_Input, page, 0, usage, &value, &count, preparsed );
+    return (status == HIDP_STATUS_SUCCESS || status == HIDP_STATUS_BUFFER_TOO_SMALL) && count;
+}
+
+static BOOL device_path_has_rudder( const WCHAR *path )
+{
+    PHIDP_PREPARSED_DATA preparsed;
+    BOOL has_rudder = FALSE;
+    HANDLE file;
+
+    file = CreateFileW( path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, 0 );
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    if (HidD_GetPreparsedData( file, &preparsed ))
+    {
+        has_rudder = preparsed_has_rudder( preparsed );
+        HidD_FreePreparsedData( preparsed );
+    }
+    CloseHandle( file );
+    return has_rudder;
+}
+
+static DWORD device_type_for_version( DWORD type, DWORD version, BOOL has_rudder )
+#else
 static DWORD device_type_for_version( DWORD type, DWORD version )
+#endif
 {
     if (version >= 0x0800) return type;
 
     switch (GET_DIDEVICE_TYPE( type ))
     {
     case DI8DEVTYPE_JOYSTICK:
+#ifdef __REACTOS__
+        if (has_rudder) return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_RUDDER << 8) | DIDEVTYPE_HID;
+        return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_UNKNOWN << 8) | DIDEVTYPE_HID;
+#else
         if (GET_DIDEVICE_SUBTYPE( type ) == DI8DEVTYPEJOYSTICK_LIMITED)
             return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_UNKNOWN << 8) | DIDEVTYPE_HID;
         return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_TRADITIONAL << 8) | DIDEVTYPE_HID;
+#endif
 
     case DI8DEVTYPE_GAMEPAD:
         return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_GAMEPAD << 8) | DIDEVTYPE_HID;
@@ -1792,6 +1890,17 @@ static HRESULT hid_joystick_device_try_open( WCHAR *path, HANDLE *device, PHIDP_
         else button_count += buttons[count].Range.UsageMax - buttons[count].Range.UsageMin + 1;
     }
 
+#ifdef __REACTOS__
+    if (!preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_X )) type = DI8DEVTYPE_SUPPLEMENTAL;
+    if (!preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_Y )) type = DI8DEVTYPE_SUPPLEMENTAL;
+    /* A joystick or gamepad with all six axes is a first person controller with six degrees of freedom. */
+    if ((type == DI8DEVTYPE_JOYSTICK || type == DI8DEVTYPE_GAMEPAD) &&
+        preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_Z ) &&
+        preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_RX ) &&
+        preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_RY ) &&
+        preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_RZ ))
+        type = DI8DEVTYPE_1STPERSON;
+#else
     count = 1;
     status = HidP_GetSpecificValueCaps( HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_X,
                                         &value, &count, preparsed_data );
@@ -1801,6 +1910,7 @@ static HRESULT hid_joystick_device_try_open( WCHAR *path, HANDLE *device, PHIDP_
     status = HidP_GetSpecificValueCaps( HidP_Input, HID_USAGE_PAGE_GENERIC, 0, HID_USAGE_GENERIC_Y,
                                         &value, &count, preparsed_data );
     if (status != HIDP_STATUS_SUCCESS || !count) type = DI8DEVTYPE_SUPPLEMENTAL;
+#endif
 
     count = 1;
     status = HidP_GetSpecificValueCaps( HidP_Input, HID_USAGE_PAGE_SIMULATION, 0, HID_USAGE_SIMULATION_STEERING,
@@ -1860,9 +1970,19 @@ static HRESULT hid_joystick_device_try_open( WCHAR *path, HANDLE *device, PHIDP_
     case DI8DEVTYPE_FLIGHT:
         type |= (DI8DEVTYPEFLIGHT_STICK << 8);
         break;
+#ifdef __REACTOS__
+    case DI8DEVTYPE_1STPERSON:
+        if (button_count < 4) type |= (DI8DEVTYPE1STPERSON_LIMITED << 8);
+        else type |= (DI8DEVTYPE1STPERSON_SIXDOF << 8);
+        break;
+#endif
     }
 
+#ifdef __REACTOS__
+    instance->dwDevType = device_type_for_version( type, version, preparsed_has_rudder( preparsed_data ) ) | DIDEVTYPE_HID;
+#else
     instance->dwDevType = device_type_for_version( type, version ) | DIDEVTYPE_HID;
+#endif
     TRACE("detected device type %#lx\n", instance->dwDevType);
 
     *device = device_file;
@@ -1941,7 +2061,12 @@ HRESULT hid_joystick_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *in
     else
     {
         *instance = entry->instance;
+#ifdef __REACTOS__
+        instance->dwDevType = device_type_for_version( instance->dwDevType, version,
+                                                       version < 0x0800 && device_path_has_rudder( entry->path ) ) | DIDEVTYPE_HID;
+#else
         instance->dwDevType = device_type_for_version( instance->dwDevType, version ) | DIDEVTYPE_HID;
+#endif
     }
 
     LeaveCriticalSection( &joystick_cache_cs );
@@ -2461,6 +2586,17 @@ static HRESULT WINAPI hid_joystick_effect_Initialize( IDirectInputEffect *iface,
     TRACE( "iface %p, inst %p, version %#lx, guid %s\n", iface, inst, version, debugstr_guid( guid ) );
 
     if (!inst) return DIERR_INVALIDPARAM;
+#ifdef __REACTOS__
+    {
+        HRESULT hr;
+#if DIRECTINPUT_VERSION >= 0x0800
+        hr = IDirectInput8_Initialize( &joystick->base.dinput->IDirectInput8W_iface, inst, version );
+#else
+        hr = IDirectInput7_Initialize( &joystick->base.dinput->IDirectInput7W_iface, inst, version );
+#endif
+        if (FAILED(hr)) return hr;
+    }
+#endif
     if (!guid) return E_POINTER;
     if (!(type = effect_guid_to_usage( guid ))) return DIERR_DEVICENOTREG;
 
