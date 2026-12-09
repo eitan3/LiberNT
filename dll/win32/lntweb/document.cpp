@@ -652,7 +652,7 @@ private:
     std::map<DISPID, const BridgeEntry *> m_Ids;
 };
 
-class ScriptObject : public IDispatchEx, public BridgeOwner
+class ScriptObject : public IDispatchEx, public IMarkupContainer, public BridgeOwner
 {
 public:
     ScriptObject(Document *Owner, double Handle, std::vector<std::string> &&Interfaces);
@@ -675,6 +675,7 @@ public:
     STDMETHODIMP GetMemberName(DISPID Id, BSTR *Name) override;
     STDMETHODIMP GetNextDispID(DWORD Flags, DISPID Id, DISPID *Next) override;
     STDMETHODIMP GetNameSpaceParent(IUnknown **Parent) override;
+    STDMETHODIMP OwningDoc(IHTMLDocument2 **Document) override;
 
     HRESULT BridgeQueryInterface(REFIID Iid, void **Object) override { return QueryInterface(Iid, Object); }
     ULONG BridgeAddRef() override { return AddRef(); }
@@ -1220,6 +1221,39 @@ private:
     HRESULT EditCommand(ULONG Id, VARIANT *In, VARIANT *Out);
 };
 
+class MarkupServices : public TearOff<IMarkupServices>
+{
+public:
+    using TearOff::TearOff;
+
+    STDMETHODIMP CreateMarkupPointer(IMarkupPointer **Pointer) override;
+    STDMETHODIMP CreateMarkupContainer(IMarkupContainer **Container) override;
+    STDMETHODIMP CreateElement(ELEMENT_TAG_ID Tag, OLECHAR *Attributes, IHTMLElement **Element) override;
+    STDMETHODIMP CloneElement(IHTMLElement *Element, IHTMLElement **Clone) override;
+    STDMETHODIMP InsertElement(IHTMLElement *Element, IMarkupPointer *Start, IMarkupPointer *Finish) override;
+    STDMETHODIMP RemoveElement(IHTMLElement *Element) override;
+    STDMETHODIMP Remove(IMarkupPointer *Start, IMarkupPointer *Finish) override;
+    STDMETHODIMP Copy(IMarkupPointer *Start, IMarkupPointer *Finish, IMarkupPointer *Target) override;
+    STDMETHODIMP Move(IMarkupPointer *Start, IMarkupPointer *Finish, IMarkupPointer *Target) override;
+    STDMETHODIMP InsertText(OLECHAR *Text, LONG Length, IMarkupPointer *Target) override;
+    STDMETHODIMP ParseString(OLECHAR *Html, DWORD Flags, IMarkupContainer **Container, IMarkupPointer *Start,
+                             IMarkupPointer *Finish) override;
+    STDMETHODIMP ParseGlobal(HGLOBAL Html, DWORD Flags, IMarkupContainer **Container, IMarkupPointer *Start,
+                             IMarkupPointer *Finish) override;
+    STDMETHODIMP IsScopedElement(IHTMLElement *Element, BOOL *Scoped) override;
+    STDMETHODIMP GetElementTagId(IHTMLElement *Element, ELEMENT_TAG_ID *Tag) override;
+    STDMETHODIMP GetTagIDForName(BSTR Name, ELEMENT_TAG_ID *Tag) override;
+    STDMETHODIMP GetNameForTagID(ELEMENT_TAG_ID Tag, BSTR *Name) override;
+    STDMETHODIMP MovePointersToRange(IHTMLTxtRange *Range, IMarkupPointer *Start, IMarkupPointer *Finish) override;
+    STDMETHODIMP MoveRangeToPointers(IMarkupPointer *Start, IMarkupPointer *Finish, IHTMLTxtRange *Range) override;
+    STDMETHODIMP BeginUndoUnit(OLECHAR *Title) override;
+    STDMETHODIMP EndUndoUnit() override;
+
+private:
+    HRESULT Container(const char *Name, VARIANT *Args, UINT Count, IMarkupContainer **Result);
+    HRESULT Unsupported(const char *Name);
+};
+
 class WindowForBindingUI : public TearOff<IWindowForBindingUI>
 {
 public:
@@ -1705,6 +1739,7 @@ private:
     friend class CommandTarget;
     friend class ServiceProvider;
     friend class WindowForBindingUI;
+    friend class MarkupServices;
     friend class CustomDoc;
     friend class PersistFile;
     friend class PersistHistory;
@@ -1795,6 +1830,7 @@ private:
     CommandTarget m_CommandTarget{ this };
     ServiceProvider m_ServiceProvider{ this };
     WindowForBindingUI m_BindingUI{ this };
+    MarkupServices m_MarkupServices{ this };
     CustomDoc m_CustomDoc{ this };
     ObjectSafety m_ObjectSafety{ this };
     OleContainer m_OleContainer{ this };
@@ -2070,6 +2106,9 @@ ScriptObject::QueryInterface(REFIID Iid, void **Object)
         *Object = static_cast<IDispatch *>(this);
     else if (IsEqualIID(Iid, IID_IDispatchEx))
         *Object = static_cast<IDispatchEx *>(this);
+    else if (IsEqualIID(Iid, IID_IMarkupContainer) &&
+             std::find(m_Interfaces.begin(), m_Interfaces.end(), "IHTMLDocument2") != m_Interfaces.end())
+        *Object = static_cast<IMarkupContainer *>(this);
     else
         *Object = m_Bridges.Find(Iid, this, m_Interfaces);
     if (!*Object)
@@ -2235,6 +2274,14 @@ ScriptObject::Bridge(const char *Interface, const char *Name, BridgeKind Kind, V
                      VARIANT *Result)
 {
     return m_Owner->BridgeCall(Target(), Interface, Name, Kind, Args, Count, Result);
+}
+
+STDMETHODIMP
+ScriptObject::OwningDoc(IHTMLDocument2 **Document)
+{
+    if (!Document)
+        return E_POINTER;
+    return static_cast<IHTMLDocument2 *>(m_Owner)->QueryInterface(IID_IHTMLDocument2, (void **)Document);
 }
 
 std::string
@@ -3924,6 +3971,8 @@ Document::InnerQueryInterface(REFIID Iid, void **Object)
         *Object = static_cast<IDispatchEx *>(&m_DispatchEx);
     else if (IsEqualIID(Iid, IID_ITargetContainer))
         *Object = static_cast<ITargetContainer *>(&m_TargetContainer);
+    else if (IsEqualIID(Iid, IID_IMarkupServices))
+        *Object = static_cast<IMarkupServices *>(&m_MarkupServices);
     else if (IsEqualIID(Iid, DIID_DispHTMLDocument))
         *Object = static_cast<IHTMLDocument2 *>(this);
     else
@@ -7300,6 +7349,78 @@ CommandTarget::Exec(const GUID *Group, DWORD Id, DWORD Option, VARIANT *In, VARI
     Trace("Exec for unknown command group " + GuidText(*Group));
     return OLECMDERR_E_UNKNOWNGROUP;
 }
+
+HRESULT
+MarkupServices::Container(const char *Name, VARIANT *Args, UINT Count, IMarkupContainer **Result)
+{
+    VARIANT Value;
+    HRESULT hr;
+
+    assert(Result);
+    *Result = nullptr;
+    hr = m_Owner->BridgeCall("document", "IMarkupServices", Name, BridgeKind::Call, Args, Count, &Value);
+    if (FAILED(hr))
+        return hr;
+    if (V_VT(&Value) == VT_DISPATCH && V_DISPATCH(&Value))
+        hr = V_DISPATCH(&Value)->QueryInterface(IID_IMarkupContainer, (void **)Result);
+    else
+        hr = E_FAIL;
+    VariantClear(&Value);
+    return hr;
+}
+
+HRESULT
+MarkupServices::Unsupported(const char *Name)
+{
+    Trace(std::string("E_NOTIMPL IMarkupServices::") + Name);
+    return E_NOTIMPL;
+}
+
+STDMETHODIMP
+MarkupServices::CreateMarkupContainer(IMarkupContainer **Result)
+{
+    if (!Result)
+        return E_POINTER;
+    return Container("CreateMarkupContainer", nullptr, 0, Result);
+}
+
+STDMETHODIMP
+MarkupServices::ParseString(OLECHAR *Html, DWORD Flags, IMarkupContainer **Result, IMarkupPointer *Start,
+                            IMarkupPointer *Finish)
+{
+    VARIANT Args[1];
+
+    if (!Result)
+        return E_POINTER;
+    *Result = nullptr;
+    if (Start || Finish)
+        return Unsupported("ParseString with markup pointers");
+    if (Flags)
+        Trace("IMarkupServices::ParseString ignores flags " + std::to_string(Flags));
+    V_VT(&Args[0]) = VT_BSTR;
+    V_BSTR(&Args[0]) = Html;
+    return Container("ParseString", Args, 1, Result);
+}
+
+/* TODO: markup pointers, element and text editing, tag ids and undo units are not implemented */
+STDMETHODIMP MarkupServices::CreateMarkupPointer(IMarkupPointer **) { return Unsupported("CreateMarkupPointer"); }
+STDMETHODIMP MarkupServices::CreateElement(ELEMENT_TAG_ID, OLECHAR *, IHTMLElement **) { return Unsupported("CreateElement"); }
+STDMETHODIMP MarkupServices::CloneElement(IHTMLElement *, IHTMLElement **) { return Unsupported("CloneElement"); }
+STDMETHODIMP MarkupServices::InsertElement(IHTMLElement *, IMarkupPointer *, IMarkupPointer *) { return Unsupported("InsertElement"); }
+STDMETHODIMP MarkupServices::RemoveElement(IHTMLElement *) { return Unsupported("RemoveElement"); }
+STDMETHODIMP MarkupServices::Remove(IMarkupPointer *, IMarkupPointer *) { return Unsupported("Remove"); }
+STDMETHODIMP MarkupServices::Copy(IMarkupPointer *, IMarkupPointer *, IMarkupPointer *) { return Unsupported("Copy"); }
+STDMETHODIMP MarkupServices::Move(IMarkupPointer *, IMarkupPointer *, IMarkupPointer *) { return Unsupported("Move"); }
+STDMETHODIMP MarkupServices::InsertText(OLECHAR *, LONG, IMarkupPointer *) { return Unsupported("InsertText"); }
+STDMETHODIMP MarkupServices::ParseGlobal(HGLOBAL, DWORD, IMarkupContainer **, IMarkupPointer *, IMarkupPointer *) { return Unsupported("ParseGlobal"); }
+STDMETHODIMP MarkupServices::IsScopedElement(IHTMLElement *, BOOL *) { return Unsupported("IsScopedElement"); }
+STDMETHODIMP MarkupServices::GetElementTagId(IHTMLElement *, ELEMENT_TAG_ID *) { return Unsupported("GetElementTagId"); }
+STDMETHODIMP MarkupServices::GetTagIDForName(BSTR, ELEMENT_TAG_ID *) { return Unsupported("GetTagIDForName"); }
+STDMETHODIMP MarkupServices::GetNameForTagID(ELEMENT_TAG_ID, BSTR *) { return Unsupported("GetNameForTagID"); }
+STDMETHODIMP MarkupServices::MovePointersToRange(IHTMLTxtRange *, IMarkupPointer *, IMarkupPointer *) { return Unsupported("MovePointersToRange"); }
+STDMETHODIMP MarkupServices::MoveRangeToPointers(IMarkupPointer *, IMarkupPointer *, IHTMLTxtRange *) { return Unsupported("MoveRangeToPointers"); }
+STDMETHODIMP MarkupServices::BeginUndoUnit(OLECHAR *) { return Unsupported("BeginUndoUnit"); }
+STDMETHODIMP MarkupServices::EndUndoUnit() { return Unsupported("EndUndoUnit"); }
 
 STDMETHODIMP
 WindowForBindingUI::QueryInterface(REFIID Iid, void **Object)
