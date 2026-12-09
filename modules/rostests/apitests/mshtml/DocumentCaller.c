@@ -21,13 +21,13 @@ static const GUID CallerService = { 0x4717cc40, 0xbcb9, 0x11d0, { 0x93, 0x36, 0x
 static const CHAR CallerPage[] =
     "<html><head><title>caller</title></head><body onload=\"external.check()\"><p>x</p></body></html>";
 
+/* the budget pages have the shape of the caller page, whose load is reported on Windows 11 too */
 static const CHAR BudgetLoadPage[] =
-    "<!DOCTYPE html><html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=edge\"><title>budget</title></head>"
-    "<body onload=\"external.check('load')\"></body></html>";
+    "<html><head><title>budget</title></head><body onload=\"external.check('load')\"></body></html>";
 
 static const CHAR BudgetLoopPage[] =
-    "<!DOCTYPE html><html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=edge\"><title>budget</title>"
-    "<script>external.check('a'); for(;;) {}</script><script>external.check('b');</script></head><body></body></html>";
+    "<html><head><title>budget</title><script>external.check('a'); for(;;) {}</script>"
+    "<script>external.check('b');</script></head><body></body></html>";
 
 static LONG WantCalls = 1;
 
