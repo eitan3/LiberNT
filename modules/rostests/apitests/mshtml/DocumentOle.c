@@ -258,9 +258,15 @@ typedef struct
     HRESULT Priority;
     LONG PriorityValue;
     LONG Events;
+    LONG NoFrame;
+    LONG AsBrowser;
+    IWebBrowser2 WebBrowser2;
 } HOST;
 
 static HOST g_Host;
+
+/* the IWebBrowser2 the site can answer (defined with the unload order test below) */
+static const IWebBrowser2Vtbl BrowserVtbl;
 
 static HRESULT HostQuery(REFIID Iid, VOID **Object)
 {
@@ -345,6 +351,14 @@ static ULONG WINAPI ServiceAddRef(IServiceProvider *iface) { return 2; }
 static ULONG WINAPI ServiceRelease(IServiceProvider *iface) { return 1; }
 static HRESULT WINAPI ServiceQueryService(IServiceProvider *iface, REFGUID Service, REFIID Iid, VOID **Object)
 {
+    *Object = NULL;
+    if (g_Host.NoFrame)
+        return E_NOINTERFACE;
+    if (g_Host.AsBrowser && IsEqualGUID(Service, &IID_IWebBrowserApp))
+    {
+        *Object = &g_Host.WebBrowser2;
+        return S_OK;
+    }
     if (IsEqualGUID(Service, &IID_IHlinkFrame) && IsEqualIID(Iid, &IID_IHlinkFrame))
     {
         *Object = &g_Host.IHlinkFrame;
@@ -489,6 +503,7 @@ static VOID InitHost(VOID)
     g_Host.IOleInPlaceSite.lpVtbl = &InPlaceVtbl;
     g_Host.IServiceProvider.lpVtbl = &ServiceVtbl;
     g_Host.IHlinkFrame.lpVtbl = &FrameVtbl;
+    g_Host.WebBrowser2.lpVtbl = &BrowserVtbl;
     g_Host.IOleControlSite.lpVtbl = &ControlSiteVtbl;
     g_Host.IAdviseSink.lpVtbl = &AdviseVtbl;
     g_Host.IDispatch.lpVtbl = &EventsVtbl;
@@ -1835,5 +1850,336 @@ Release:
         IOleObject_Release(Object);
     IHTMLDocument2_Release(Document);
 Done:
+    OleUninitialize();
+}
+
+static const CHAR UnloadViewPage[] =
+    "<html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=11\" /><title>unload</title></head>"
+    "<body>text</body></html>";
+
+/* Closing the view of a page that was shown ends the page with pagehide and unload; a view that was never
+   shown ends nothing (Windows 11 answers the same). */
+static VOID CheckUnloadView(BOOL Shown)
+{
+    IHTMLDocument2 *Document;
+    IOleObject *Object = NULL;
+    IOleDocument *OleDocument = NULL;
+    IOleDocumentView *View = NULL;
+    BSTR Title = NULL;
+    HRESULT hr;
+
+    InitHost();
+    Document = CreateDocument();
+    if (!Document)
+        return;
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleObject, (VOID **)&Object);
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleDocument, (VOID **)&OleDocument);
+    ok(Object && OleDocument, "the document has no IOleObject or IOleDocument\n");
+    if (!Object || !OleDocument)
+        goto Release;
+    IOleObject_SetClientSite(Object, &g_Host.IOleClientSite);
+    LoadText(Document, UnloadViewPage);
+    hr = Exec(Document, L"document.title = ''; window.onunload = function () { document.title += 'u'; };"
+                       "window.addEventListener('pagehide', function () { document.title += 'p'; });");
+    ok(hr == S_OK, "execScript returned %08lx\n", hr);
+    hr = IOleDocument_CreateView(OleDocument, &g_Host.IOleInPlaceSite, NULL, 0, &View);
+    ok(hr == S_OK && View, "CreateView returned %08lx\n", hr);
+    if (!View)
+        goto Release;
+    if (Shown)
+    {
+        hr = IOleDocumentView_Show(View, TRUE);
+        ok(hr == S_OK, "Show returned %08lx\n", hr);
+    }
+    hr = IHTMLDocument2_get_title(Document, &Title);
+    ok(hr == S_OK && Title && !*Title, "before CloseView the title is %08lx \"%ls\"\n", hr, Title ? Title : L"(null)");
+    SysFreeString(Title);
+    Title = NULL;
+    hr = IOleDocumentView_CloseView(View, 0);
+    ok(hr == S_OK, "CloseView returned %08lx\n", hr);
+    hr = IHTMLDocument2_get_title(Document, &Title);
+    ok(hr == S_OK && Title && !wcscmp(Title, Shown ? L"pu" : L""),
+       "after CloseView of a %s view the title is %08lx \"%ls\", expected %s\n", Shown ? "shown" : "never shown",
+       hr, Title ? Title : L"(null)", Shown ? "pu" : "nothing");
+    SysFreeString(Title);
+    IOleDocumentView_SetInPlaceSite(View, NULL);
+    IOleDocumentView_Release(View);
+    IOleObject_SetClientSite(Object, NULL);
+Release:
+    if (OleDocument)
+        IOleDocument_Release(OleDocument);
+    if (Object)
+        IOleObject_Release(Object);
+    IHTMLDocument2_Release(Document);
+}
+
+START_TEST(DocumentUnloadView)
+{
+    OleInitialize(NULL);
+    CheckUnloadView(FALSE);
+    CheckUnloadView(TRUE);
+    OleUninitialize();
+}
+
+/* ---------------- the unload order of a shown page that navigates itself (events.c test_unload_event) -------------- */
+
+/* an IWebBrowser2 the site answers to IID_IWebBrowserApp: with one the document takes the deferred path of
+ * its navigation (events.c has one too) */
+static HRESULT WINAPI BrowserQueryInterface(IWebBrowser2 *iface, REFIID Iid, VOID **Object)
+{
+    if (IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_IDispatch) || IsEqualIID(Iid, &IID_IWebBrowserApp) ||
+        IsEqualIID(Iid, &IID_IWebBrowser2))
+    {
+        *Object = iface;
+        return S_OK;
+    }
+    *Object = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG WINAPI BrowserAddRef(IWebBrowser2 *iface) { return 2; }
+static ULONG WINAPI BrowserRelease(IWebBrowser2 *iface) { return 1; }
+static HRESULT WINAPI BrowserNoArgs(IWebBrowser2 *iface) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserTypeInfoCount(IWebBrowser2 *iface, UINT *Count) { *Count = 0; return E_NOTIMPL; }
+static HRESULT WINAPI BrowserTypeInfo(IWebBrowser2 *iface, UINT Index, LCID Lcid, ITypeInfo **Info) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserIds(IWebBrowser2 *iface, REFIID Iid, LPOLESTR *Names, UINT Count, LCID Lcid, DISPID *Ids) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserInvoke(IWebBrowser2 *iface, DISPID Id, REFIID Iid, LCID Lcid, WORD Flags, DISPPARAMS *Params,
+                                    VARIANT *Result, EXCEPINFO *Exception, UINT *ArgError) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserNavigate(IWebBrowser2 *iface, BSTR Url, VARIANT *Flags, VARIANT *TargetFrameName,
+                                      VARIANT *PostData, VARIANT *Headers) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserRefresh2(IWebBrowser2 *iface, VARIANT *Level) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserGetDispatch(IWebBrowser2 *iface, IDispatch **Value) { *Value = NULL; return E_NOTIMPL; }
+static HRESULT WINAPI BrowserGetString(IWebBrowser2 *iface, BSTR *Value) { *Value = NULL; return E_NOTIMPL; }
+static HRESULT WINAPI BrowserGetLong(IWebBrowser2 *iface, LONG *Value) { *Value = 0; return E_NOTIMPL; }
+static HRESULT WINAPI BrowserPutLong(IWebBrowser2 *iface, LONG Value) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserGetInt(IWebBrowser2 *iface, int *Value) { *Value = 0; return E_NOTIMPL; }
+static HRESULT WINAPI BrowserPutInt(IWebBrowser2 *iface, int Value) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserGetBool(IWebBrowser2 *iface, VARIANT_BOOL *Value) { *Value = VARIANT_FALSE; return E_NOTIMPL; }
+static HRESULT WINAPI BrowserPutBool(IWebBrowser2 *iface, VARIANT_BOOL Value) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserClientToWindow(IWebBrowser2 *iface, int *Width, int *Height) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserPutProperty(IWebBrowser2 *iface, BSTR Property, VARIANT Value) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserGetProperty(IWebBrowser2 *iface, BSTR Property, VARIANT *Value) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserGetHwnd(IWebBrowser2 *iface, SHANDLE_PTR *Window) { *Window = 0; return E_NOTIMPL; }
+static HRESULT WINAPI BrowserPutString(IWebBrowser2 *iface, BSTR Value) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserNavigate2(IWebBrowser2 *iface, VARIANT *Url, VARIANT *Flags, VARIANT *TargetFrameName,
+                                       VARIANT *PostData, VARIANT *Headers) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserQueryStatusWB(IWebBrowser2 *iface, OLECMDID Id, OLECMDF *Status) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserExecWB(IWebBrowser2 *iface, OLECMDID Id, OLECMDEXECOPT Option, VARIANT *In, VARIANT *Out) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserShowBrowserBar(IWebBrowser2 *iface, VARIANT *Class, VARIANT *Show, VARIANT *Size) { return E_NOTIMPL; }
+static HRESULT WINAPI BrowserGetReadyState(IWebBrowser2 *iface, READYSTATE *State) { *State = READYSTATE_UNINITIALIZED; return E_NOTIMPL; }
+
+static const IWebBrowser2Vtbl BrowserVtbl = {
+    BrowserQueryInterface, BrowserAddRef, BrowserRelease, BrowserTypeInfoCount, BrowserTypeInfo, BrowserIds, BrowserInvoke,
+    BrowserNoArgs, BrowserNoArgs, BrowserNoArgs, BrowserNoArgs, BrowserNavigate, BrowserNoArgs, BrowserRefresh2, BrowserNoArgs,
+    BrowserGetDispatch, BrowserGetDispatch, BrowserGetDispatch, BrowserGetDispatch, BrowserGetBool, BrowserGetString,
+    BrowserGetLong, BrowserPutLong, BrowserGetLong, BrowserPutLong, BrowserGetLong, BrowserPutLong, BrowserGetLong, BrowserPutLong,
+    BrowserGetString, BrowserGetString, BrowserGetBool, BrowserNoArgs, BrowserClientToWindow, BrowserPutProperty, BrowserGetProperty,
+    BrowserGetString, BrowserGetHwnd, BrowserGetString, BrowserGetString, BrowserGetBool, BrowserPutBool, BrowserGetBool,
+    BrowserPutBool, BrowserGetString, BrowserPutString, BrowserGetInt, BrowserPutInt, BrowserGetBool, BrowserPutBool,
+    BrowserGetBool, BrowserPutBool, BrowserNavigate2, BrowserQueryStatusWB, BrowserExecWB, BrowserShowBrowserBar,
+    BrowserGetReadyState, BrowserGetBool, BrowserPutBool, BrowserGetBool, BrowserPutBool, BrowserGetBool, BrowserPutBool,
+    BrowserGetBool, BrowserPutBool, BrowserGetBool, BrowserPutBool, BrowserGetBool, BrowserPutBool, BrowserGetBool, BrowserPutBool
+};
+
+typedef struct
+{
+    IDispatch IDispatch;
+    WCHAR Tag;
+} TAG_SINK;
+
+static WCHAR g_Order[32];
+
+static HRESULT WINAPI TagQueryInterface(IDispatch *iface, REFIID Iid, VOID **Object)
+{
+    if (IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_IDispatch))
+    {
+        *Object = iface;
+        return S_OK;
+    }
+    *Object = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG WINAPI TagAddRef(IDispatch *iface) { return 2; }
+static ULONG WINAPI TagRelease(IDispatch *iface) { return 1; }
+static HRESULT WINAPI TagTypeInfoCount(IDispatch *iface, UINT *Count) { *Count = 0; return S_OK; }
+static HRESULT WINAPI TagTypeInfo(IDispatch *iface, UINT Index, LCID Lcid, ITypeInfo **Info) { return E_NOTIMPL; }
+static HRESULT WINAPI TagGetIDsOfNames(IDispatch *iface, REFIID Iid, LPOLESTR *Names, UINT Count, LCID Lcid, DISPID *Ids) { return E_NOTIMPL; }
+static HRESULT WINAPI TagInvoke(IDispatch *iface, DISPID Id, REFIID Iid, LCID Lcid, WORD Flags, DISPPARAMS *Params,
+                                VARIANT *Result, EXCEPINFO *Exception, UINT *ArgError)
+{
+    TAG_SINK *Sink = CONTAINING_RECORD(iface, TAG_SINK, IDispatch);
+    size_t Length = wcslen(g_Order);
+
+    if (Length + 1 < ARRAYSIZE(g_Order))
+    {
+        g_Order[Length] = Sink->Tag;
+        g_Order[Length + 1] = 0;
+    }
+    return S_OK;
+}
+
+static const IDispatchVtbl TagSinkVtbl = { TagQueryInterface, TagAddRef, TagRelease, TagTypeInfoCount, TagTypeInfo, TagGetIDsOfNames, TagInvoke };
+
+static TAG_SINK g_Tags[6] = {
+    { { &TagSinkVtbl }, L'B' }, { { &TagSinkVtbl }, L'U' }, { { &TagSinkVtbl }, L'P' },
+    { { &TagSinkVtbl }, L'b' }, { { &TagSinkVtbl }, L'u' }, { { &TagSinkVtbl }, L'p' } };
+
+static VOID WatchUnload(IHTMLWindow2 *Window, TAG_SINK *Sinks)
+{
+    IEventTarget *Target = NULL;
+    VARIANT Handler;
+    BSTR Type;
+    HRESULT hr;
+
+    V_VT(&Handler) = VT_DISPATCH;
+    V_DISPATCH(&Handler) = &Sinks[0].IDispatch;
+    hr = IHTMLWindow2_put_onbeforeunload(Window, Handler);
+    ok(hr == S_OK, "put_onbeforeunload returned %08lx\n", hr);
+    V_DISPATCH(&Handler) = &Sinks[1].IDispatch;
+    hr = IHTMLWindow2_put_onunload(Window, Handler);
+    ok(hr == S_OK, "put_onunload returned %08lx\n", hr);
+    hr = IHTMLWindow2_QueryInterface(Window, &IID_IEventTarget, (VOID **)&Target);
+    ok(hr == S_OK && Target, "the window has no IEventTarget: %08lx\n", hr);
+    if (!Target)
+        return;
+    Type = SysAllocString(L"pagehide");
+    hr = IEventTarget_addEventListener(Target, Type, &Sinks[2].IDispatch, VARIANT_TRUE);
+    ok(hr == S_OK, "addEventListener(pagehide) returned %08lx\n", hr);
+    SysFreeString(Type);
+    IEventTarget_Release(Target);
+}
+
+static const CHAR UnloadFramePage[] =
+    "<html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=11\" /><title>frame</title></head>"
+    "<body><iframe src=\"about:blank\" id=\"ifr\"></iframe></body></html>";
+
+/* Site: 0 the site answers IHlinkFrame, so the document hands the navigation to the site and fires nothing
+ * itself (Windows 11 answers the same); 1 a plain site; 2 a site that answers IWebBrowserApp, which makes the
+ * document take the deferred path of its navigation (events.c has such a site). With 1 and 2 the document
+ * navigates itself and asks beforeunload on the page, then on the frame, before pagehide and unload of the
+ * page, then of the frame. */
+static VOID CheckUnloadOrder(INT Site)
+{
+    IHTMLDocument2 *Document, *ChildDocument = NULL;
+    IOleObject *Object = NULL;
+    IOleDocument *OleDocument = NULL;
+    IOleDocumentView *View = NULL;
+    IHTMLWindow2 *Window = NULL, *Child = NULL;
+    IHTMLLocation *Location = NULL;
+    VARIANT Index, Item;
+    MSG Message;
+    BSTR Url;
+    HRESULT hr;
+
+    InitHost();
+    Document = CreateDocument();
+    if (!Document)
+        return;
+    if (Site && !GetModuleHandleW(L"lntweb.dll"))
+    {
+        /* Windows 11 answers the replace of a document of a site without a frame with S_OK and navigates
+         * nothing at all */
+        IHTMLDocument2_Release(Document);
+        skip("only LiberNT: Windows 11 does not navigate a document of a site without a frame\n");
+        return;
+    }
+    StartWatchdog();
+    g_Host.NoFrame = Site != 0;
+    g_Host.AsBrowser = Site == 2;
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleObject, (VOID **)&Object);
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleDocument, (VOID **)&OleDocument);
+    ok(Object && OleDocument, "the document has no IOleObject or IOleDocument\n");
+    if (!Object || !OleDocument)
+        goto Release;
+    IOleObject_SetClientSite(Object, &g_Host.IOleClientSite);
+    LoadText(Document, UnloadFramePage);
+    hr = IOleDocument_CreateView(OleDocument, &g_Host.IOleInPlaceSite, NULL, 0, &View);
+    ok(hr == S_OK && View, "CreateView returned %08lx\n", hr);
+    if (!View)
+        goto Release;
+    hr = IOleDocumentView_Show(View, TRUE);
+    ok(hr == S_OK, "Show returned %08lx\n", hr);
+    WaitComplete((IUnknown *)Document);
+    IHTMLDocument2_get_parentWindow(Document, &Window);
+    ok(Window != NULL, "no window\n");
+    if (!Window)
+        goto Release;
+    V_VT(&Index) = VT_I4;
+    V_I4(&Index) = 0;
+    VariantInit(&Item);
+    hr = IHTMLWindow2_item(Window, &Index, &Item);
+    ok(hr == S_OK && V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item), "item(0) returned %08lx vt %d\n", hr, V_VT(&Item));
+    if (V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item))
+        IDispatch_QueryInterface(V_DISPATCH(&Item), &IID_IHTMLWindow2, (VOID **)&Child);
+    VariantClear(&Item);
+    ok(Child != NULL, "the frame has no IHTMLWindow2\n");
+    if (Child)
+    {
+        IHTMLWindow2_get_document(Child, &ChildDocument);
+        if (ChildDocument)
+            WaitComplete((IUnknown *)ChildDocument);
+    }
+    WatchUnload(Window, &g_Tags[0]);
+    if (Child)
+        WatchUnload(Child, &g_Tags[3]);
+    g_Order[0] = 0;
+
+    hr = IHTMLDocument2_get_location(Document, &Location);
+    ok(hr == S_OK && Location, "get_location returned %08lx\n", hr);
+    if (!Location)
+        goto Release;
+    Url = SysAllocString(L"about:blank");
+    hr = IHTMLLocation_replace(Location, Url);
+    ok(hr == S_OK, "replace returned %08lx\n", hr);
+    SysFreeString(Url);
+    IHTMLLocation_Release(Location);
+    /* the navigation is asynchronous: the watchdog of this file reports one that never shows */
+    while (!g_Order[0] && !g_Host.Navigations)
+    {
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&Message);
+            DispatchMessageW(&Message);
+        }
+        if (!g_Order[0] && !g_Host.Navigations)
+            MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+    WaitComplete((IUnknown *)Document);
+    if (!Site)
+    {
+        ok(g_Host.Navigations == 1 && !wcscmp(g_Host.NavigatedTo, L"about:blank"),
+           "the site was asked to navigate %ld times, last to \"%ls\"\n", g_Host.Navigations, g_Host.NavigatedTo);
+        ok(!g_Order[0], "a document that hands the navigation to the site fired \"%ls\"\n", g_Order);
+    }
+    else
+        ok(!wcscmp(g_Order, L"BbPUpu"), "site %d: unload events fired in the order \"%ls\"\n", Site, g_Order);
+
+Release:
+    g_Host.NoFrame = 0;
+    if (View)
+    {
+        IOleDocumentView_CloseView(View, 0);
+        IOleDocumentView_SetInPlaceSite(View, NULL);
+        IOleDocumentView_Release(View);
+    }
+    if (ChildDocument)
+        IHTMLDocument2_Release(ChildDocument);
+    if (Child)
+        IHTMLWindow2_Release(Child);
+    if (Window)
+        IHTMLWindow2_Release(Window);
+    IOleObject_SetClientSite(Object, NULL);
+    if (OleDocument)
+        IOleDocument_Release(OleDocument);
+    if (Object)
+        IOleObject_Release(Object);
+    IHTMLDocument2_Release(Document);
+}
+
+START_TEST(DocumentUnloadOrder)
+{
+    OleInitialize(NULL);
+    CheckUnloadOrder(0);
+    CheckUnloadOrder(1);
+    CheckUnloadOrder(2);
     OleUninitialize();
 }
