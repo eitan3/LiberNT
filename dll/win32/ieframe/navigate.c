@@ -1126,21 +1126,23 @@ static HRESULT navigate_hlink(DocHost *This, IMoniker *mon, IBindCtx *bindctx,
     if(FAILED(hres))
         FIXME("GetDisplayName failed: %08lx\n", hres);
 
-    hres = IBindStatusCallback_QueryInterface(callback, &IID_IHttpNegotiate,
-                                              (void**)&http_negotiate);
-    if(SUCCEEDED(hres)) {
-        static const WCHAR null_string[] = {0};
-
-        IHttpNegotiate_BeginningTransaction(http_negotiate, null_string, null_string, 0,
-                                            &headers);
-        IHttpNegotiate_Release(http_negotiate);
-    }
-
     memset(&bindinfo, 0, sizeof(bindinfo));
     bindinfo.cbSize = sizeof(bindinfo);
 
-    hres = IBindStatusCallback_GetBindInfo(callback, &bindf, &bindinfo);
-    dump_BINDINFO(&bindinfo);
+    if(callback) {
+        hres = IBindStatusCallback_QueryInterface(callback, &IID_IHttpNegotiate,
+                                                  (void**)&http_negotiate);
+        if(SUCCEEDED(hres)) {
+            static const WCHAR null_string[] = {0};
+
+            IHttpNegotiate_BeginningTransaction(http_negotiate, null_string, null_string, 0,
+                                                &headers);
+            IHttpNegotiate_Release(http_negotiate);
+        }
+
+        hres = IBindStatusCallback_GetBindInfo(callback, &bindf, &bindinfo);
+        dump_BINDINFO(&bindinfo);
+    }
     if(bindinfo.dwBindVerb == BINDVERB_POST) {
         post_data_len = bindinfo.cbstgmedData;
         if(post_data_len)
