@@ -1,6 +1,6 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
-TEST events oks=138 fails=2
+TEST events oks=140 fails=0
 TEST dm_0_q oks=2774 fails=83
 TEST dm_5_5 oks=2774 fails=83
 TEST dm_5_6 oks=2774 fails=83
@@ -16,8 +16,6 @@ TEST render_9 oks=0 fails=1
 TEST render_11 oks=0 fails=1
 TEST async_9 oks=0 fails=1
 TEST pin_forin_proxy oks=4 fails=0
-FAIL events	/C:/winetest/x.html: inlscr: elem.readyState = complete
-FAIL events	/C:/winetest/x.html: on_externscr: elem.readyState = complete
 FAIL dm_0_q	/index.html?0:builtin_toString: clientRects Object.toString returned [object Array]
 FAIL dm_0_q	/index.html?0:builtin_obj: window instance of Object
 FAIL dm_0_q	/index.html?0:builtin_obj: document instance of Object

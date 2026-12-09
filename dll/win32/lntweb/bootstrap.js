@@ -6356,7 +6356,11 @@
         "IHTMLElement2.tagUrn": constant(""),
         "IHTMLElement2.currentStyle": value(function () { return styleBridge.current(this); }),
         "IHTMLElement2.runtimeStyle": value(function () { return styleBridge.runtime(this); }),
-        "IHTMLElement2.readyState": value(function () { return /^i?frame$/.test(this.localName) ? frameReadyState(this) : "complete"; }),
+        "IHTMLElement2.readyState": value(function () {
+            if (this.localName === "script")
+                return scriptStates.get(this) || "uninitialized";
+            return /^i?frame$/.test(this.localName) ? frameReadyState(this) : "complete";
+        }),
         "IHTMLFrameBase2.readyState": value(function () { return frameReadyState(this); }),
         "IHTMLBodyElement.background": value(function () { return typed(8, this.getAttribute("background")); }, function (v) {
             if (v === null || v === undefined)
