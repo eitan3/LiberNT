@@ -1281,6 +1281,7 @@ Script::Run()
             JS_SetPropertyStr(Context, Arguments[2], "fileSize", JS_NewFloat64(Context, (double)Info.FileSize));
             JS_SetPropertyStr(Context, Arguments[2], "navigationType", JS_NewInt32(Context, Info.NavigationType));
             JS_SetPropertyStr(Context, Arguments[2], "inPlaceActive", JS_NewBool(Context, Info.InPlaceActive));
+            JS_SetPropertyStr(Context, Arguments[2], "designMode", JS_NewBool(Context, Info.DesignMode));
             JS_SetPropertyStr(Context, Arguments[2], "mimeName",
                               JS_NewStringLen(Context, Info.MimeName.data(), Info.MimeName.size()));
             JS_SetPropertyStr(Context, Arguments[2], "security",

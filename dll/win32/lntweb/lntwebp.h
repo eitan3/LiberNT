@@ -298,6 +298,7 @@ struct DocumentInfo
     long long FileSize = -1;
     int NavigationType = 0;
     bool InPlaceActive = false;
+    bool DesignMode = false;
     std::string MimeName;
     bool Dialog = false;
     ScriptValue DialogArguments;
