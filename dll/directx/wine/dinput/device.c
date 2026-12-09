@@ -1635,7 +1635,11 @@ static HRESULT dinput_device_set_property( IDirectInputDevice8W *iface, const GU
         free( impl->data_queue );
 
         impl->data_queue = impl->queue_len ? malloc( impl->queue_len * sizeof(DIDEVICEOBJECTDATA) ) : NULL;
+#ifdef __REACTOS__
+        impl->queue_head = impl->queue_tail = 0;
+#else
         impl->queue_head = impl->queue_tail = impl->overflow = 0;
+#endif
         return DI_OK;
     }
     case (DWORD_PTR)DIPROP_APPDATA:
@@ -2127,6 +2131,13 @@ static HRESULT WINAPI dinput_device_GetForceFeedbackState( IDirectInputDevice8W 
 
     EnterCriticalSection( &impl->crit );
     if (!is_exclusively_acquired( impl )) hr = DIERR_NOTEXCLUSIVEACQUIRED;
+#ifdef __REACTOS__
+    else if (impl->vtbl->get_force_feedback_state)
+    {
+        DWORD state, load;
+        if (SUCCEEDED(hr = impl->vtbl->get_force_feedback_state( iface, &state, &load ))) *out = state;
+    }
+#endif
     else *out = impl->force_feedback_state;
     LeaveCriticalSection( &impl->crit );
 
