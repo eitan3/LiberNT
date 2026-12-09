@@ -1,15 +1,15 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
 TEST events oks=140 fails=0
-TEST dm_0_q oks=2825 fails=39
-TEST dm_5_5 oks=2825 fails=39
-TEST dm_5_6 oks=2825 fails=39
-TEST dm_7_7 oks=2825 fails=39
-TEST dm_8_8 oks=4176 fails=39
-TEST dm_9_9 oks=6180 fails=139
-TEST dm_10_10_abc oks=6396 fails=140
-TEST dm_11_11 oks=6647 fails=174
-TEST dm_11_edge_123 oks=6647 fails=174
+TEST dm_0_q oks=2837 fails=37
+TEST dm_5_5 oks=2837 fails=37
+TEST dm_5_6 oks=2837 fails=37
+TEST dm_7_7 oks=2837 fails=37
+TEST dm_8_8 oks=4188 fails=37
+TEST dm_9_9 oks=6178 fails=139
+TEST dm_10_10_abc oks=6394 fails=140
+TEST dm_11_11 oks=6645 fails=174
+TEST dm_11_edge_123 oks=6645 fails=174
 TEST es5_11 oks=1781 fails=39
 TEST render_5 oks=12 fails=0
 TEST render_9 oks=12 fails=0
@@ -41,8 +41,6 @@ FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with Object without lengt
 FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_0_q	/index.html?0:xhr open: expected exception
 FAIL dm_0_q	/index.html?0:JS objs: JSON found in [object Window]
-FAIL dm_0_q	/index.html?0:function caller: caller not prop of arguments
-FAIL dm_0_q	/index.html?0:function caller: Got exception cannot read property 'caller' of undefined
 FAIL dm_0_q	/index.html?0:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_0_q	/index.html?0:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_0_q	/index.html?0:func_scope: f() = function func_scope_val() {
@@ -80,8 +78,6 @@ FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with Object without lengt
 FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_5_5	/index.html?5:xhr open: expected exception
 FAIL dm_5_5	/index.html?5:JS objs: JSON found in [object Window]
-FAIL dm_5_5	/index.html?5:function caller: caller not prop of arguments
-FAIL dm_5_5	/index.html?5:function caller: Got exception cannot read property 'caller' of undefined
 FAIL dm_5_5	/index.html?5:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_5_5	/index.html?5:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_5_5	/index.html?5:func_scope: f() = function func_scope_val() {
@@ -119,8 +115,6 @@ FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with Object without lengt
 FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_5_6	/index.html?5:xhr open: expected exception
 FAIL dm_5_6	/index.html?5:JS objs: JSON found in [object Window]
-FAIL dm_5_6	/index.html?5:function caller: caller not prop of arguments
-FAIL dm_5_6	/index.html?5:function caller: Got exception cannot read property 'caller' of undefined
 FAIL dm_5_6	/index.html?5:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_5_6	/index.html?5:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_5_6	/index.html?5:func_scope: f() = function func_scope_val() {
@@ -158,8 +152,6 @@ FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with Object without lengt
 FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_7_7	/index.html?7:xhr open: expected exception
 FAIL dm_7_7	/index.html?7:JS objs: JSON found in [object Window]
-FAIL dm_7_7	/index.html?7:function caller: caller not prop of arguments
-FAIL dm_7_7	/index.html?7:function caller: Got exception cannot read property 'caller' of undefined
 FAIL dm_7_7	/index.html?7:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_7_7	/index.html?7:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_7_7	/index.html?7:func_scope: f() = function func_scope_val() {
@@ -197,8 +189,6 @@ FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with Object without lengt
 FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_8_8	/index.html?8:elem_props: querySelectorAll not found in element.
 FAIL dm_8_8	/index.html?8:xhr open: expected exception
-FAIL dm_8_8	/index.html?8:function caller: caller not prop of arguments
-FAIL dm_8_8	/index.html?8:function caller: Got exception cannot read property 'caller' of undefined
 FAIL dm_8_8	/index.html?8:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_8_8	/index.html?8:navigator: appVersion = 4.0 (compatible; MSIE 8.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_8_8	/index.html?8:func_scope: f() = function func_scope_val() {

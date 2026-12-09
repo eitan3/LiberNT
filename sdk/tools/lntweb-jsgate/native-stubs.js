@@ -26,7 +26,7 @@ globalThis.__lnt = new Proxy({
   frame: (id, url) => 1001,
   hostMethod: f => typeof __hostMethod === "function" ? __hostMethod(f) : undefined, keywordNames: f => typeof __keywordNames === "function" ? __keywordNames(f) : undefined, legacyScript: f => typeof __keywordNames === "function" ? __keywordNames(f) : undefined, deleteHook: (o, f) => typeof __deleteHook === "function" ? __deleteHook(o, f) : undefined, jscriptFunctions: f => typeof __jscriptFunctions === "function" ? __jscriptFunctions(f) : undefined, typeofUnknown: f => typeof __typeofUnknown === "function" ? __typeofUnknown(f) : undefined, measure: () => null, box: () => null, boxes: () => [],
   request: () => null, storage: () => null, cookie: () => "",
-}, { get: (t, k) => k in t ? t[k] : (n => typeof globalThis[n] === "function" ? globalThis[n] : () => undefined)({ hostMethod: "__hostMethod", deleteHook: "__deleteHook", keywordNames: "__keywordNames", legacyScript: "__keywordNames", jscriptFunctions: "__jscriptFunctions", typeofUnknown: "__typeofUnknown", windowExpando: "__windowExpando", legacyArguments: "__legacyArguments" }[k]) });
+}, { get: (t, k) => k in t ? t[k] : (n => typeof globalThis[n] === "function" ? globalThis[n] : () => undefined)({ hostMethod: "__hostMethod", deleteHook: "__deleteHook", keywordNames: "__keywordNames", legacyScript: "__keywordNames", jscriptFunctions: "__jscriptFunctions", typeofUnknown: "__typeofUnknown" }[k]) });
 var __external = {
   nullDisp: null, testHostContext: () => function () {},
   ok: (b, m) => { if (b) __oks++; else { __fails++; __print("FAIL: " + m); } },

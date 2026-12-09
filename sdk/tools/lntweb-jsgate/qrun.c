@@ -15,6 +15,7 @@ static JSValue js_keyword_names(JSContext *ctx, JSValueConst this_val, int argc,
 
     JS_SetKeywordPropertyNamesForbidden(ctx, on);
     JS_SetIndirectEvalScope(ctx, on);
+    JS_SetLegacyArguments(ctx, on);
     return JS_UNDEFINED;
 }
 
@@ -35,12 +36,6 @@ static JSValue js_host_method(JSContext *ctx, JSValueConst this_val, int argc, J
 static JSValue js_jscript_functions(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     JS_SetJScriptFunctions(ctx, argc && JS_ToBool(ctx, argv[0]) > 0);
-    return JS_UNDEFINED;
-}
-
-static JSValue js_legacy_arguments(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
-{
-    JS_SetLegacyArguments(ctx, argc && JS_ToBool(ctx, argv[0]) > 0);
     return JS_UNDEFINED;
 }
 
@@ -78,7 +73,6 @@ int main(int argc, char **argv)
     JS_SetPropertyStr(ctx, global, "__keywordNames", JS_NewCFunction(ctx, js_keyword_names, "__keywordNames", 1));
     JS_SetPropertyStr(ctx, global, "__hostMethod", JS_NewCFunction(ctx, js_host_method, "__hostMethod", 1));
     JS_SetPropertyStr(ctx, global, "__jscriptFunctions", JS_NewCFunction(ctx, js_jscript_functions, "__jscriptFunctions", 1));
-    JS_SetPropertyStr(ctx, global, "__legacyArguments", JS_NewCFunction(ctx, js_legacy_arguments, "__legacyArguments", 1));
     JS_SetPropertyStr(ctx, global, "__typeofUnknown", JS_NewCFunction(ctx, js_typeof_unknown, "__typeofUnknown", 1));
     JS_SetPropertyStr(ctx, global, "__deleteHook", JS_NewCFunction(ctx, js_delete_hook, "__deleteHook", 2));
     JS_FreeValue(ctx, global);

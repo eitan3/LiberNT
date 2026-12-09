@@ -680,6 +680,7 @@ NativeLegacyScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Ar
 
     JS_SetKeywordPropertyNamesForbidden(Context, Legacy);
     JS_SetIndirectEvalScope(Context, Legacy);
+    JS_SetLegacyArguments(Context, Legacy);
     return JS_UNDEFINED;
 }
 
