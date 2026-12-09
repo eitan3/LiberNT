@@ -9436,7 +9436,7 @@
             const at = +index < 0 || +index > rules.length ? rules.length : Math.trunc(+index);
             rules.splice(at, 0, { selector: String(selector ?? "").trim(), body: String(style ?? "").trim() });
             setSheetRules(this, rules);
-            return at;
+            return -1;
         }),
         "IHTMLStyleSheet.removeRule": method(function (index) {
             const rules = sheetRules(this);
