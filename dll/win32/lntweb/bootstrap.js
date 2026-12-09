@@ -8809,8 +8809,8 @@
         }),
         "IHTMLRectCollection._newEnum": value(function () { return this._newEnum(); }),
         "IHTMLElement2.getClientRects": method(function () {
-            const rects = [...this.getClientRects()].map(r => tagged({ top: r.top, left: r.left, right: r.right, bottom: r.bottom,
-                                                                     width: r.width, height: r.height }, "IHTMLRect,IHTMLRect2"));
+            const rects = Array.prototype.slice.call(this.getClientRects()).map(r => tagged({ top: r.top, left: r.left, right: r.right, bottom: r.bottom,
+                                                                     width: r.right - r.left, height: r.bottom - r.top }, "IHTMLRect,IHTMLRect2"));
             const list = { length: rects.length, item: index => {
                 const i = Number(index);
                 if (!Number.isInteger(i) || i < 0 || i >= rects.length)
