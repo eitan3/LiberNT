@@ -1254,8 +1254,27 @@
     const putDomain = function (v) {
         const host = String(g.location.hostname).toLowerCase(), want = String(v).toLowerCase();
         if (!want.includes(".") || want.startsWith(".") || !(host === want || host.endsWith("." + want)))
-            throw new Error("invalid domain " + want);
+            failWith(0x80070057);
         docState(this).domain = String(v);
+    };
+    const markupContainers = new WeakSet();
+    const markupContainer = () => {
+        const container = doc().createDocumentFragment();
+        markupContainers.add(container);
+        return tagged(container, "IHTMLDocument,IHTMLDocument2,IHTMLDocument3,IHTMLDocument4,IHTMLDocument5,IHTMLDocument6," +
+                                 "IHTMLDocument7,IDocumentSelector");
+    };
+    const parseMarkup = html => {
+        const container = markupContainer(), root = doc().createElement("html");
+        root.innerHTML = "<head><title></title></head><body></body>";
+        container.appendChild(root);
+        root.querySelector("body").innerHTML = String(html);
+        return container;
+    };
+    const memberOf = (o, name) => {
+        if (!(name in Object(o)))
+            missing();
+        return o[name];
     };
     const pad2 = n => String(n).padStart(2, "0");
     const stamp = (date, utc, withTime) => {
@@ -1933,6 +1952,12 @@
         "IHTMLDocument2.referrer": value(() => String(loadInfo.referrer || "")),
         "IHTMLDocument2.lastModified": value(lastModified),
         "IHTMLDocument2.domain": value(function () { return docState(this).domain ?? g.location.hostname; }, putDomain),
+        "IHTMLDocument2.cookie": value(() => N.cookie(pageUrl.href) ?? null, setCookie),
+        "IHTMLDocument2.location": value(function () { return markupContainers.has(this) ? failWith(0x8000FFFF) : memberOf(this, "location"); },
+                                          function (v) { memberOf(this, "location"); this.location = v; }),
+        "IHTMLDocument2.body": value(function () { return markupContainers.has(this) ? this.querySelector("body") : memberOf(this, "body"); }),
+        "IMarkupServices.CreateMarkupContainer": method(markupContainer),
+        "IMarkupServices.ParseString": method(parseMarkup),
         "IHTMLDocument2.expando":value(function () { return docState(this).expando; }, function (v) { docState(this).expando = !!v; }),
         "IHTMLDocument2.charset": value(function () { return docState(this).charset; }, function (v) { docState(this).charset = String(v); }),
         "IHTMLDocument2.defaultCharset": value(function () { return docState(this).defaultCharset; }, function (v) { docState(this).defaultCharset = String(v); }),

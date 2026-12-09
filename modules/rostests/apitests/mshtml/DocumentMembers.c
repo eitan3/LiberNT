@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     CLSID_HTMLDocument members: document state, file and HTTP metadata, cookies, editing commands,
- *              selection, layout offsets, hit testing, frames, window dialogs and location parts
+ *              selection, layout offsets, hit testing, frames, window dialogs, location parts and markup services
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -19,6 +19,7 @@
 #include <mshtml.h>
 #include <mshtmdid.h>
 #include <mshtmhst.h>
+#include <htiface.h>
 #include <urlmon.h>
 #include <strsafe.h>
 
@@ -1358,6 +1359,15 @@ static VOID TestHttp(VOID)
     PutCookie(Document, L"lntmembers=two", &hr);
     ok(CookieHas(Document, L"lntmembers=two") && !CookieHas(Document, L"lntmembers=one"), "cookie was not replaced\n");
     PutCookie(Document, L"lntmembers=; expires=Thu, 01 Jan 1970 00:00:00 GMT", &hr);
+    Value = SysAllocString(L"unset");
+    Text = Value;
+    hr = IHTMLDocument2_get_cookie(Document, &Value);
+    /* Not confirmed on Windows 11: Wine htmldoc.c:HTMLDocument_get_cookie answers NULL when InternetGetCookieExW finds none */
+    ok(hr == S_OK && !Value, "get_cookie with no cookie %08lx \"%ls\"\n", hr, Value ? Value : L"(null)");
+    if (Value != Text)
+        SysFreeString(Value);
+    SysFreeString(Text);
+    Value = NULL;
 
     Text = SysAllocString(L"lntweb.test");
     hr = IHTMLDocument2_put_domain(Document, Text);
@@ -1370,7 +1380,7 @@ static VOID TestHttp(VOID)
     Text = SysAllocString(L"example.org");
     hr = IHTMLDocument2_put_domain(Document, Text);
     SysFreeString(Text);
-    ok(FAILED(hr), "put_domain(example.org) returned %08lx\n", hr);
+    ok(hr == E_INVALIDARG, "put_domain(example.org) returned %08lx\n", hr);
 
     CheckLocationPut(Document, 0, L"https:", L"https://www.lntweb.test/a.html");
     CheckLocationPut(Document, 1, L"other.lntweb.test:81", L"http://other.lntweb.test:81/a.html");
@@ -1485,6 +1495,117 @@ Done:
     DeleteFileW(Path);
 }
 
+/* ---------------- markup services ---------------- */
+
+static LONG ElementCount(IHTMLDocument2 *Document)
+{
+    IHTMLElementCollection *All = NULL;
+    LONG Count = -1;
+    HRESULT hr;
+
+    hr = IHTMLDocument2_get_all(Document, &All);
+    ok(hr == S_OK && All, "get_all returned %08lx\n", hr);
+    if (!All)
+        return -1;
+    hr = IHTMLElementCollection_get_length(All, &Count);
+    ok(hr == S_OK, "get_length returned %08lx\n", hr);
+    IHTMLElementCollection_Release(All);
+    return Count;
+}
+
+static VOID TestMarkupServices(VOID)
+{
+    IHTMLDocument2 *Document = CreateDocument(), *Markup = NULL, *Owning = NULL;
+    IMarkupServices *Services = NULL;
+    IMarkupContainer *Container = NULL;
+    IHTMLLocation *Location = (IHTMLLocation *)(ULONG_PTR)1;
+    IHTMLElement *Element = (IHTMLElement *)(ULONG_PTR)1;
+    IUnknown *Unknown;
+    BSTR Text = NULL;
+    LONG Before;
+    HRESULT hr;
+
+    if (!Document)
+        return;
+    LoadText(Document, PlainPage);
+
+    /* htmldoc.c:test_MarkupServices, test_MarkupContainer and test_MarkupServices_ParseString pass on Windows */
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IMarkupServices, (VOID **)&Services);
+    ok(hr == S_OK && Services, "QueryInterface(IMarkupServices) returned %08lx\n", hr);
+    if (!Services)
+    {
+        IHTMLDocument2_Release(Document);
+        return;
+    }
+
+    hr = IMarkupServices_CreateMarkupContainer(Services, &Container);
+    ok(hr == S_OK && Container, "CreateMarkupContainer returned %08lx\n", hr);
+    if (Container)
+    {
+        hr = IMarkupContainer_QueryInterface(Container, &IID_IHTMLDocument2, (VOID **)&Markup);
+        ok(hr == S_OK && Markup, "QueryInterface(IHTMLDocument2) on the container returned %08lx\n", hr);
+        if (Markup)
+        {
+            hr = IHTMLDocument2_get_location(Markup, &Location);
+            ok(hr == E_UNEXPECTED && !Location, "get_location on the container returned %08lx %p\n", hr, Location);
+            hr = IHTMLDocument2_get_body(Markup, &Element);
+            ok(hr == S_OK && !Element, "get_body on the empty container returned %08lx %p\n", hr, Element);
+            ok(ElementCount(Markup) == 0, "the empty container has elements\n");
+            Unknown = (IUnknown *)(ULONG_PTR)1;
+            hr = IHTMLDocument2_QueryInterface(Markup, &IID_IInternetSecurityManager, (VOID **)&Unknown);
+            ok(hr == E_NOINTERFACE && !Unknown, "QueryInterface(IInternetSecurityManager) returned %08lx\n", hr);
+            Unknown = (IUnknown *)(ULONG_PTR)1;
+            hr = IHTMLDocument2_QueryInterface(Markup, &IID_ITargetContainer, (VOID **)&Unknown);
+            ok(hr == E_NOINTERFACE && !Unknown, "QueryInterface(ITargetContainer) returned %08lx\n", hr);
+            Unknown = (IUnknown *)(ULONG_PTR)1;
+            hr = IHTMLDocument2_QueryInterface(Markup, &IID_ICustomDoc, (VOID **)&Unknown);
+            ok(hr == E_NOINTERFACE && !Unknown, "QueryInterface(ICustomDoc) returned %08lx\n", hr);
+            Unknown = (IUnknown *)(ULONG_PTR)1;
+            hr = IHTMLDocument2_QueryInterface(Markup, &IID_IHTMLDOMNode, (VOID **)&Unknown);
+            ok(hr == E_NOINTERFACE && !Unknown, "QueryInterface(IHTMLDOMNode) returned %08lx\n", hr);
+            IHTMLDocument2_Release(Markup);
+            Markup = NULL;
+        }
+        IMarkupContainer_Release(Container);
+        Container = NULL;
+    }
+
+    Before = ElementCount(Document);
+    hr = IMarkupServices_ParseString(Services, (OLECHAR *)L"<div>Hello World</div>", 0, &Container, NULL, NULL);
+    ok(hr == S_OK && Container, "ParseString returned %08lx\n", hr);
+    if (Container)
+    {
+        hr = IMarkupContainer_OwningDoc(Container, &Owning);
+        /* Not confirmed on Windows 11: the owning document of a parsed container is the document that parsed it */
+        ok(hr == S_OK && Owning, "OwningDoc returned %08lx\n", hr);
+        if (Owning)
+            IHTMLDocument2_Release(Owning);
+        IMarkupContainer_QueryInterface(Container, &IID_IHTMLDocument2, (VOID **)&Markup);
+        ok(Markup != NULL, "no IHTMLDocument2 on the parsed container\n");
+        if (Markup)
+        {
+            ok(ElementCount(Markup) == 5, "the parsed container has %ld elements\n", ElementCount(Markup));
+            ok(ElementCount(Document) == Before, "the parsed markup reached the document\n");
+            Element = NULL;
+            hr = IHTMLDocument2_get_body(Markup, &Element);
+            ok(hr == S_OK && Element, "get_body on the parsed container returned %08lx\n", hr);
+            if (Element)
+            {
+                hr = IHTMLElement_get_innerText(Element, &Text);
+                ok(hr == S_OK && Text && !wcscmp(Text, L"Hello World"), "body innerText %08lx \"%ls\"\n", hr,
+                   Text ? Text : L"(null)");
+                SysFreeString(Text);
+                IHTMLElement_Release(Element);
+            }
+            IHTMLDocument2_Release(Markup);
+        }
+        IMarkupContainer_Release(Container);
+    }
+
+    IMarkupServices_Release(Services);
+    IHTMLDocument2_Release(Document);
+}
+
 START_TEST(DocumentMembers)
 {
     OleInitialize(NULL);
@@ -1495,5 +1616,6 @@ START_TEST(DocumentMembers)
     TestWindow();
     TestHttp();
     TestFile();
+    TestMarkupServices();
     OleUninitialize();
 }
