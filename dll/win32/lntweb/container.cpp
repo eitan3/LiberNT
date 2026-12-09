@@ -119,11 +119,17 @@ Container::~Container()
 }
 
 std::string
-Container::Resolve(const std::string &Reference, const std::string &Base) const
+ResolveUrl(const std::string &Reference, const std::string &Base)
 {
-    litehtml::url BaseUrl(Base.empty() ? m_BaseUrl : Base);
+    litehtml::url BaseUrl(Base);
     litehtml::url Relative(Reference);
     return litehtml::resolve(BaseUrl, Relative).str();
+}
+
+std::string
+Container::Resolve(const std::string &Reference, const std::string &Base) const
+{
+    return ResolveUrl(Reference, Base.empty() ? m_BaseUrl : Base);
 }
 
 Resources::~Resources()

@@ -1030,6 +1030,11 @@
         noteTitle();
         setReadyState("interactive");
         fire(document, "DOMContentLoaded");
+        const base = document.querySelector("base[href]");
+        for (const link of [...document.querySelectorAll("link[href]")]) {
+            if (/(^|\s)stylesheet(\s|$)/i.test(link.getAttribute("rel") || ""))
+                N.stylesheet(link.getAttribute("href"), base ? base.getAttribute("href") : "");
+        }
         setReadyState("complete");
         try { fireWindow("load"); } catch (e) { N.report("load: " + e); }
     };

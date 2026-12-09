@@ -74,6 +74,8 @@ struct DrawContext
     plutovg_canvas_t *Canvas;
 };
 
+std::string ResolveUrl(const std::string &Reference, const std::string &Base);
+
 class Container : public litehtml::document_container
 {
 public:
