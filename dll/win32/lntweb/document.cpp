@@ -5420,3 +5420,34 @@ lntweb::CreateFrameDocument(IUnknown *Parent, REFIID Iid, void **Object)
     Created->Release();
     return hr;
 }
+
+/* The window of window.open in a process without a browser application: a document of this process that
+   loads the URL and is not shown. It lives until the window is closed (HoldForWindow). */
+HRESULT lntweb::OpenUnhostedWindow(BSTR Url, BSTR Name, IHTMLWindow2 **Result)
+{
+    Document *Opened = new (std::nothrow) Document(nullptr);
+    IPersistMoniker *Persist = nullptr;
+    IMoniker *Moniker = nullptr;
+    HRESULT hr;
+
+    if (!Opened)
+        return E_OUTOFMEMORY;
+    hr = CreateURLMoniker(nullptr, Url && *Url ? Url : L"about:blank", &Moniker);
+    if (SUCCEEDED(hr))
+        hr = Opened->Initialize() ? Opened->QueryInterface(IID_IPersistMoniker, (void **)&Persist) : E_FAIL;
+    if (SUCCEEDED(hr))
+        hr = Persist->Load(FALSE, Moniker, nullptr, 0);
+    if (Persist)
+        Persist->Release();
+    if (SUCCEEDED(hr))
+    {
+        hr = Opened->get_parentWindow(Result);
+        if (Name && Name[0] && Name[0] != L'_')
+            (*Result)->put_name(Name);
+        Opened->HoldForWindow();
+    }
+    Opened->Release();
+    if (Moniker)
+        Moniker->Release();
+    return hr;
+}

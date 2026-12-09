@@ -831,6 +831,9 @@ private:
     BridgeImplIHTMLWindow2 *m_Source;
 };
 
+/* The window of window.open in a process without a browser application (see document.cpp) */
+HRESULT OpenUnhostedWindow(BSTR Url, BSTR Name, IHTMLWindow2 **Result);
+
 class Window : public BridgeImplIHTMLWindow2, public IConnectionPointContainer, public IHTMLPrivateWindow, public BridgeOwner
 {
 public:
@@ -854,6 +857,8 @@ public:
     STDMETHODIMP get_parent(IHTMLWindow2 **Value) override;
     STDMETHODIMP get_top(IHTMLWindow2 **Value) override;
     STDMETHODIMP get_location(IHTMLLocation **Value) override;
+    STDMETHODIMP open(BSTR Url, BSTR Name, BSTR Features, VARIANT_BOOL Replace, IHTMLWindow2 **Result) override;
+    STDMETHODIMP close() override;
     STDMETHODIMP focus() override;
 
     STDMETHODIMP EnumConnectionPoints(IEnumConnectionPoints **Points) override;
@@ -1605,6 +1610,9 @@ public:
     HRESULT HostNavigate(const std::string &Target, BSTR Url, bool Replace);
     HRESULT Refresh(DWORD Option, VARIANT *In, VARIANT *Out, bool AskHost);
     void TranslateHostUrl(std::wstring &Url);
+    HRESULT OpenWindow(BSTR Url, BSTR Name, BSTR Features, bool Replace, IHTMLWindow2 **Result);
+    void HoldForWindow();
+    void ReleaseWindowHold();
     bool IsMainLocation(const std::string &Target);
     bool TravelLogEntries(DWORD &Entries);
     const std::string &CurrentUrl() const { return m_Url; }
@@ -1761,6 +1769,8 @@ private:
     bool m_UIActive = false;
     bool m_Pending = false;
     bool m_Started = false;
+    bool m_HasPopup = false;
+    bool m_WindowHold = false;
     bool m_Written = false;
     bool m_EmptyLoad = false;
     bool m_StreamLoad = false;
