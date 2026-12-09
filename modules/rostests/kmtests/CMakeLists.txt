@@ -6,6 +6,7 @@ include_directories(
 #
 # subdirectories containing special-purpose drivers
 #
+add_subdirectory(directx)
 add_subdirectory(example)
 add_subdirectory(fltmgr)
 add_subdirectory(hidparse)
@@ -184,6 +185,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_wmi/WmiEventKM.c
     ntos_ex/ExAuxKlibFirmwareTable.c
     ntos_ex/ExExtras.c
+    ntos_ex/ExWorkerOnDemand.c
     ntos_ex/ExCallback.c
     ntos_ex/ExCallbackExtra.c
     ntos_ex/ExDoubleList.c
@@ -282,6 +284,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoI8042Sync.c
     ntos_io/IoErrorLogEntry.c
     ntos_io/IoPciBusFdo.c
+    ntos_io/IoPciOrphanPdo.c
     ntos_io/IoPciD3Cold.c
     ntos_io/IoPciDeviceReset.c
     ntos_io/IoPciExpressInterfaces.c
@@ -422,6 +425,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ob/ObTypes.cpp
     ntos_ob/ObWait.c
     smclib/SmcLib.c
+    storage/StorAhciPortStart.c
     ntos_po/PoDisplayState.c
     ntos_po/PoExtras.c
     ntos_po/PoPepVersions.c
@@ -767,6 +771,8 @@ list(APPEND KMTEST_SOURCE
     ntos_ps/PsTerminateWait_user.c
     ntos_cc/CcSetFileSizes_user.c
     ntos_io/IoAddDeviceUnload_user.c
+    ntos_io/IoStartStateOrder_user.c
+    directx/DxgkAsyncStart_user.c
     ntos_ke/KeWaitTerminate_user.c
     ntos_io/IoFilterRequirements_user.c
     ntos_io/IoRemoveChild_user.c
@@ -786,6 +792,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoInterfaceOrder_user.c
     ntos_etw/EtwWriteIrql_user.c
     ntos_io/IoMessageRestart_user.c
+    ntos_io/IoPciOrphanPdo_user.c
     ntos_io/IoRemovalPolicy_user.c
     ntos_io/IoRemoveChildren_user.c
     ntos_io/IoReadWrite_user.c
@@ -845,6 +852,10 @@ configure_file(ntos_po/kmtest_pofx.inf kmtest_pofx.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_pofx.inf")
 configure_file(ntos_io/kmtest_addfail.inf kmtest_addfail.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_addfail.inf")
+configure_file(ntos_io/kmtest_startstate.inf kmtest_startstate.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_startstate.inf")
+configure_file(directx/kmtest_dxgkasyncstart.inf kmtest_dxgkasyncstart.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_dxgkasyncstart.inf")
 configure_file(ntos_io/kmtest_filterreq.inf kmtest_filterreq.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_filterreq.inf")
 configure_file(ntos_io/kmtest_remchild.inf kmtest_remchild.inf COPYONLY)
@@ -870,9 +881,13 @@ add_dependencies(kmtest_drivers
     fltmgrvolinfo_drv
     fltmgr_create
     fltmgrreg_drv
+    ntfscase_drv
     ntfstxfrecovery_drv
     hidp_drv
     ioadddeviceunload_drv
+    iostartstate_drv
+    dxgkasyncstart_mp
+    dxgkasyncstart_filter
     iofilterrequirements_drv
     iocreatefile_drv
     iodeviceobject_drv
