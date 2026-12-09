@@ -6980,6 +6980,11 @@
             Object.setPrototypeOf(state.selectionObject, ctor.prototype);
         return state.selectionObject;
     };
+    /* a document made by DOMParser for an XML type answers the display name of its MIME type and has no
+     * anchors (DocumentXmlMime, as on Windows 11) */
+    const xmlMime = new WeakMap();
+    let noAnchors = null;
+    const emptyAnchors = () => noAnchors || (noAnchors = g.document.implementation.createHTMLDocument("").anchors);
     const compat = {
         "IHTMLElement.innerText": value(function () { return shownText(this); }, function (v) { this.textContent = v; }),
         "IHTMLElement.id": attribute("id"),
@@ -7222,7 +7227,7 @@
         "IHTMLDocument2.applets": value(function () { return elements(this.querySelectorAll("applet,object")); }),
         "IHTMLDocument2.links": value(function () { return elements(this.querySelectorAll("a[href],area[href]")); }),
         "IHTMLDocument2.forms": value(function () { return elements(this.querySelectorAll("form")); }),
-        "IHTMLDocument2.anchors": value(function () { return elements(this.querySelectorAll("a[name], a[id]")); }),
+        "IHTMLDocument2.anchors": value(function () { return xmlMime.has(this) ? emptyAnchors() : elements(this.querySelectorAll("a[name], a[id]")); }),
         "IHTMLDocument2.scripts": value(function () { return elements(this.querySelectorAll("script")); }),
         "IHTMLDocument2.embeds": value(function () { return elements(this.querySelectorAll("embed")); }),
         "IHTMLDocument2.plugins": value(function () { return elements(this.querySelectorAll("embed")); }),
@@ -7254,7 +7259,7 @@
         "IHTMLDocument2.expando":value(function () { return docState(this).expando; }, function (v) { docState(this).expando = !!v; }),
         "IHTMLDocument2.charset": value(function () { return docState(this).charset; }, function (v) { docState(this).charset = String(v); }),
         "IHTMLDocument2.defaultCharset": value(function () { return docState(this).defaultCharset; }, function (v) { docState(this).defaultCharset = String(v); }),
-        "IHTMLDocument2.mimeType": value(() => String(loadInfo.mimeName || "")),
+        "IHTMLDocument2.mimeType": value(function () { return String(xmlMime.get(this) || loadInfo.mimeName || ""); }),
         "IHTMLDocument2.fileSize": value(fileSize),
         "IHTMLDocument2.fileCreatedDate": value(fileCreatedDate),
         "IHTMLDocument2.fileModifiedDate": value(fileModifiedDate),
@@ -8303,10 +8308,16 @@
         const parse = desc.value;
         const wrapped = ({ parseFromString(text, type, ...rest) {
             const doc = parse.call(this, text, type, ...rest);
-            if (doc && typeof doc === "object" && String(type).toLowerCase() !== "text/html") {
-                const name = documentMode(g.document) < 11 ? "Document" : "XMLDocument";
-                Object.defineProperty(doc, "toString", { configurable: true, writable: true, value: function toString() { return "[object " + name + "]"; } });
-                Object.defineProperty(doc, Symbol.toStringTag, { configurable: true, value: name });
+            if (doc && typeof doc === "object") {
+                const mime = String(type).toLowerCase();
+
+                if (mime !== "text/html") {
+                    const name = documentMode(g.document) < 11 ? "Document" : "XMLDocument";
+
+                    xmlMime.set(doc, mime === "application/xhtml+xml" ? "XHTML Document" : mime === "image/svg+xml" ? "SVG Document" : "XML Document");
+                    Object.defineProperty(doc, "toString", { configurable: true, writable: true, value: function toString() { return "[object " + name + "]"; } });
+                    Object.defineProperty(doc, Symbol.toStringTag, { configurable: true, value: name });
+                }
             }
             return doc;
         } }).parseFromString;
