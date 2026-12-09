@@ -25,7 +25,9 @@ extern void func_DocumentStreamRead(void);
 extern void func_DocumentUnloaded(void);
 extern void func_DocumentElements(void);
 extern void func_DocumentExternal(void);
+extern void func_DocumentFactoryNavigate(void);
 extern void func_DocumentHandlers(void);
+extern void func_DocumentIndirectEval(void);
 extern void func_DocumentImageLoad(void);
 extern void func_DocumentLoad(void);
 extern void func_DocumentMembers(void);
@@ -69,7 +71,9 @@ const struct test winetest_testlist[] =
     { "DocumentUnloaded", func_DocumentUnloaded },
     { "DocumentElements", func_DocumentElements },
     { "DocumentExternal", func_DocumentExternal },
+    { "DocumentFactoryNavigate", func_DocumentFactoryNavigate },
     { "DocumentHandlers", func_DocumentHandlers },
+    { "DocumentIndirectEval", func_DocumentIndirectEval },
     { "DocumentImageLoad", func_DocumentImageLoad },
     { "DocumentLoad", func_DocumentLoad },
     { "DocumentMembers", func_DocumentMembers },
