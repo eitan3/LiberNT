@@ -231,6 +231,10 @@ typedef struct
 } TAG_SINK;
 
 static WCHAR g_Order[32];
+/* what the page's beforeunload event says about its target */
+static IHTMLWindow2 *g_PageWindow;
+static HRESULT g_TargetStatus = E_PENDING;
+static BOOL g_TargetIsWindow;
 
 static HRESULT WINAPI SinkQI(IDispatch *iface, REFIID Iid, VOID **Object)
 {
@@ -259,6 +263,32 @@ static HRESULT WINAPI SinkInvoke(IDispatch *iface, DISPID Id, REFIID Iid, LCID L
     {
         g_Order[Length] = Sink->Tag;
         g_Order[Length + 1] = 0;
+    }
+    /* events.c onbeforeunload: the event the sink gets answers IDOMEvent::get_target with the window */
+    if (Sink->Tag == L'B')
+    {
+        UINT Index;
+
+        for (Index = 0; Params && Index < Params->cArgs && g_TargetStatus != S_OK; Index++)
+        {
+            IDOMEvent *Event = NULL;
+            IEventTarget *Target = NULL;
+            IHTMLWindow2 *Window = NULL;
+
+            if (V_VT(&Params->rgvarg[Index]) != VT_DISPATCH ||
+                FAILED(IDispatch_QueryInterface(V_DISPATCH(&Params->rgvarg[Index]), &IID_IDOMEvent, (VOID **)&Event)))
+                continue;
+            g_TargetStatus = IDOMEvent_get_target(Event, &Target);
+            if (Target)
+            {
+                g_TargetIsWindow = SUCCEEDED(IEventTarget_QueryInterface(Target, &IID_IHTMLWindow2, (VOID **)&Window)) &&
+                                   Window == g_PageWindow;
+                if (Window)
+                    IHTMLWindow2_Release(Window);
+                IEventTarget_Release(Target);
+            }
+            IDOMEvent_Release(Event);
+        }
     }
     return S_OK;
 }
@@ -330,6 +360,9 @@ static VOID TestUnloadOrder(BOOL Moniker)
     Watch(Window, &g_Sinks[0]);
     Watch(Child, &g_Sinks[3]);
     g_Order[0] = 0;
+    g_PageWindow = Window;
+    g_TargetStatus = E_PENDING;
+    g_TargetIsWindow = FALSE;
 
     if (!Moniker)
     {
@@ -368,6 +401,10 @@ static VOID TestUnloadOrder(BOOL Moniker)
      * a load by the host just replaces the page: pagehide and unload of the page, then of the frame
      * (Windows 11 answers the same) */
     ok(!wcscmp(g_Order, Moniker ? L"PUpu" : L"BbPUpu"), "%s: unload events fired in the order \"%ls\"\n", How, g_Order);
+    if (!Moniker)
+        ok(g_TargetStatus == S_OK && g_TargetIsWindow,
+           "the target of the page's beforeunload event is the page's window: get_target %08lx, is the window %d\n",
+           g_TargetStatus, g_TargetIsWindow);
 
 Done:
     if (ChildDocument)
