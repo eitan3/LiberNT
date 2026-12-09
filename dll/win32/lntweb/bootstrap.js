@@ -2933,6 +2933,7 @@
             if (mode < 9)
                 installLegacyToString(document);
             installParsedDocToString();
+            installInputValue();
             const curDesc = htmlProto && Object.getOwnPropertyDescriptor(htmlProto, "currentStyle");
             if (curProto && curDesc && curDesc.get && !curDesc.get.__lntStyleView)
                 Object.defineProperty(htmlProto, "currentStyle", { configurable: true, enumerable: curDesc.enumerable, set: curDesc.set,
