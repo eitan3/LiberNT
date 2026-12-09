@@ -436,6 +436,7 @@ struct NavigateRequest
 #define WM_LNTWEB_FRAME (WM_APP + 0x118)
 #define WM_LNTWEB_MODAL (WM_APP + 0x119)
 #define WM_LNTWEB_CLOSE (WM_APP + 0x11A)
+#define WM_LNTWEB_WAKE (WM_APP + 0x11B)
 
 extern HINSTANCE Module;
 
