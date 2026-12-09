@@ -1734,7 +1734,7 @@
             const name = resolve(script.getAttribute("src"));
             if (!name || !/^https?:/i.test(name))
                 return false;
-            const id = ++xhrSends;
+            const id = ++xhrSends, blocking = script.isConnected;
             const finish = result => {
                 if (scriptEventPending.has(script)) {
                     addTimer(() => finish(result), 0, [], false);
@@ -1751,7 +1751,7 @@
                 } else {
                     N.report("script not loaded: " + name);
                 }
-                if (!--scriptLoadsPending && afterScriptLoads) {
+                if (blocking && !--scriptLoadsPending && afterScriptLoads) {
                     const fn = afterScriptLoads;
                     afterScriptLoads = null;
                     fn();
@@ -1759,11 +1759,13 @@
             };
             xhrPending.set(id, finish);
             loadingScripts.add(script);
-            scriptLoadsPending++;
+            if (blocking)
+                scriptLoadsPending++;
             if (N.request("GET", name, "", null, id, true) !== true) {
                 xhrPending.delete(id);
                 loadingScripts.delete(script);
-                scriptLoadsPending--;
+                if (blocking)
+                    scriptLoadsPending--;
                 return false;
             }
             scriptState(script, "loading");

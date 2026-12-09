@@ -14,7 +14,7 @@ TEST es5_11 oks=1774 fails=46
 TEST render_5 oks=12 fails=0
 TEST render_9 oks=12 fails=0
 TEST render_11 oks=12 fails=0
-TEST async_9 oks=0 fails=1
+TEST async_9 oks=9 fails=0
 TEST pin_forin_proxy oks=4 fails=0
 FAIL dm_0_q	/index.html?0:builtin_obj: window instance of Object
 FAIL dm_0_q	/index.html?0:builtin_obj: document instance of Object
@@ -914,4 +914,3 @@ FAIL es5_11	/index.html:builtin_func: f.call(o, "test", 1) = true
 FAIL es5_11	/index.html:builtin_func: f = hasFeature() { return true; }
 FAIL es5_11	/index.html:script_global: created doc.implementation is not an instance of Object
 FAIL es5_11	/index.html:script_global: created doc.implementation is not an instance of DOMImplementation
-FAIL async_9	run_tests did not finish; pending streams detached_script,attached_script1,attached_script2
