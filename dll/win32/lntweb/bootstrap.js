@@ -891,7 +891,14 @@
                 get: (t, k, r) => { const v = item(k); return v !== null ? v : Reflect.get(t, k, r); },
                 set: (t, k, v, r) => { if (typeof k !== "string" || k in t) return Reflect.set(t, k, v, r); api.setItem(k, v); return true; },
                 has: (t, k) => k in t || item(k) !== null,
-                deleteProperty: (t, k) => { if (typeof k !== "string" || k in t) return Reflect.deleteProperty(t, k); api.removeItem(k); return true; },
+                deleteProperty: (t, k) => {
+                    if (typeof k !== "string" || k in t)
+                        return Reflect.deleteProperty(t, k);
+                    if (g.document && documentMode(g.document) < 8)
+                        throw scriptError(g.TypeError, 0x1bd);
+                    api.removeItem(k);
+                    return true;
+                },
                 getOwnPropertyDescriptor: (t, k) => {
                     const own = Reflect.getOwnPropertyDescriptor(t, k), v = own ? null : item(k);
                     return own || (v !== null ? { value: v, writable: true, enumerable: true, configurable: true } : undefined);
