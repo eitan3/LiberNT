@@ -5,11 +5,11 @@ TEST dm_0_q oks=2777 fails=79
 TEST dm_5_5 oks=2777 fails=79
 TEST dm_5_6 oks=2777 fails=79
 TEST dm_7_7 oks=2777 fails=79
-TEST dm_8_8 oks=3975 fails=116
-TEST dm_9_9 oks=5690 fails=558
-TEST dm_10_10_abc oks=5857 fails=607
-TEST dm_11_11 oks=6123 fails=634
-TEST dm_11_edge_123 oks=6123 fails=634
+TEST dm_8_8 oks=3981 fails=110
+TEST dm_9_9 oks=5691 fails=557
+TEST dm_10_10_abc oks=5858 fails=606
+TEST dm_11_11 oks=6128 fails=629
+TEST dm_11_edge_123 oks=6128 fails=629
 TEST es5_11 oks=1160 fails=59
 TEST render_5 oks=0 fails=1
 TEST render_9 oks=0 fails=1
@@ -408,13 +408,7 @@ FAIL dm_8_8	/index.html?8:element attribute storage: div.tabIndex put(3) attribu
 FAIL dm_8_8	/index.html?8:element attribute storage: div.tabIndex put(3) removeAttribute returned false
 FAIL dm_8_8	/index.html?8:element attribute storage: div.onclick put(a()) attribute = null expected a()
 FAIL dm_8_8	/index.html?8:element attribute storage: div.onclick put(a()) removeAttribute returned false
-FAIL dm_8_8	/index.html?8:element attribute storage: td.width put(10) attribute = null expected 10
-FAIL dm_8_8	/index.html?8:element attribute storage: td.width put(10%) attribute = null expected 10%
-FAIL dm_8_8	/index.html?8:element attribute storage: td.abbr put(ab) attribute = null expected ab
-FAIL dm_8_8	/index.html?8:element attribute storage: font.size put(+1) attribute = null expected +1
-FAIL dm_8_8	/index.html?8:element attribute storage: font.face put(Arial) attribute = null expected Arial
 FAIL dm_8_8	/index.html?8:element attribute storage: div.setAttribute(tabIndex, x) property = -1
-FAIL dm_8_8	/index.html?8:element attribute storage: td.setAttribute(colSpan, x) property = undefined
 FAIL dm_8_8	/index.html?8:element attribute storage: onclick after removeAttribute = function() {}
 FAIL dm_8_8	/index.html?8:IE8 attribute collection: td attributes.length = 0
 FAIL dm_8_8	/index.html?8:IE8 attribute collection: td getAttributeNode(rowspan) != attributes[0]
@@ -548,7 +542,6 @@ FAIL dm_9_9	/index.html?9:prototypes: Area element's toString on Anchor element 
 FAIL dm_9_9	/index.html?9:element attribute storage: div.accessKey put(K) attribute = null expected K
 FAIL dm_9_9	/index.html?9:element attribute storage: div.tabIndex put(3) attribute = null expected 3
 FAIL dm_9_9	/index.html?9:element attribute storage: div.setAttribute(tabIndex, x) property = -1
-FAIL dm_9_9	/index.html?9:element attribute storage: td.setAttribute(colSpan, x) property = undefined
 FAIL dm_9_9	/index.html?9:prototype props: Attr.prototype's constructor not original constructor
 FAIL dm_9_9	/index.html?9:prototype props: cloneNode is a prop of Attr.prototype
 FAIL dm_9_9	/index.html?9:prototype props: isDefaultNamespace is a prop of Attr.prototype
@@ -1102,7 +1095,6 @@ FAIL dm_10_10_abc	/index.html?10:prototypes: Area element's toString on Anchor e
 FAIL dm_10_10_abc	/index.html?10:element attribute storage: div.accessKey put(K) attribute = null expected K
 FAIL dm_10_10_abc	/index.html?10:element attribute storage: div.tabIndex put(3) attribute = null expected 3
 FAIL dm_10_10_abc	/index.html?10:element attribute storage: div.setAttribute(tabIndex, x) property = -1
-FAIL dm_10_10_abc	/index.html?10:element attribute storage: td.setAttribute(colSpan, x) property = undefined
 FAIL dm_10_10_abc	/index.html?10:prototype props: Attr.prototype's constructor not original constructor
 FAIL dm_10_10_abc	/index.html?10:prototype props: cloneNode is a prop of Attr.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: isDefaultNamespace is a prop of Attr.prototype
@@ -1719,11 +1711,7 @@ FAIL dm_11_11	/index.html?11:prototypes: unexpected fragment prototype prototype
 FAIL dm_11_11	/index.html?11:prototypes: Area element's toString on Anchor element didn't fail
 FAIL dm_11_11	/index.html?11:element attribute storage: div.accessKey put(K) attribute = null expected K
 FAIL dm_11_11	/index.html?11:element attribute storage: div.tabIndex put(3) attribute = null expected 3
-FAIL dm_11_11	/index.html?11:element attribute storage: label.htmlFor put(f) attribute = null expected f
 FAIL dm_11_11	/index.html?11:element attribute storage: div.setAttribute(tabIndex, x) property = -1
-FAIL dm_11_11	/index.html?11:element attribute storage: td.setAttribute(colSpan, x) property = undefined
-FAIL dm_11_11	/index.html?11:element attribute storage: htmlFor after setAttribute(htmlFor) = undefined
-FAIL dm_11_11	/index.html?11:element attribute storage: htmlFor after setAttribute(for) = undefined
 FAIL dm_11_11	/index.html?11:prototype props: Attr.prototype's constructor not original constructor
 FAIL dm_11_11	/index.html?11:prototype props: cloneNode is a prop of Attr.prototype
 FAIL dm_11_11	/index.html?11:prototype props: isDefaultNamespace is a prop of Attr.prototype
@@ -2074,7 +2062,6 @@ FAIL dm_11_11	/index.html?11:prototype props: vrml not a prop of HTMLInputElemen
 FAIL dm_11_11	/index.html?11:prototype props: vspace not a prop of HTMLInputElement.prototype
 FAIL dm_11_11	/index.html?11:prototype props: width not a prop of HTMLInputElement.prototype
 FAIL dm_11_11	/index.html?11:prototype props: willValidate not a prop of HTMLInputElement.prototype
-FAIL dm_11_11	/index.html?11:prototype props: htmlFor not a prop of HTMLLabelElement.prototype
 FAIL dm_11_11	/index.html?11:prototype props: __lntLinkLoad is a prop of HTMLLinkElement.prototype
 FAIL dm_11_11	/index.html?11:prototype props: disabled is a prop of HTMLLinkElement.prototype
 FAIL dm_11_11	/index.html?11:prototype props: setAttribute is a prop of HTMLLinkElement.prototype
@@ -2353,11 +2340,7 @@ FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected fragment prototype pro
 FAIL dm_11_edge_123	/index.html?11:prototypes: Area element's toString on Anchor element didn't fail
 FAIL dm_11_edge_123	/index.html?11:element attribute storage: div.accessKey put(K) attribute = null expected K
 FAIL dm_11_edge_123	/index.html?11:element attribute storage: div.tabIndex put(3) attribute = null expected 3
-FAIL dm_11_edge_123	/index.html?11:element attribute storage: label.htmlFor put(f) attribute = null expected f
 FAIL dm_11_edge_123	/index.html?11:element attribute storage: div.setAttribute(tabIndex, x) property = -1
-FAIL dm_11_edge_123	/index.html?11:element attribute storage: td.setAttribute(colSpan, x) property = undefined
-FAIL dm_11_edge_123	/index.html?11:element attribute storage: htmlFor after setAttribute(htmlFor) = undefined
-FAIL dm_11_edge_123	/index.html?11:element attribute storage: htmlFor after setAttribute(for) = undefined
 FAIL dm_11_edge_123	/index.html?11:prototype props: Attr.prototype's constructor not original constructor
 FAIL dm_11_edge_123	/index.html?11:prototype props: cloneNode is a prop of Attr.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: isDefaultNamespace is a prop of Attr.prototype
@@ -2708,7 +2691,6 @@ FAIL dm_11_edge_123	/index.html?11:prototype props: vrml not a prop of HTMLInput
 FAIL dm_11_edge_123	/index.html?11:prototype props: vspace not a prop of HTMLInputElement.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: width not a prop of HTMLInputElement.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: willValidate not a prop of HTMLInputElement.prototype
-FAIL dm_11_edge_123	/index.html?11:prototype props: htmlFor not a prop of HTMLLabelElement.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: __lntLinkLoad is a prop of HTMLLinkElement.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: disabled is a prop of HTMLLinkElement.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: setAttribute is a prop of HTMLLinkElement.prototype
