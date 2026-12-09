@@ -36,6 +36,11 @@ list(APPEND SOURCE
     container.cpp
     control.cpp
     document.cpp
+    window.cpp
+    location.cpp
+    oleobj.cpp
+    events.cpp
+    navigation.cpp
     markup.cpp
     plugin.cpp
     scripthost.cpp
