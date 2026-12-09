@@ -691,6 +691,15 @@ NativeJScriptFunctions(JSContext *Context, JSValueConst, int Count, JSValueConst
 }
 
 static JSValue
+NativeTypeofUnknown(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    if (Count < 1)
+        return JS_UNDEFINED;
+    JS_SetTypeofUnknown(Context, Arguments[0]);
+    return JS_DupValue(Context, Arguments[0]);
+}
+
+static JSValue
 NativeDeleteHook(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
     if (Count >= 2)
@@ -1340,7 +1349,7 @@ Script::Install()
         { "navigate", NativeNavigate, 4 }, { "request", NativeRequest, 4 }, { "storage", NativeStorage, 5 },    { "fetch", NativeFetch, 1 }, { "stylesheet", NativeStylesheet, 2 },
         { "evalScript", NativeEvalScript, 2 }, { "external", NativeExternal, 1 },  { "state", NativeState, 1 },
         { "discarded", NativeDiscarded, 0 }, { "hostMethod", NativeHostMethod, 1 }, { "deleteHook", NativeDeleteHook, 2 }, { "legacyScript", NativeLegacyScript, 1 },
-        { "jscriptFunctions", NativeJScriptFunctions, 1 },
+        { "jscriptFunctions", NativeJScriptFunctions, 1 }, { "typeofUnknown", NativeTypeofUnknown, 1 },
         { "scroll", NativeScroll, 2 },
         { "measure", NativeMeasure, 0 },   { "box", NativeBox, 1 },            { "boxes", NativeBoxes, 0 },
         { "clipboard", NativeClipboard, 2 },

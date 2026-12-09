@@ -2778,7 +2778,13 @@
                         if (Object.prototype.hasOwnProperty.call(proto, name))
                             continue;
                         Object.defineProperty(proto, name, { configurable: true, enumerable: true,
-                            get() { return String(this.localName).toLowerCase() === "option" ? "" : this.getAttribute(name) ?? ""; },
+                            get() {
+                                if (String(this.localName).toLowerCase() !== "option")
+                                    return this.getAttribute(name) ?? "";
+                                if (mode < 9)
+                                    throw N.typeofUnknown(scriptError(g.TypeError, 0x1ae));
+                                return "";
+                            },
                             set(v) { this.setAttribute(name, String(v)); } });
                     }
                 };

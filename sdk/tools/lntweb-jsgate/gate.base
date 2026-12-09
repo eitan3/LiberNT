@@ -1,11 +1,11 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
 TEST events oks=140 fails=0
-TEST dm_0_q oks=2822 fails=43
-TEST dm_5_5 oks=2822 fails=43
-TEST dm_5_6 oks=2822 fails=43
-TEST dm_7_7 oks=2822 fails=43
-TEST dm_8_8 oks=4173 fails=43
+TEST dm_0_q oks=2825 fails=39
+TEST dm_5_5 oks=2825 fails=39
+TEST dm_5_6 oks=2825 fails=39
+TEST dm_7_7 oks=2825 fails=39
+TEST dm_8_8 oks=4176 fails=39
 TEST dm_9_9 oks=6180 fails=139
 TEST dm_10_10_abc oks=6396 fails=140
 TEST dm_11_11 oks=6647 fails=174
@@ -55,10 +55,6 @@ FAIL dm_0_q	/index.html?0:__defineGetter__: x.__defineGetter__ =
 FAIL dm_0_q	/index.html?0:__defineGetter__: Object.__defineGetter__ = 
 FAIL dm_0_q	/index.html?0:__defineSetter__: x.__defineSetter__ = 
 FAIL dm_0_q	/index.html?0:__defineSetter__: Object.__defineSetter__ = 
-FAIL dm_0_q	/index.html?0:databinding props: typeof option.dataFld = string
-FAIL dm_0_q	/index.html?0:databinding props: typeof option.dataFormatAs = string
-FAIL dm_0_q	/index.html?0:databinding props: typeof option.dataSrc = string
-FAIL dm_0_q	/index.html?0:databinding props: option.dataFld exception undefined
 FAIL dm_5_5	/index.html?5:builtin_obj: window instance of Object
 FAIL dm_5_5	/index.html?5:builtin_obj: document instance of Object
 FAIL dm_5_5	/index.html?5:builtin_obj: f.apply instance of Function
@@ -98,10 +94,6 @@ FAIL dm_5_5	/index.html?5:__defineGetter__: x.__defineGetter__ =
 FAIL dm_5_5	/index.html?5:__defineGetter__: Object.__defineGetter__ = 
 FAIL dm_5_5	/index.html?5:__defineSetter__: x.__defineSetter__ = 
 FAIL dm_5_5	/index.html?5:__defineSetter__: Object.__defineSetter__ = 
-FAIL dm_5_5	/index.html?5:databinding props: typeof option.dataFld = string
-FAIL dm_5_5	/index.html?5:databinding props: typeof option.dataFormatAs = string
-FAIL dm_5_5	/index.html?5:databinding props: typeof option.dataSrc = string
-FAIL dm_5_5	/index.html?5:databinding props: option.dataFld exception undefined
 FAIL dm_5_6	/index.html?5:builtin_obj: window instance of Object
 FAIL dm_5_6	/index.html?5:builtin_obj: document instance of Object
 FAIL dm_5_6	/index.html?5:builtin_obj: f.apply instance of Function
@@ -141,10 +133,6 @@ FAIL dm_5_6	/index.html?5:__defineGetter__: x.__defineGetter__ =
 FAIL dm_5_6	/index.html?5:__defineGetter__: Object.__defineGetter__ = 
 FAIL dm_5_6	/index.html?5:__defineSetter__: x.__defineSetter__ = 
 FAIL dm_5_6	/index.html?5:__defineSetter__: Object.__defineSetter__ = 
-FAIL dm_5_6	/index.html?5:databinding props: typeof option.dataFld = string
-FAIL dm_5_6	/index.html?5:databinding props: typeof option.dataFormatAs = string
-FAIL dm_5_6	/index.html?5:databinding props: typeof option.dataSrc = string
-FAIL dm_5_6	/index.html?5:databinding props: option.dataFld exception undefined
 FAIL dm_7_7	/index.html?7:builtin_obj: window instance of Object
 FAIL dm_7_7	/index.html?7:builtin_obj: document instance of Object
 FAIL dm_7_7	/index.html?7:builtin_obj: f.apply instance of Function
@@ -184,10 +172,6 @@ FAIL dm_7_7	/index.html?7:__defineGetter__: x.__defineGetter__ =
 FAIL dm_7_7	/index.html?7:__defineGetter__: Object.__defineGetter__ = 
 FAIL dm_7_7	/index.html?7:__defineSetter__: x.__defineSetter__ = 
 FAIL dm_7_7	/index.html?7:__defineSetter__: Object.__defineSetter__ = 
-FAIL dm_7_7	/index.html?7:databinding props: typeof option.dataFld = string
-FAIL dm_7_7	/index.html?7:databinding props: typeof option.dataFormatAs = string
-FAIL dm_7_7	/index.html?7:databinding props: typeof option.dataSrc = string
-FAIL dm_7_7	/index.html?7:databinding props: option.dataFld exception undefined
 FAIL dm_8_8	/index.html?8:builtin_obj: window instance of Object
 FAIL dm_8_8	/index.html?8:builtin_obj: document instance of Object
 FAIL dm_8_8	/index.html?8:builtin_obj: f.apply instance of Function
@@ -227,10 +211,6 @@ FAIL dm_8_8	/index.html?8:__defineGetter__: x.__defineGetter__ =
 FAIL dm_8_8	/index.html?8:__defineGetter__: Object.__defineGetter__ = 
 FAIL dm_8_8	/index.html?8:__defineSetter__: x.__defineSetter__ = 
 FAIL dm_8_8	/index.html?8:__defineSetter__: Object.__defineSetter__ = 
-FAIL dm_8_8	/index.html?8:databinding props: typeof option.dataFld = string
-FAIL dm_8_8	/index.html?8:databinding props: typeof option.dataFormatAs = string
-FAIL dm_8_8	/index.html?8:databinding props: typeof option.dataSrc = string
-FAIL dm_8_8	/index.html?8:databinding props: option.dataFld exception undefined
 FAIL dm_9_9	/index.html?9:builtin_toString: currentStyle toString returned [object Object]
 FAIL dm_9_9	/index.html?9:builtin_toString: currentStyle Object.toString returned [object Object]
 FAIL dm_9_9	/index.html?9:builtin_toString: elements toString returned [object NodeList]
