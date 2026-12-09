@@ -38,6 +38,7 @@ extern void func_DocumentTimers(void);
 extern void func_DocumentWindowExtras(void);
 extern void func_DocumentWrite(void);
 extern void func_HTMLAttributeCollection(void);
+extern void func_HTMLTableElement(void);
 extern void func_HTMLDocumentControlHost(void);
 extern void func_HTMLDocumentDom(void);
 extern void func_HTMLDocumentEmbed(void);
@@ -86,6 +87,7 @@ const struct test winetest_testlist[] =
     { "DocumentWindowExtras", func_DocumentWindowExtras },
     { "DocumentWrite", func_DocumentWrite },
     { "HTMLAttributeCollection", func_HTMLAttributeCollection },
+    { "HTMLTableElement", func_HTMLTableElement },
     { "HTMLDocumentControlHost", func_HTMLDocumentControlHost },
     { "HTMLDocumentDom", func_HTMLDocumentDom },
     { "HTMLDocumentEmbed", func_HTMLDocumentEmbed },
