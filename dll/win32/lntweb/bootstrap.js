@@ -186,6 +186,8 @@
         [g.TypeError, /^(Cannot convert undefined or null to object|cannot convert to object|null or undefined are forbidden|not an object|(Map|Set|WeakMap|WeakSet) object expected|Property description must be an object)$/, 0x138f],
         [g.TypeError, /^property is not configurable$/, 0x13d6],
         [g.TypeError, /^Invalid property descriptor\. Cannot both specify accessors and a value or writable attribute$/, 0x1bd],
+        [g.SyntaxError, /^Bad escaped character in JSON /, 0x3f6],
+        [g.TypeError, /^invalid property access$/, 0x1bd],
         [g.RangeError, /^invalid array length$/, 0x13a5],
         [g.SyntaxError, /^nothing to repeat$/, 0x139a],
     ];

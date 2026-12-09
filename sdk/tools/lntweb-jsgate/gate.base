@@ -10,7 +10,7 @@ TEST dm_9_9 oks=5682 fails=560
 TEST dm_10_10_abc oks=5849 fails=609
 TEST dm_11_11 oks=6117 fails=634
 TEST dm_11_edge_123 oks=6117 fails=634
-TEST es5_11 oks=1146 fails=73
+TEST es5_11 oks=1154 fails=65
 TEST render_5 oks=0 fails=1
 TEST render_9 oks=0 fails=1
 TEST render_11 oks=0 fails=1
@@ -2929,16 +2929,8 @@ FAIL es5_11	/index.html:property_definitions: desc.get.prototype = undefined
 FAIL es5_11	/index.html:string_split: r.length = 0
 FAIL es5_11	/index.html:string_split: r[0] = undefined
 FAIL es5_11	/index.html:getPrototypeOf: Object.getPrototypeOf(non-JS obj) = [object Object]
-FAIL es5_11	/index.html:bind: f.arguments threw 0
-FAIL es5_11	/index.html:bind: f.caller threw 0
 FAIL es5_11	/index.html:bind: f.toString() = function bound test() {
 FAIL es5_11	/index.html:bind: f.toString() = function bound push() {
-FAIL es5_11	/index.html:JSON.parse escapes: calling JSON.parse with \0 threw 0
-FAIL es5_11	/index.html:JSON.parse escapes: calling JSON.parse with \00 threw 0
-FAIL es5_11	/index.html:JSON.parse escapes: calling JSON.parse with \05 threw 0
-FAIL es5_11	/index.html:JSON.parse escapes: calling JSON.parse with \x20 threw 0
-FAIL es5_11	/index.html:JSON.parse escapes: calling JSON.parse with \i threw 0
-FAIL es5_11	/index.html:JSON.parse escapes: calling JSON.parse with \' threw 0
 FAIL es5_11	/index.html:RegExp: expected exception with /(?<a>b)/ regex
 FAIL es5_11	/index.html:ArrayBuffers & Views: value is not in desc
 FAIL es5_11	/index.html:ArrayBuffers & Views: Got exception ArrayBuffer object expected
