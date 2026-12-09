@@ -787,10 +787,13 @@
             try { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => pageHidden ? "hidden" : "visible" }); } catch (e) {}
         }
         if (!document.implementation) {
-            Object.defineProperty(document, "implementation", { configurable: true, value: {
+            const implementation = {
                 createHTMLDocument(title = "") { return __lntParseHTML("<!doctype html><html><head><title>" + title + "</title></head><body></body></html>").document; },
                 hasFeature() { return true; },
-            } });
+            };
+            if (documentMode(document) < 9)
+                delete implementation.createHTMLDocument;
+            Object.defineProperty(document, "implementation", { configurable: true, value: implementation });
         }
 
         const modeUserAgent = () => {
