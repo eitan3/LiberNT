@@ -15,6 +15,7 @@ list(APPEND SOURCE
     HTMLAttributeCollection.c
     HTMLTableElement.c
     HTMLDocument.c
+    HTMLStyleSheetImports.c
     testlist.c)
 
 add_executable(mshtml_apitest ${SOURCE})
