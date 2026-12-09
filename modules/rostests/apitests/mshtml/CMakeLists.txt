@@ -2,7 +2,9 @@
 list(APPEND SOURCE
     DocumentCaller.c
     DocumentCommands.c
+    DocumentFactoryNavigate.c
     DocumentHandlers.c
+    DocumentIndirectEval.c
     DocumentMembers.c
     DocumentOle.c
     DocumentPersist.c
