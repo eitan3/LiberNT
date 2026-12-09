@@ -1162,7 +1162,6 @@ DwmComposeLoop(HANDLE hStopEvent)
         DwmSettingsUpdateRemote(&Settings);
         if (Settings.Changed)
         {
-            DwmBackdropReloadSettings();
             forceFull = TRUE;
             Settings.Changed = FALSE;
         }

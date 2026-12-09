@@ -737,7 +737,7 @@ void ExpandRepair(RepairSet &Set)
             RECT Part = Set.Parts[Index];
             DwmGpuDamageExpandBlur(&Part, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
                 State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-                State.Scene.Space.SuppressBlurPolicy, Served);
+                Served);
             if (!EqualRect(&Part, &Set.Parts[Index]))
             {
                 Set.Parts[Index] = Set.Parts[--Set.Count];
@@ -753,7 +753,7 @@ void ExpandRepair(RepairSet &Set)
         DwmGpuDamageUnion(&Bounds, &Set.Parts[Index]);
     DwmGpuDamageExpandBlur(&Bounds, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
         State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-        State.Scene.Space.SuppressBlurPolicy, Served);
+        Served);
     Set.Parts[0] = Bounds;
     Set.Count = 1;
 }
@@ -1129,8 +1129,10 @@ BOOL BindOutput()
 {
     Release(State.BackBuffer);
     Release(State.Mirror);
-    return Result(State.SwapChain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&State.BackBuffer), "GetBuffer") &&
-           CreateTexture(State.Canvas, State.Width, State.Height, TRUE);
+    State.Canvas.Reset();
+    if (!Result(State.SwapChain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&State.BackBuffer), "GetBuffer"))
+        return FALSE;
+    return CreateTexture(State.Canvas, State.Width, State.Height, TRUE);
 }
 
 BOOL CreateOutputSwapChain(IDXGIAdapter1 *Adapter, HWND Window, LONG Width, LONG Height, IDXGISwapChain1 **SwapChain)
@@ -2462,9 +2464,7 @@ DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
         State.Scene.Valid = FALSE;
         return;
     }
-    BOOL SuppressBlur = State.Software && !DwmBackdropForceSoftwareBlur();
-    DWM_GPU_SCENE_SPACE Space = {OriginX, OriginY, State.Width, State.Height,
-                                 SuppressBlur ? 0 : BlurRadius, *ShadowMargins, SuppressBlur};
+    DWM_GPU_SCENE_SPACE Space = {OriginX, OriginY, State.Width, State.Height, BlurRadius, *ShadowMargins};
     DwmGpuCacheScene(&State.Scene, Windows, Count, BlurRects, BlurRectCount, &Space, RefreshBackdrop, State.LowerUnchanged);
     State.SceneCurrent = TRUE;
     PruneClientSources(Windows, Count);
@@ -2693,7 +2693,7 @@ PinCachedCaptures(void)
 
         ULONG Radius = 0;
         if (Kind == DWM_GPU_CAPTURE_NONE ||
-            !DwmBackdropNeedsLowerSceneCapture(Window, State.Software, State.Scene.Space.BlurRadius, &Radius) ||
+            !DwmBackdropPlanNeedsLowerSceneCapture(Window, State.Scene.Space.BlurRadius, &Radius) ||
             !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Geometry))
             continue;
         if (Explicit && !(Window->BlurFlags & DWM_BLUR_REGION_ENTIRE_WINDOW))
@@ -3362,7 +3362,7 @@ DwmD3dVisualDrawBackdrop(const FLOAT WorldMatrix[16],
     BlurTarget *Blur = NULL;
     RECT Capture = {};
     ULONG Radius = BlurRadius > 0.0f ? min((ULONG)ceilf(BlurRadius), 64u) : 0u;
-    if ((!State.Software || DwmBackdropForceSoftwareBlur()) && State.LayerDepth == 0 && Radius > 0)
+    if (State.LayerDepth == 0 && Radius > 0)
     {
         if (DwmGpuDamageBounds(&Capture, State.Width, State.Height,
                                (LONGLONG)ScissorClip->left - Radius,
@@ -3442,7 +3442,7 @@ DwmD3dVisualEndLayer(const RECT *Bounds,
     FLOAT SourceScaleX = (FLOAT)Width / Layer.Scratch.Width;
     FLOAT SourceScaleY = (FLOAT)Height / Layer.Scratch.Height;
 
-    ULONG Radius = (!State.Software && BlurRadius > 0.0f) ? min((ULONG)ceilf(BlurRadius), 64u) : 0u;
+    ULONG Radius = BlurRadius > 0.0f ? min((ULONG)ceilf(BlurRadius), 64u) : 0u;
     if (Radius > 0)
     {
         BlurTarget *ScratchBlur = &State.Blurs[ARRAYSIZE(State.Blurs) - 1];
@@ -3550,12 +3550,6 @@ DwmGpuInternalIsActive(void)
     return State.Active;
 }
 
-BOOL
-DwmGpuInternalIsSoftware(void)
-{
-    return State.Software;
-}
-
 LONG
 DwmGpuInternalCanvasWidth(void)
 {
@@ -3660,8 +3654,6 @@ DwmD3dBlurRect(const RECT *Rect, ULONG Radius)
 {
     if (!State.Active || Rect == NULL || Radius > 64)
         return FALSE;
-    if (State.Software && !DwmBackdropForceSoftwareBlur())
-        return TRUE;
     if (State.Canvas.View == NULL)
         return TRUE;
     RECT Capture;

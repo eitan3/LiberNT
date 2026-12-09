@@ -2696,6 +2696,7 @@ DxgkpCreateContextCaptured(
     Context->NodeOrdinal    = pCreateContext->NodeOrdinal;
     Context->EngineAffinity = pCreateContext->EngineAffinity;
     Context->SchedulingPriority = 0;
+    Context->AbsoluteSchedulingPriority = 0;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
     Context->InProcessSchedulingPriority = 0;
 #endif
@@ -3073,6 +3074,7 @@ DxgkCreateContextVirtual(
     Context->NodeOrdinal = pCreateContext->NodeOrdinal;
     Context->EngineAffinity = pCreateContext->EngineAffinity;
     Context->SchedulingPriority = 0;
+    Context->AbsoluteSchedulingPriority = 0;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
     Context->InProcessSchedulingPriority = 0;
 #endif
