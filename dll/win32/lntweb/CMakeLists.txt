@@ -23,6 +23,12 @@ add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/delegates.inc
     COMMAND ${LNTWEB_PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genbridges.py --delegates ${CMAKE_CURRENT_BINARY_DIR}/delegates.inc ${LNTWEB_DELEGATE_IDLS} -- ${LNTWEB_DELEGATES}
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/genbridges.py ${LNTWEB_DELEGATE_IDLS})
+file(GLOB LNTWEB_LAYOUT_SOURCES CONFIGURE_DEPENDS ${REACTOS_SOURCE_DIR}/dll/win32/mshtml/*.c)
+file(GLOB LNTWEB_LAYOUT_IDLS CONFIGURE_DEPENDS ${REACTOS_SOURCE_DIR}/dll/win32/mshtml/*.idl)
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ielayout.json
+    COMMAND ${LNTWEB_PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genbridges.py --layout ${CMAKE_CURRENT_BINARY_DIR}/ielayout.json ${LNTWEB_LAYOUT_SOURCES} -- ${LNTWEB_PSDK}/mshtml.idl ${LNTWEB_LAYOUT_IDLS}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/genbridges.py ${LNTWEB_LAYOUT_SOURCES} ${LNTWEB_PSDK}/mshtml.idl ${LNTWEB_LAYOUT_IDLS})
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
 
 list(APPEND SOURCE
@@ -58,5 +64,5 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 target_link_libraries(lntweb litehtml lunasvg plutovg quickjs woff2dec brotlidec zlib gumbo cppstl cpprt uuid)
 add_importlibs(lntweb comctl32 uxtheme urlmon inetcomm wininet hlink oleaut32 ole32 shlwapi user32 gdi32 advapi32 ucrtbase msvcrt kernel32 ntdll)
-set_source_files_properties(lntweb.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap.js;${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/linkedom/linkedom.js")
+set_source_files_properties(lntweb.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap.js;${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/linkedom/linkedom.js;${CMAKE_CURRENT_BINARY_DIR}/ielayout.json")
 add_cd_file(TARGET lntweb DESTINATION reactos/system32 FOR all)

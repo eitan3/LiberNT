@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # PROJECT:     LiberNT HTML document
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Generate the script bridges of the mshtml dual interfaces from mshtml.idl
+# PURPOSE:     Generate the script bridges and the interface layout of the mshtml dual interfaces
 # COPYRIGHT:   Copyright 2026 Eitan Hadar
 
 import re
@@ -222,9 +222,184 @@ def delegates(argv):
     print(len(names), 'delegates')
 
 
+COMPAT_MODES = {'COMPAT_MODE_IE7': 7, 'COMPAT_MODE_IE8': 8, 'COMPAT_MODE_IE9': 9, 'COMPAT_MODE_IE10': 10, 'COMPAT_MODE_IE11': 11}
+IDISPATCH_MEMBERS = {'QueryInterface', 'AddRef', 'Release', 'GetTypeInfoCount', 'GetTypeInfo', 'GetIDsOfNames', 'Invoke'}
+
+
+def block_end(text, start):
+    depth, i = 1, start
+    while depth:
+        if text[i] == '{':
+            depth += 1
+        elif text[i] == '}':
+            depth -= 1
+        i += 1
+    return i
+
+
+class Layout:
+    def __init__(self, sources, idls):
+        self.idl = {}
+        self.dispname = {}
+        for path in idls:
+            for k, v in parse(path).items():
+                self.idl.setdefault(k, v)
+            text = strip_comments(open(path, encoding='latin-1').read())
+            for m in re.finditer(r'\[([^\]]*?id\((\w+)\)[^\]]*)\]\s*HRESULT\s+(\w+)\s*\(', text):
+                self.dispname.setdefault(m.group(2), m.group(3))
+            for m in re.finditer(r'\[([^\]]*?id\((\w+)\)[^\]]*)\]\s*[\w\s\*]+?(\w+)\s*\(', text):
+                self.dispname.setdefault(m.group(2), m.group(3))
+        self.tids, self.objects, self.funcs = {}, {}, {}
+        for path in sources:
+            text = strip_comments(open(path, encoding='latin-1').read())
+            for m in re.finditer(r'tid_t\s+(\w+)\[\]\s*=\s*\{([^}]*)\}', text):
+                self.tids[m.group(1)] = [x.strip()[:-4] for x in m.group(2).split(',') if x.strip().endswith('_tid')]
+            for m in re.finditer(r'dispex_static_data_t\s+(\w+)\s*=\s*\{(.*?)\n\};', text, re.S):
+                body = m.group(2)
+                field = lambda k: (re.search(r'\.' + k + r'\s*=\s*([^,\n]+)', body) or [None, ''])[1].strip()
+                if field('id'):
+                    self.objects[field('id')] = {'proto': field('prototype_id'), 'tids': field('iface_tids'), 'init': field('init_info')}
+            for m in re.finditer(r'\n(?:static\s+)?void\s+(\w*init_dispex_info\w*)\s*\(\s*dispex_data_t\s*\*\s*\w+\s*,\s*compat_mode_t\s+\w+\s*\)\s*\{', text):
+                self.funcs[m.group(1)] = text[m.end():block_end(text, m.end()) - 1]
+
+    def members(self, iface):
+        out = set()
+        while iface in self.idl:
+            out |= {m['name'] for m in self.idl[iface]['methods']}
+            iface = self.idl[iface]['base']
+        return out
+
+    def cond(self, text, mode):
+        val, op = None, None
+        for part in re.split(r'\s*(&&|\|\|)\s*', text.strip()):
+            if part in ('&&', '||'):
+                op = part
+                continue
+            m = re.fullmatch(r'\(?\s*(?:\w+\s*)?mode\s*(>=|<=|<|>|==|!=)\s*(\w+)\s*\)?', part)
+            if not m:
+                return None
+            ref = COMPAT_MODES.get(m.group(2), 0)
+            v = {'>=': mode >= ref, '<=': mode <= ref, '<': mode < ref, '>': mode > ref, '==': mode == ref, '!=': mode != ref}[m.group(1)]
+            val = v if val is None else (val and v if op == '&&' else val or v)
+        return val
+
+    def pick(self, text, mode):
+        text = re.sub(r'\s+', ' ', text.strip()).strip('() ')
+        if '?' not in text:
+            return text
+        cond, rest = text.split('?', 1)
+        a, b = rest.split(':', 1)
+        ok = self.cond(cond, mode)
+        return a.strip() if ok or ok is None else self.pick(b, mode)
+
+    def hidden(self, entries):
+        out = set()
+        for e in entries:
+            parts = [x.strip() for x in e.split(',') if x.strip()]
+            if not parts or not parts[0].startswith('DISPID_') or parts[0] == 'DISPID_UNKNOWN':
+                continue
+            name = self.dispname.get(parts[0])
+            if len(parts) <= 2 and (len(parts) == 1 or parts[1] == 'NULL') and name:
+                out.add(name)
+            if len(parts) >= 3 and parts[1] == 'NULL':
+                renamed = re.search(r'L"(\w+)"', parts[2])
+                if name and renamed:
+                    out |= {name, '+' + renamed.group(1)}
+        return out
+
+    def run(self, func, mode, out, depth=0):
+        body = self.funcs.get(func)
+        if body is None or depth > 10:
+            return
+        hooks, dispids = {}, {}
+        for m in re.finditer(r'dispex_hook_t\s+(\w+)\[\]\s*=\s*\{(.*?)\};', body, re.S):
+            hooks[m.group(1)] = re.findall(r'\{([^{}]*)\}', m.group(2))
+        for m in re.finditer(r'dispex_hook_t\s*\*\s*const\s+(\w+)\s*=\s*(\w+)\s*\+\s*(\d+)\s*;', body):
+            if m.group(2) in hooks:
+                hooks[m.group(1)] = hooks[m.group(2)][int(m.group(3)):]
+        for m in re.finditer(r'DISPID\s+(\w+)\[\]\s*=\s*\{(.*?)\};', body, re.S):
+            dispids[m.group(1)] = [x.strip() for x in m.group(2).split(',') if x.strip() and x.strip() != 'DISPID_UNKNOWN']
+        tokens = r'if\s*\((?P<c>[^{};]*?)\)\s*(?P<b>\{)?|else\s*(?P<eb>\{)?|(?P<call>\w+)\s*\(\s*info\s*,\s*(?P<arg>[^;]*?)\)\s*;|(?P<close>\})'
+        stack, pending, last = [True], None, None
+        for m in re.finditer(tokens, body):
+            if m.group('c') is not None:
+                ok = self.cond(m.group('c'), mode)
+                last = True if ok is None else ok
+                if m.group('b'):
+                    stack.append(last)
+                else:
+                    pending = last
+            elif m.group(0).startswith('else'):
+                ok = not last if last is not None else True
+                if m.group('eb'):
+                    stack.append(ok)
+                else:
+                    pending = ok
+            elif m.group('close'):
+                if len(stack) > 1:
+                    stack.pop()
+            elif m.group('call'):
+                here = all(stack) and (pending if pending is not None else True)
+                pending = None
+                if not here:
+                    continue
+                call, args = m.group('call'), split_top(m.group('arg'), ',')
+                if call == 'dispex_info_add_interface' and args[0].strip().endswith('_tid'):
+                    hid = self.hidden(hooks.get(self.pick(args[1], mode) if len(args) > 1 else '', []))
+                    out.append((args[0].strip()[:-4], None, hid))
+                elif call == 'dispex_info_add_dispids':
+                    names = {self.dispname.get(x) for x in dispids.get(args[1].strip(), [])} - {None}
+                    out.append((args[0].strip()[:-4], names, set()))
+                elif call in self.funcs:
+                    self.run(call, mode, out, depth + 1)
+
+    def interface_members(self, objid, mode):
+        d = self.objects.get(objid)
+        if not d:
+            return set()
+        entries = [(x, None, set()) for x in self.tids.get(d['tids'], [])]
+        if d['init']:
+            self.run(d['init'], mode, entries)
+        out = set()
+        for tid, only, hid in entries:
+            out |= {x[1:] for x in hid if x.startswith('+')}
+            out |= (self.members(tid) if only is None else only) - hid
+        return out
+
+    def own(self, objid, mode):
+        mem = self.interface_members(objid, mode)
+        proto = self.objects[objid]['proto']
+        while proto in self.objects:
+            mem -= self.interface_members(proto, mode)
+            proto = self.objects[proto]['proto']
+        return mem - IDISPATCH_MEMBERS
+
+    def table(self, mode):
+        out = {}
+        for objid, d in self.objects.items():
+            if not d['init'] and not d['tids']:
+                continue
+            parent = d['proto'][len('OBJID_'):] or None
+            out[objid[len('OBJID_'):]] = [parent, sorted(self.own(objid, mode))]
+        return out
+
+
+def layout(argv):
+    output = argv[0]
+    split = argv.index('--')
+    data = Layout(argv[1:split], argv[split + 1:])
+    import json
+    tables = {str(mode): data.table(mode) for mode in (9, 10, 11)}
+    open(output, 'w', newline='\n').write(json.dumps(tables, sort_keys=True, separators=(',', ':')))
+    print(len(tables['11']), 'layout objects')
+
+
 def main():
     if sys.argv[1] == '--delegates':
         delegates(sys.argv[2:])
+        return
+    if sys.argv[1] == '--layout':
+        layout(sys.argv[2:])
         return
     idl, output = sys.argv[1], sys.argv[2]
     skip = set(sys.argv[3:])

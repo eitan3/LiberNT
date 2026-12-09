@@ -10,6 +10,7 @@
 
 IDR_LINKEDOM RCDATA "../../../sdk/lib/3rdparty/linkedom/linkedom.js"
 IDR_BOOTSTRAP RCDATA "bootstrap.js"
+IDR_IELAYOUT RCDATA "ielayout.json"
 
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 
