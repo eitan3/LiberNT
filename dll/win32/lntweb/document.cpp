@@ -9475,7 +9475,7 @@ Document::DynamicDelete(const std::string &Target, const std::string &Name)
 {
     ScriptValue Done;
 
-    if (!Evaluate("delete Object(" + Target + ")[" + Quote(Name) + "]", Done))
+    if (!Evaluate("__lntDelete(" + Target + ", " + Quote(Name) + ")", Done))
         return E_FAIL;
     return Done.Type == ScriptValue::Kind::Boolean && !Done.Boolean ? S_FALSE : S_OK;
 }

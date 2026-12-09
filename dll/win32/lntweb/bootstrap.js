@@ -10,6 +10,8 @@
     let URL, URLSearchParams;
     const N = globalThis.__lnt;
     const g = globalThis;
+    const ieLayoutSource = g.__lntIeLayout || {};
+    delete g.__lntIeLayout;
     let windowEvents = null, windowAttach = null, windowDetach = null;
     const evt = target => target === g && windowEvents ? windowEvents : target;
 
@@ -177,6 +179,7 @@
         [g.TypeError, /^not a boolean$/, 0x1392],
         [g.TypeError, /^not a Date object$/, 0x138e],
         [g.TypeError, /^not a number$/, 0x1389],
+        [g.TypeError, /^not a string$/, 0x138d],
         [g.TypeError, /^RegExp object expected$/, 0x1398],
         [g.TypeError, /^ArrayBuffer object expected$/, 0x15e4],
         [g.TypeError, /^DataView object expected$/, 0x13df],
@@ -205,6 +208,45 @@
         },
         set(value) { defineErrorProperty(this, "number", { configurable: true, enumerable: true, writable: true, value }); },
     });
+    const __lntStrictStatics = (() => {
+        const scriptMode = () => { try { return g.document ? documentMode(g.document) : 11; } catch (e) { return 11; } };
+        const ObjectCtor = g.Object;
+        for (const name of ["freeze", "getPrototypeOf", "isExtensible", "isFrozen", "isSealed", "keys", "preventExtensions", "seal"]) {
+            const plain = ObjectCtor[name];
+            if (typeof plain !== "function")
+                continue;
+            Object.defineProperty(ObjectCtor, name, { configurable: true, writable: true, enumerable: false, value: { [name](o) {
+                if ((o === null || (typeof o !== "object" && typeof o !== "function")))
+                    throw scriptError(g.TypeError, scriptMode() < 9 ? 0x1b6 : 0x138f);
+                return plain.apply(this, arguments);
+            } }[name] });
+        }
+        const regexpProto = g.RegExp.prototype, regexpToString = regexpProto.toString;
+        const sourceGet = Object.getOwnPropertyDescriptor(regexpProto, "source").get;
+        Object.defineProperty(regexpProto, "toString", { configurable: true, writable: true, enumerable: false, value: { toString() {
+            if (this !== regexpProto) {
+                try { sourceGet.call(this); } catch (e) { throw scriptError(g.TypeError, 0x1398); }
+            }
+            return regexpToString.call(this);
+        } }.toString });
+        return true;
+    })();
+    const protoAccessor = Object.getOwnPropertyDescriptor(Object.prototype, "__proto__");
+    if (protoAccessor && protoAccessor.set && protoAccessor.configurable) {
+        const protoSet = protoAccessor.set;
+        Object.defineProperty(Object.prototype, "__proto__", { configurable: true, enumerable: protoAccessor.enumerable, get: protoAccessor.get,
+            set: Object.getOwnPropertyDescriptor({ set __proto__(v) {
+                try { protoSet.call(this, v); }
+                catch (e) {
+                    if (e instanceof g.TypeError && /^circular prototype chain$/.test(ErrorString(e.message)))
+                        throw scriptError(g.TypeError, 0x13b0);
+                    if (e instanceof g.TypeError && /^object is not extensible$/.test(ErrorString(e.message)))
+                        throw scriptError(g.TypeError, 0x13b6);
+                    throw e;
+                }
+                return v;
+            } }, "__proto__").set });
+    }
     const EnumeratorClass = g.Enumerator;
     for (const name of ["atEnd", "item", "moveFirst", "moveNext"]) {
         const method = EnumeratorClass.prototype[name];
@@ -831,7 +873,23 @@
                 get remainingSpace() { return N.storage(6, area()); } };
             for (const name of Object.keys(api))
                 Object.defineProperty(api, name, { enumerable: false });
-            const storage = api;
+            const item = k => typeof k === "string" && !k.startsWith("__lnt") && !(k in api) ? api.getItem(k) : null;
+            const storage = new Proxy(api, {
+                get: (t, k, r) => { const v = item(k); return v !== null ? v : Reflect.get(t, k, r); },
+                set: (t, k, v, r) => { if (typeof k !== "string" || k in t) return Reflect.set(t, k, v, r); api.setItem(k, v); return true; },
+                has: (t, k) => k in t || item(k) !== null,
+                deleteProperty: (t, k) => { if (typeof k !== "string" || k in t) return Reflect.deleteProperty(t, k); api.removeItem(k); return true; },
+                getOwnPropertyDescriptor: (t, k) => {
+                    const own = Reflect.getOwnPropertyDescriptor(t, k), v = own ? null : item(k);
+                    return own || (v !== null ? { value: v, writable: true, enumerable: true, configurable: true } : undefined);
+                },
+                ownKeys: t => {
+                    const keys = [];
+                    for (let i = 0, n = api.length; i < n; i++)
+                        keys.push(String(api.key(i)));
+                    return [...new Set([...keys, ...Reflect.ownKeys(t)])];
+                },
+            });
             return storage;
         };
         g.localStorage = store(true);
@@ -880,6 +938,11 @@
                                              { get: (t, k) => k in t ? t[k] : (el && el.style && el.style[k]) || "",
                                                has: (t, k) => k in t || styleExposed(documentMode(el && el.ownerDocument || g.document), false).includes(k),
                                                ownKeys: () => [],
+                                               getPrototypeOf: t => {
+                                                   const ctor = Object.prototype.hasOwnProperty.call(g, "CSSStyleDeclaration") ? g.CSSStyleDeclaration : null;
+                                                   return documentMode(el && el.ownerDocument || g.document) >= 9 && typeof ctor === "function" && ctor.prototype &&
+                                                       typeof ctor.prototype === "object" ? ctor.prototype : Object.getPrototypeOf(t);
+                                               },
                                                getOwnPropertyDescriptor: (t, k) => typeof k === "string" && (k.includes("-") || k === "float") &&
                                                    styleExposed(documentMode(el && el.ownerDocument || g.document), false).includes(k)
                                                    ? { configurable: true, enumerable: true, writable: true, value: (el && el.style && el.style[k]) || "" } : undefined });
@@ -999,7 +1062,8 @@
                 if (original) E[name] = function (selector) {
                     if (globalThis.__lntCheckSelector)
                         globalThis.__lntCheckSelector(this, String(selector));
-                    return original.call(this, String(selector));
+                    try { return original.call(this, String(selector)); }
+                    catch (e) { if (globalThis.__lntSelectorError) globalThis.__lntSelectorError(this, e); throw e; }
                 };
             }
         }
@@ -1008,7 +1072,8 @@
             if (original) document[name] = function (selector) {
                 if (globalThis.__lntCheckSelector)
                     globalThis.__lntCheckSelector(this, String(selector));
-                return original.call(this, String(selector));
+                try { return original.call(this, String(selector)); }
+                catch (e) { if (globalThis.__lntSelectorError) globalThis.__lntSelectorError(this, e); throw e; }
             };
         }
         for (const owner of [E, document]) {
@@ -1182,11 +1247,45 @@
         const xhrStateError = () => { const e = new Error("InvalidStateError"); e.name = "InvalidStateError"; return e; };
         const XHR_TYPES = ["", "text", "document", "arraybuffer", "blob", "ms-stream"];
         const XHR_PROGRESS = ["loadstart", "progress", "load", "loadend", "abort", "error", "timeout"];
+        const xhrInternal = {
+        _state(n) { this.readyState = n; xhrInternal._emit.call(this, "readystatechange"); },
+        _emit(type, loaded, total) {
+            const progress = XHR_PROGRESS.includes(type);
+            const event = { type, target: this, currentTarget: this, srcElement: this };
+            if (progress && xhrMode() >= 10) {
+                const known = typeof total === "number";
+                Object.assign(event, { lengthComputable: known, loaded: loaded || 0, total: known ? total : 18446744073709552000,
+                                       initProgressEvent() {} });
+                Object.defineProperty(event, Symbol.toStringTag, { value: "ProgressEvent" });
+            }else
+                Object.defineProperty(event, Symbol.toStringTag, { value: "Event" });
+            try { if (typeof this["on" + type] === "function") this["on" + type](event); } catch (e) { N.report("xhr " + type + ": " + e); }
+            for (const fn of this._listeners[type] || []) { try { fn.call(this, event); } catch (e) { N.report("xhr " + type + ": " + e); } }
+        },
+        _parseXml(text, type) {
+            const v = xhrMode();
+            if (v >= 10) {
+                const t = (type === null ? (/^\s*<\?xml/.test(text) ? "text/xml" : "") : type).toLowerCase();
+                if (!/^(text\/xml|application\/xml)$/.test(t) && !/\+xml$/.test(t)) return null;
+            } else {
+                const handle = N.external(OP.xmlDocument, 0, String(text));
+                return handle === null || handle === undefined ? null : g.__lntHost(handle);
+            }
+            try {
+                const Parser = g.DOMParser || window.DOMParser;
+                const doc = new Parser().parseFromString(text, "text/xml");
+                const P = doc && Object.getPrototypeOf(doc);
+                if (P && !("anchors" in doc))
+                    Object.defineProperty(P, "anchors", { configurable: true, get() { return this.querySelectorAll("a[name]"); } });
+                return doc || null;
+            } catch (e) { return null; }
+        }
+        };
         g.XMLHttpRequest = class {
             constructor() { this.readyState = 0; this.status = 0; this.statusText = ""; this.responseText = ""; this.responseXML = null;
-                            this._responseType = ""; this._body = null; this.withCredentials = false; this.timeout = 0; this._headers = []; this._send = 0;
-                            this.upload = { addEventListener() {} }; this._listeners = {}; this._mime = null;
-                            if (xhrMode() >= 10) { this.onloadstart = null; this.onprogress = null; this.onabort = null; this.onerror = null; this.onloadend = null; } }
+                            this._responseType = ""; this._body = null; this.timeout = 0; this.ontimeout = null; this._headers = []; this._send = 0;
+                            this._listeners = {}; this._mime = null;
+                            if (xhrMode() >= 10) { this.withCredentials = false; this.upload = { addEventListener() {} }; this.onloadstart = null; this.onprogress = null; this.onabort = null; this.onerror = null; this.onloadend = null; } }
             get responseType() { return this._responseType; }
             set responseType(v) {
                 if (this.readyState < 1 || this.readyState > 2) throw xhrStateError();
@@ -1206,12 +1305,11 @@
                 /* TODO: blob and ms-stream responses */
                 return this._body;
             }
-            _state(n) { this.readyState = n; this._emit("readystatechange"); }
             open(method, url, async = true) {
                 this._send = 0;
                 this.method = String(method).toUpperCase(); this.url = resolve(url); this.async = !(async === false || async === 0);
                 this._headers = []; this._responseHeaders = null; this.status = 0; this.statusText = ""; this.responseText = ""; this.responseXML = null; this._body = null;
-                this._state(1);
+                xhrInternal._state.call(this, 1);
             }
             setRequestHeader(name, value) { this._headers.push(name + ": " + value); }
             overrideMimeType(type) { this._mime = String(type); }
@@ -1222,19 +1320,6 @@
             }
             addEventListener(type, fn) { (this._listeners[type] = this._listeners[type] || []).push(fn); }
             removeEventListener(type, fn) { this._listeners[type] = (this._listeners[type] || []).filter(f => f !== fn); }
-            _emit(type, loaded, total) {
-                const progress = XHR_PROGRESS.includes(type);
-                const event = { type, target: this, currentTarget: this, srcElement: this };
-                if (progress && xhrMode() >= 10) {
-                    const known = typeof total === "number";
-                    Object.assign(event, { lengthComputable: known, loaded: loaded || 0, total: known ? total : 18446744073709552000,
-                                           initProgressEvent() {} });
-                    Object.defineProperty(event, Symbol.toStringTag, { value: "ProgressEvent" });
-                }else
-                    Object.defineProperty(event, Symbol.toStringTag, { value: "Event" });
-                try { if (typeof this["on" + type] === "function") this["on" + type](event); } catch (e) { N.report("xhr " + type + ": " + e); }
-                for (const fn of this._listeners[type] || []) { try { fn.call(this, event); } catch (e) { N.report("xhr " + type + ": " + e); } }
-            }
             dispatchEvent(event) {
                 const type = String(event && event.type);
                 try { if (typeof this["on" + type] === "function") this["on" + type](event); } catch (e) { N.report("xhr " + type + ": " + e); }
@@ -1245,28 +1330,10 @@
                 const running = this._send;
                 this._send = 0;
                 if (running && this.readyState > 0 && this.readyState < 4) {
-                    this._state(4);
-                    this._emit("abort"); this._emit("loadend");
+                    xhrInternal._state.call(this, 4);
+                    xhrInternal._emit.call(this, "abort"); xhrInternal._emit.call(this, "loadend");
                 }
                 this.readyState = 0;
-            }
-            _parseXml(text, type) {
-                const v = xhrMode();
-                if (v >= 10) {
-                    const t = (type === null ? (/^\s*<\?xml/.test(text) ? "text/xml" : "") : type).toLowerCase();
-                    if (!/^(text\/xml|application\/xml)$/.test(t) && !/\+xml$/.test(t)) return null;
-                } else {
-                    const handle = N.external(OP.xmlDocument, 0, String(text));
-                    return handle === null || handle === undefined ? null : g.__lntHost(handle);
-                }
-                try {
-                    const Parser = g.DOMParser || window.DOMParser;
-                    const doc = new Parser().parseFromString(text, "text/xml");
-                    const P = doc && Object.getPrototypeOf(doc);
-                    if (P && !("anchors" in doc))
-                        Object.defineProperty(P, "anchors", { configurable: true, get() { return this.querySelectorAll("a[name]"); } });
-                    return doc || null;
-                } catch (e) { return null; }
             }
             send(body = null) {
                 if (this.readyState !== 1 || this._send) throw xhrStateError();
@@ -1277,7 +1344,7 @@
                     if (!live()) return;
                     if (!result) {
                         this._send = 0;
-                        this._state(4); this._emit("error"); this._emit("loadend");
+                        xhrInternal._state.call(this, 4); xhrInternal._emit.call(this, "error"); xhrInternal._emit.call(this, "loadend");
                         return;
                     }
                     const raw = String(result.headers || "");
@@ -1286,24 +1353,24 @@
                     this.statusText = statusLine ? statusLine[1] : (result.status === 200 ? "OK" : String(result.status));
                     this._responseHeaders = (statusLine ? raw.slice(statusLine[0].length) : raw).replace(/(\r?\n)+$/, "\r\n");
                     this.responseURL = this.url;
-                    if (xhrMode() < 10 || this.async) this._state(2);
+                    if (xhrMode() < 10 || this.async) xhrInternal._state.call(this, 2);
                     if (!live()) return;
                     const text = String(result.body);
                     this._body = text;
                     this.responseText = text;
-                    if (xhrMode() < 10 || this.async) this._state(3);
+                    if (xhrMode() < 10 || this.async) xhrInternal._state.call(this, 3);
                     if (!live()) return;
                     const type = this._mime !== null ? this._mime : this.getResponseHeader("Content-Type");
-                    this.responseXML = this._parseXml(text, type === null ? null : type.split(";")[0].trim());
+                    this.responseXML = xhrInternal._parseXml.call(this, text, type === null ? null : type.split(";")[0].trim());
                     this._send = 0;
-                    this._state(4);
-                    this._emit("load", text.length, text.length); this._emit("loadend", text.length, text.length);
+                    xhrInternal._state.call(this, 4);
+                    xhrInternal._emit.call(this, "load", text.length, text.length); xhrInternal._emit.call(this, "loadend", text.length, text.length);
                 };
                 if (body != null && !this._headers.some(h => /^content-type:/i.test(h)))
                     this._headers.push("Content-Type: text/plain;charset=UTF-8");
                 const headers = this._headers.join("\r\n"), data = body == null ? null : String(body);
-                if (xhrMode() < 10) this._state(1);
-                this._emit("loadstart");
+                if (xhrMode() < 10) xhrInternal._state.call(this, 1);
+                xhrInternal._emit.call(this, "loadstart");
                 if (!live()) return;
                 if (!this.async) {
                     finish(this.url ? N.request(this.method, this.url, headers, data) : null);
@@ -1319,8 +1386,8 @@
                         if (!live()) return;
                         this._send = 0;
                         xhrPending.delete(token);
-                        if (xhrMode() >= 10) this._state(4); else this.readyState = 4;
-                        this._emit("timeout"); this._emit("loadend");
+                        if (xhrMode() >= 10) xhrInternal._state.call(this, 4); else this.readyState = 4;
+                        xhrInternal._emit.call(this, "timeout"); xhrInternal._emit.call(this, "loadend");
                     }, this.timeout);
                 }
             }
@@ -1328,7 +1395,15 @@
         g.XDomainRequest = class {
             constructor() { this.timeout = -1; this.responseText = ""; this._type = null; this._send = 0;
                             this.onload = null; this.onerror = null; this.onprogress = null; this.ontimeout = null; }
-            open(method, url) { this._send = 0; this.method = String(method).toUpperCase(); this.url = resolve(url); }
+            open(method, url) {
+                const target = resolve(url), scheme = /^([a-z][a-z0-9+.-]*):/i.exec(String(target || "")), page = String(g.location && g.location.protocol || "").toLowerCase();
+                if (!scheme || !/^https?$/i.test(scheme[1]) || scheme[1].toLowerCase() + ":" !== page) {
+                    const error = new g.Error("Access is denied.");
+                    error.number = 0x80070005 | 0;
+                    throw error;
+                }
+                this._send = 0; this.method = String(method).toUpperCase(); this.url = target;
+            }
             abort() { this._send = 0; }
             send(body = null) {
                 const token = ++xhrSends;
@@ -1408,6 +1483,16 @@
                 });
             }
         }
+        g.__lntInlineHandler = code => {
+            let compiled = null;
+            return function (event) {
+                if (!compiled && defaultLanguage && !JS_LANGUAGE.test(defaultLanguage))
+                    return runForeign(0, defaultLanguage, code, 0, true);
+                if (!compiled)
+                    compiled = new Function("event", code);
+                return compiled.call(this, event);
+            };
+        };
         let stream = null, parsing = false;
         const fill = markup => {
             const full = /<(html|head|body)[\s>]/i.test(markup) ? markup : "<html><head></head><body>" + markup + "</body></html>";
@@ -1786,7 +1871,14 @@
             const tag = String(el.localName).toLowerCase();
             const ctor = Object.prototype.hasOwnProperty.call(IE_TAG_IFACES, tag) ? g["HTML" + IE_TAG_IFACES[tag] + "Element"] : null;
             const target = typeof ctor === "function" ? ctor.prototype : null, cur = Object.getPrototypeOf(el);
-            if (!target || !cur || cur === target || Object.prototype.isPrototypeOf.call(target, el) || (DATABINDING.has(tag) && documentMode(el.ownerDocument || g.document) < 11))
+            if (!target || !cur || cur === target || (DATABINDING.has(tag) && documentMode(el.ownerDocument || g.document) < 11))
+                return el;
+            if (reflectProtoSet.has(cur) && Object.getPrototypeOf(cur) === target && ieReflectMergeable(tag, reflectMode(el))) {
+                reflectInstall(target, tag, reflectMode(el));
+                Object.setPrototypeOf(el, target);
+                return el;
+            }
+            if (Object.prototype.isPrototypeOf.call(target, el))
                 return el;
             if (Object.prototype.isPrototypeOf.call(cur, target)) {
                 Object.setPrototypeOf(el, target);
@@ -1807,7 +1899,23 @@
                 } else if (Object.getPrototypeOf(target) !== base)
                     return el;
             }
+            if (ieColorMergeable(tag, target, base, between, reflectMode(el)) && colorMerge(target, tag)) {
+                const skip = new Set(["constructor", "setAttribute", "getAttribute", "removeAttribute", ...COLOR_PROPS[tag]]);
+                for (const b of between)
+                    for (const k of Reflect.ownKeys(b))
+                        if (!skip.has(k) && !Object.prototype.hasOwnProperty.call(target, k))
+                            Object.defineProperty(target, k, Object.getOwnPropertyDescriptor(b, k));
+                if (Object.prototype.hasOwnProperty.call(REFLECT_PROPS, tag))
+                    reflectInstall(target, tag, reflectMode(el));
+                Object.setPrototypeOf(el, target);
+                return el;
+            }
             const deepest = between[between.length - 1], owner = ieInserted.get(deepest);
+            if (between.length === 1 && reflectProtoSet.has(deepest) && Object.getPrototypeOf(deepest) === base && Object.getPrototypeOf(target) === base && ieReflectMergeable(tag, reflectMode(el))) {
+                reflectInstall(target, tag, reflectMode(el));
+                Object.setPrototypeOf(el, target);
+                return el;
+            }
             if (deepest && owner === undefined && Object.getPrototypeOf(deepest) === base && (reflectProtoSet.has(deepest) || colorProtoSet.has(deepest))) {
                 ieInserted.set(deepest, target);
                 Object.setPrototypeOf(deepest, target);
@@ -1815,6 +1923,43 @@
             return el;
         };
         const ieInterfaceProtos = new WeakSet(), ieInserted = new WeakMap();
+        const ieColorMergeable = (tag, target, base, between, mode) => {
+            const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+            if (!own(COLOR_PROPS, tag) || Object.getPrototypeOf(target) !== base || !between.length
+                || !between.every(b => colorProtoSet.has(b) || reflectProtoSet.has(b)) || Object.getPrototypeOf(between[between.length - 1]) !== base)
+                return false;
+            const allowed = IE_LAYOUT[mode] && IE_LAYOUT[mode]["HTML" + IE_TAG_IFACES[tag] + "Element"];
+            const specs = own(REFLECT_PROPS, tag) ? REFLECT_PROPS[tag][1] : {};
+            const names = [...COLOR_PROPS[tag], ...Object.keys(specs).filter(n => mode <= (specs[n].maxMode ?? 11))];
+            if (!allowed || !names.every(n => allowed.includes(n)))
+                return false;
+            const colors = JSON.stringify(COLOR_PROPS[tag]), reflects = t => own(REFLECT_PROPS, t) ? REFLECT_PROPS[t] : null;
+            return Object.keys(IE_TAG_IFACES).every(t => {
+                if (IE_TAG_IFACES[t] !== IE_TAG_IFACES[tag])
+                    return true;
+                if (!own(COLOR_PROPS, t) || JSON.stringify(COLOR_PROPS[t]) !== colors)
+                    return false;
+                const a = reflects(t), b = reflects(tag);
+                if (!a || !b)
+                    return a === b;
+                return a[0] === b[0] && Object.keys(a[1]).length === Object.keys(b[1]).length && Object.keys(b[1]).every(n => a[1][n] === b[1][n]);
+            });
+        };
+        const ieReflectMergeable = (tag, mode) => {
+            const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+            if (!own(REFLECT_PROPS, tag) || own(COLOR_PROPS, tag))
+                return false;
+            const iface = "HTML" + IE_TAG_IFACES[tag] + "Element", allowed = IE_LAYOUT[mode] && IE_LAYOUT[mode][iface];
+            const specs = REFLECT_PROPS[tag][1], names = Object.keys(specs).filter(n => mode <= (specs[n].maxMode ?? 11));
+            const same = t => own(REFLECT_PROPS, t) && !own(COLOR_PROPS, t) && REFLECT_PROPS[t][0] === REFLECT_PROPS[tag][0]
+                && Object.keys(REFLECT_PROPS[t][1]).length === Object.keys(specs).length && Object.keys(specs).every(n => REFLECT_PROPS[t][1][n] === specs[n]);
+            if (Object.keys(IE_TAG_IFACES).every(t => IE_TAG_IFACES[t] !== IE_TAG_IFACES[tag] || same(t)))
+                return true;
+            if (!allowed || !names.every(n => allowed.includes(n)))
+                return false;
+            return Object.keys(IE_TAG_IFACES).every(t => IE_TAG_IFACES[t] !== IE_TAG_IFACES[tag] || !own(REFLECT_PROPS, t)
+                || (!own(COLOR_PROPS, t) && REFLECT_PROPS[t][0] === REFLECT_PROPS[tag][0] && Object.keys(REFLECT_PROPS[t][1]).every(n => !own(specs, n) || REFLECT_PROPS[t][1][n] === specs[n])));
+        };
         const ieElementToString = () => {
             const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
             let owner = document.createElement("div");
@@ -1824,9 +1969,12 @@
                 return;
             const serialize = owner.toString, mine = new WeakSet();
             const markup = el => {
-                for (let p = Object.getPrototypeOf(el); p && p !== owner; p = Object.getPrototypeOf(p))
+                for (let p = Object.getPrototypeOf(el); p && p !== owner; p = Object.getPrototypeOf(p)) {
                     if (own(p, "toString") && !mine.has(p.toString))
                         return withMarkup(p.toString, el, []);
+                    if (ieFlatMarkup.has(p))
+                        return withMarkup(ieFlatMarkup.get(p), el, []);
+                }
                 return withMarkup(serialize, el, []);
             };
             let outer = owner;
@@ -1959,7 +2107,62 @@
             "recordNumber", "releaseCapture", ["removeBehavior", 9, 10], ["removeFilter", 9, 9], "removeNode", "replaceAdjacentText",
             "replaceNode", "runtimeStyle", ["scopeName", 9, 9], "scrollIntoView", "setActive", "setCapture", "sourceIndex",
             ["spellcheck", 10], "style", "swapNode", "tabIndex", ["tagUrn", 9, 9], "title", "uniqueID", "uniqueNumber", "constructor"];
-        const ieHiddenLayers = new WeakMap();
+        const ieHiddenLayers = new WeakMap(), ieDispatchers = new WeakSet();
+        const ieResolve = (obj, name, withOwn) => {
+            for (let p = withOwn ? obj : Object.getPrototypeOf(obj); p; p = Object.getPrototypeOf(p)) {
+                const desc = Object.getOwnPropertyDescriptor(p, name);
+                if (desc && !ieDispatchers.has(desc.get || desc.value))
+                    return desc;
+            }
+            return null;
+        };
+        const ieHiddenHolders = new WeakSet();
+        const ieOwner = (samples, name) => {
+            for (const sample of samples)
+                for (let p = sample; p; p = Object.getPrototypeOf(p)) {
+                    const desc = Object.getOwnPropertyDescriptor(p, name);
+                    if (desc && !ieDispatchers.has(desc.get || desc.value))
+                        return p;
+                }
+            return null;
+        };
+        const ieCopyMissing = (proto, members, mode, samples) => {
+            if (!proto || typeof proto !== "object")
+                return;
+            const allowed = members.filter(m => typeof m === "string" || (mode >= m[1] && (m.length < 3 || mode <= m[2]))).map(m => typeof m === "string" ? m : m[0]);
+            for (const name of allowed) {
+                if (name === "constructor" || Object.prototype.hasOwnProperty.call(proto, name))
+                    continue;
+                let found = null;
+                for (const sample of samples)
+                    if (sample && (found = ieResolve(sample, name, true)))
+                        break;
+                if (!found || (!found.get && typeof found.value !== "function") || ieHiddenHolders.has(ieOwner(samples, name)))
+                    continue;
+                if (found.get) {
+                    const get = Object.getOwnPropertyDescriptor({ get [name]() {
+                        const desc = ieResolve(this, name);
+                        return desc && desc.get ? desc.get.call(this) : desc ? desc.value : undefined;
+                    } }, name).get;
+                    const set = Object.getOwnPropertyDescriptor({ set [name](v) {
+                        const desc = ieResolve(this, name);
+                        if (desc && desc.set)
+                            desc.set.call(this, v);
+                    } }, name).set;
+                    ieDispatchers.add(get);
+                    Object.defineProperty(proto, name, { configurable: true, enumerable: true, get, set: found.set ? set : undefined });
+                } else {
+                    const method = ({ [name](...args) {
+                        const desc = ieResolve(this, name);
+                        if (!desc || typeof desc.value !== "function")
+                            throw new g.TypeError("Invalid calling object");
+                        return desc.value.apply(this, args);
+                    } })[name];
+                    ieDispatchers.add(method);
+                    Object.defineProperty(proto, name, { configurable: true, enumerable: true, writable: true, value: method });
+                }
+            }
+        };
         const ieHideExtras = (proto, members, mode, into) => {
             if (!proto || typeof proto !== "object")
                 return;
@@ -1976,6 +2179,7 @@
             }
             const hidden = {};
             ieHiddenLayers.set(proto, hidden);
+            ieHiddenHolders.add(hidden);
             for (const name of Object.getOwnPropertyNames(proto)) {
                 const desc = Object.getOwnPropertyDescriptor(proto, name);
                 if (!allowed.includes(name) && desc.configurable) {
@@ -1988,6 +2192,11 @@
                 Object.setPrototypeOf(proto, hidden);
             }
         };
+        const IE_LAYOUT_KEEP = new Set(["Node", "Element", "HTMLElement", "Document", "Attr", "Text", "Comment", "CharacterData", "DocumentFragment", "DocumentType"]);
+        const IE_LAYOUT = Object.fromEntries(Object.entries(ieLayoutSource).map(([mode, table]) => [mode, Object.fromEntries(Object.entries(table)
+            .filter(([name]) => IE_LAYOUT_KEEP.has(name) || /^HTML\w+Element$/.test(name)).map(([name, entry]) => [name, entry[1]]))]));
+        const IE_GAPS = { Element: IE_ELEMENT_MEMBERS, HTMLElement: IE_HTMLELEMENT_MEMBERS, Document: IE_DOCUMENT_MEMBERS };
+        const ieMembers = (name, mode) => (IE_LAYOUT[mode] && IE_LAYOUT[mode][name] || []).concat("constructor", IE_GAPS[name] || []);
         const ieNodeMembers = () => {
             const proto = g.Node && g.Node.prototype;
             if (!proto || typeof g.Node !== "function")
@@ -2012,7 +2221,7 @@
             const hiddenNode = {};
             for (const name of Object.getOwnPropertyNames(proto)) {
                 const desc = Object.getOwnPropertyDescriptor(proto, name);
-                if (!IE_NODE_MEMBERS.includes(name) && desc.configurable) {
+                if (!ieMembers("Node", 11).includes(name) && !IE_NODE_MEMBERS.includes(name) && desc.configurable) {
                     Object.defineProperty(hiddenNode, name, desc);
                     delete proto[name];
                 }
@@ -2021,6 +2230,7 @@
                 Object.setPrototypeOf(hiddenNode, Object.getPrototypeOf(proto));
                 Object.setPrototypeOf(proto, hiddenNode);
             }
+            ieCopyMissing(proto, IE_NODE_MEMBERS, 11, [document.createElement("div"), document.createTextNode(""), document]);
             for (const name of ["addEventListener", "dispatchEvent", "removeEventListener"]) {
                 if (Object.prototype.hasOwnProperty.call(proto, name))
                     continue;
@@ -2030,6 +2240,75 @@
                 const desc = owner && owner !== Object.prototype ? Object.getOwnPropertyDescriptor(owner, name) : null;
                 if (desc)
                     Object.defineProperty(proto, name, desc);
+            }
+        };
+        const ieCopyAll = mode => {
+            ieCopyMissing(g.Element && g.Element.prototype, IE_ELEMENT_MEMBERS, mode, [document.createElement("div")]);
+            ieCopyMissing(g.HTMLElement && g.HTMLElement.prototype, IE_HTMLELEMENT_MEMBERS, mode, [document.createElement("div")]);
+            ieCopyMissing(g.Document && g.Document.prototype, IE_DOCUMENT_MEMBERS, mode, [document]);
+            const layout = IE_LAYOUT[mode] || {};
+            const tagsOf = {};
+            for (const tag of Object.keys(IE_TAG_IFACES))
+                (tagsOf["HTML" + IE_TAG_IFACES[tag] + "Element"] = tagsOf["HTML" + IE_TAG_IFACES[tag] + "Element"] || []).push(tag);
+            for (const name of Object.keys(layout)) {
+                const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
+                if (typeof ctor !== "function" || !ctor.prototype)
+                    continue;
+                const samples = (tagsOf[name] || []).map(tag => document.createElement(tag));
+                if (name === "Text" || name === "CharacterData")
+                    samples.push(document.createTextNode(""));
+                if (name === "Comment" || name === "CharacterData")
+                    samples.push(document.createComment(""));
+                if (name === "Attr")
+                    samples.push(document.createAttribute("x"));
+                if (name === "DocumentFragment")
+                    samples.push(document.createDocumentFragment());
+                ieCopyMissing(ctor.prototype, layout[name], mode, samples);
+            }
+        };
+        const ieFlatExtras = new WeakMap(), ieFlatMarkup = new WeakMap();
+        const ieFlatInstance = el => {
+            const extras = el && typeof el === "object" ? ieFlatExtras.get(Object.getPrototypeOf(el)) : null;
+            if (extras)
+                for (const [k, d] of extras)
+                    if (!Object.prototype.hasOwnProperty.call(el, k))
+                        Object.defineProperty(el, k, d);
+            return el;
+        };
+        const ieFlattenElements = mode => {
+            const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+            for (const entry of WINDOW_INTERFACES) {
+                const name = typeof entry === "string" ? entry : entry[0];
+                if (!/^HTML\w+Element$/.test(name) || name === "HTMLElement" || !own(g, name) || typeof g[name] !== "function")
+                    continue;
+                const layoutEntry = ieLayoutSource[mode] && ieLayoutSource[mode][name], parentName = layoutEntry && layoutEntry[0] || "HTMLElement";
+                const target = g[name].prototype, parent = typeof g[parentName] === "function" ? g[parentName].prototype : null;
+                if (!target || !parent || target === parent || Object.getPrototypeOf(target) === parent)
+                    continue;
+                if (!Object.prototype.isPrototypeOf.call(parent, target)) {
+                    if (Object.getPrototypeOf(parent) === Object.getPrototypeOf(target) && !Object.prototype.isPrototypeOf.call(target, parent))
+                        Object.setPrototypeOf(target, parent);
+                    continue;
+                }
+                const between = [];
+                for (let p = Object.getPrototypeOf(target); p && p !== parent; p = Object.getPrototypeOf(p))
+                    between.push(p);
+                if (between.some(p => ieInterfaceProtos.has(p) || ieHiddenHolders.has(p)))
+                    continue;
+                const allowed = ieMembers(name, mode), extras = new Map();
+                for (const p of between)
+                    for (const k of Reflect.ownKeys(p))
+                        if (k !== "constructor" && k !== Symbol.toStringTag && !own(target, k) && !extras.has(k)) {
+                            if (k === "toString" && typeof p[k] === "function")
+                                ieFlatMarkup.set(target, p[k]);
+                            else if (typeof k === "string" && allowed.includes(k))
+                                Object.defineProperty(target, k, Object.getOwnPropertyDescriptor(p, k));
+                            else
+                                extras.set(k, { ...Object.getOwnPropertyDescriptor(p, k), configurable: true });
+                        }
+                if (extras.size)
+                    ieFlatExtras.set(target, extras);
+                Object.setPrototypeOf(target, parent);
             }
         };
         const ieShapeInterfaces = mode => {
@@ -2051,10 +2330,12 @@
                 elementFixups.push(ieRetag);
             ieElementToString();
             ieNodeMembers();
-            ieHideExtras(g.Element && g.Element.prototype, IE_ELEMENT_MEMBERS, mode);
+            ieHideExtras(g.Element && g.Element.prototype, ieMembers("Element", mode), mode);
             if (g.Element && ieHiddenLayers.has(g.Element.prototype))
-                ieHideExtras(g.HTMLElement && g.HTMLElement.prototype, IE_HTMLELEMENT_MEMBERS, mode, ieHiddenLayers.get(g.Element.prototype));
-            ieHideExtras(g.Document && g.Document.prototype, IE_DOCUMENT_MEMBERS, mode);
+                ieHideExtras(g.HTMLElement && g.HTMLElement.prototype, ieMembers("HTMLElement", mode), mode, ieHiddenLayers.get(g.Element.prototype));
+            ieHideExtras(g.Document && g.Document.prototype, ieMembers("Document", mode), mode);
+            ieFlattenElements(mode);
+            ieCopyAll(mode);
             for (const [child, parent] of [["SVGTextContentElement", "SVGElement"], ["SVGTextPositioningElement", "SVGTextContentElement"],
                                            ["SVGTSpanElement", "SVGTextPositioningElement"], ["SVGSVGElement", "SVGElement"], ["SVGCircleElement", "SVGElement"]]) {
                 const c = typeof g[child] === "function" ? g[child].prototype : null, p = typeof g[parent] === "function" ? g[parent].prototype : null;
@@ -2071,12 +2352,14 @@
                 Object.defineProperty(wrappedNS, "__lntIeRetag", { value: true });
                 Object.defineProperty(nsOwner, "createElementNS", { configurable: true, writable: true, enumerable: nsDesc.enumerable, value: wrappedNS });
             }
+            if (!elementFixups.includes(ieFlatInstance))
+                elementFixups.push(ieFlatInstance);
             for (const el of [...document.querySelectorAll("*")])
-                ieRetag(el);
+                ieFlatInstance(ieRetag(el));
         };
         g.__lntRunScripts = () => {
             const mode = documentMode(document);
-            N.keywordNames(mode < 9);
+            N.legacyScript(mode < 9);
             g.__lntDomExceptionMode(mode);
             const hide = names => { for (const name of names) delete g[name]; };
             if (mode < 9 && !hiddenDoctypes.has(document)) {
@@ -2100,6 +2383,8 @@
             if (mode < 10)
                 hide(["URL"]);
             hide(["URLSearchParams"]);
+            if (mode < 11)
+                delete Object.prototype.__proto__;
             if (mode < 9) {
                 shieldModeProps(Array.prototype, { forEach: 9, indexOf: 9, map: 9 });
                 shieldModeProps(Array, { isArray: 9 });
@@ -2127,9 +2412,23 @@
             const commentProto = Object.getPrototypeOf(document.createComment(""));
             const styleProto = Object.getPrototypeOf(document.createElement("style"));
             const fragProto = Object.getPrototypeOf(document.createDocumentFragment());
+            const textProto = Object.getPrototypeOf(document.createTextNode(""));
             for (const name of ["removeNode", "replaceNode", "swapNode"]) {
                 bridgeProp(htmlProto, name, "IHTMLDOMNode." + name, true);
                 bridgeProp(fragProto, name, "IHTMLDOMNode." + name, true);
+                bridgeProp(textProto, name, "IHTMLDOMNode." + name, true);
+            }
+            if (mode < 9) {
+                shieldModeProps(textProto, { compareDocumentPosition: 9, isEqualNode: 9 });
+                shieldModeProps(fragProto, { textContent: 9, prefix: 9, addEventListener: 9, removeEventListener: 9, dispatchEvent: 9,
+                                             compareDocumentPosition: 9 });
+                bridgeProp(fragProto, "createStyleSheet", "IHTMLDocument2.createStyleSheet", true);
+                bridgeProp(fragProto, "fileSize", "IHTMLDocument2.fileSize", false);
+                bridgeProp(fragProto, "selection", "IHTMLDocument2.selection", false);
+                if (fragProto && !("doctype" in fragProto))
+                    Object.defineProperty(fragProto, "doctype", { configurable: true, get() { return null; } });
+                if (fragProto && !("onstorage" in fragProto))
+                    handlerAccessors(fragProto, ["storage"], null);
             }
             bridgeProp(styleProto, "disabled", "IHTMLElement3.disabled", false);
             if (document.body)
@@ -2201,7 +2500,8 @@
                         N.hostMethod(fn);
             const docProto = Object.getPrototypeOf(document);
             bridgeProp(docProto, "styleSheets", "IHTMLDocument2.styleSheets", false);
-            const cssProto = Object.getPrototypeOf(document.createElement("div").style);
+            const cssStyle = document.createElement("div").style;
+            const cssProto = Object.getPrototypeOf((() => { try { return cssStyle[Symbol.for("lnt.styleInner")]; } catch (e) { return undefined; } })() || cssStyle);
             if (cssProto && !("removeAttribute" in cssProto)) {
                 const cssName = n => n.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
                 const expandoName = (style, n) => !n.includes("-") && Object.prototype.hasOwnProperty.call(style, n);
@@ -2278,19 +2578,27 @@
             const styleDesc = styleOwner && Object.getOwnPropertyDescriptor(styleOwner, "style");
             if (cssSelf && styleDesc && styleDesc.get && !styleDesc.get.__lntStyleView)
                 Object.defineProperty(styleOwner, "style", { configurable: true, enumerable: styleDesc.enumerable, set: styleDesc.set,
-                    get: Object.assign(function () { return styleView(styleDesc.get.call(this)); }, { __lntStyleView: true }) });
+                    get: Object.assign(function () { return styleView(styleDesc.get.call(this), "MSStyleCSSProperties"); }, { __lntStyleView: true }) });
             if (mode < 9)
                 installLegacyToString(document);
+            installParsedDocToString();
             const curDesc = htmlProto && Object.getOwnPropertyDescriptor(htmlProto, "currentStyle");
             if (curProto && curDesc && curDesc.get && !curDesc.get.__lntStyleView)
                 Object.defineProperty(htmlProto, "currentStyle", { configurable: true, enumerable: curDesc.enumerable, set: curDesc.set,
-                    get: Object.assign(function () { return styleView(curDesc.get.call(this)); }, { __lntStyleView: true }) });
+                    get: Object.assign(function () { return styleView(curDesc.get.call(this), "MSCurrentStyleCSSProperties"); }, { __lntStyleView: true }) });
             if (mode < 10)
                 bridgeProp(docProto, "namespaces", "IHTMLDocument4.namespaces", false);
             if (mode < 11) {
                 bridgeProp(docProto, "createEventObject", "IHTMLDocument4.createEventObject", true);
                 bridgeProp(docProto, "selection", "IHTMLDocument2.selection", false);
+                bridgeProp(docProto, "createStyleSheet", "IHTMLDocument2.createStyleSheet", true);
+                bridgeProp(docProto, "fileSize", "IHTMLDocument2.fileSize", false);
             }
+            bridgeProp(g.Document && g.Document.prototype || docProto, "parentWindow", "IHTMLDocument2.parentWindow", false);
+            if (mode < 9 && docProto && !("onstorage" in docProto))
+                handlerAccessors(docProto, ["storage"], null);
+            if (mode >= 9 && g.Node && !("prefix" in g.Node.prototype))
+                Object.defineProperty(g.Node.prototype, "prefix", { configurable: true, get() { return null; } });
             bridgeProp(Object.getPrototypeOf(document.createElement("table")), "tBodies", "IHTMLTable.tBodies", false);
             for (const tag of ["tbody", "thead", "tfoot"])
                 for (const name of ["insertRow", "deleteRow"])
@@ -2300,6 +2608,8 @@
                 Object.defineProperty(document, "createElement", { configurable: true, writable: true, value: function createElement(tag, ...rest) {
                     if (new.target)
                         reflectFail(0x800a01b6);
+                    if (!this || this.nodeType !== 9)
+                        reflectFail(0x800a0005);
                     const text = String(tag);
                     if (!text.startsWith("<"))
                         return plainCreateElement.call(this, tag, ...rest);
@@ -2331,6 +2641,91 @@
                 Object.defineProperty(fn, "__lntLive", { value: true });
                 Object.defineProperty(p, name, d.get ? { configurable: true, enumerable: d.enumerable, get: fn, set: d.set } : { configurable: true, enumerable: d.enumerable, writable: d.writable, value: fn });
             };
+            const enumeratedPut = (tag, name, keywords, invalid, anyTag) => {
+                for (let q = Object.getPrototypeOf(document.createElement(tag)); q && q !== Object.prototype; q = Object.getPrototypeOf(q)) {
+                    const d = Object.getOwnPropertyDescriptor(q, name);
+                    if (!d || typeof d.set !== "function" || !d.configurable || d.set.__lntEnumerated)
+                        continue;
+                    const write = d.set;
+                    const set = { set [name](v) {
+                        const lower = typeof v === "string" ? v.toLowerCase() : v;
+                        write.call(this, typeof v === "string" && keywords.includes(lower) ? lower : v);
+                    } };
+                    const wrapped = Object.getOwnPropertyDescriptor(set, name).set;
+                    Object.defineProperty(wrapped, "__lntEnumerated", { value: true });
+                    const read = d.get;
+                    const get = invalid === undefined || typeof read !== "function" ? read : Object.getOwnPropertyDescriptor({ get [name]() {
+                        const raw = read.call(this);
+                        if (typeof raw !== "string" || (!anyTag && this.localName !== tag))
+                            return raw;
+                        const lower = raw.toLowerCase();
+                        return keywords.includes(lower) ? lower : invalid;
+                    } }, name).get;
+                    Object.defineProperty(q, name, { configurable: true, enumerable: d.enumerable, get, set: wrapped });
+                }
+            };
+            const labelProto = [typeof g.HTMLLabelElement === "function" ? g.HTMLLabelElement.prototype : null, Object.getPrototypeOf(document.createElement("label"))]
+                .find(q => q && q.isPrototypeOf(document.createElement("label")) && !q.isPrototypeOf(document.createElement("div")));
+            if (labelProto && !("htmlFor" in labelProto))
+                Object.defineProperty(labelProto, "htmlFor", { configurable: true, enumerable: true,
+                    get() { return this.getAttribute("for") ?? ""; }, set(v) { this.setAttribute("for", String(v)); } });
+            enumeratedPut("div", "dir", ["ltr", "rtl"], "", true);
+            enumeratedPut("form", "method", ["get", "post"]);
+            enumeratedPut("input", "type", ["button", "checkbox", "color", "date", "datetime-local", "email", "file", "hidden", "image", "month",
+                "number", "password", "radio", "range", "reset", "search", "submit", "tel", "text", "time", "url", "week"], "text");
+            let nsOwner = document.createElement("div");
+            while (nsOwner && (!Object.prototype.hasOwnProperty.call(nsOwner, "getAttributeNS") || colorProtoSet.has(nsOwner) || reflectProtoSet.has(nsOwner)))
+                nsOwner = Object.getPrototypeOf(nsOwner);
+            if (nsOwner && !attrNamespaceOwners.has(nsOwner)) {
+                attrNamespaceOwners.add(nsOwner);
+                const nsName = ns => ns === null || ns === undefined ? null :
+                    (s => s === "" ? null : s)(typeof ns === "object" && documentMode(g.document) < 10 ? "" + ns : String(ns));
+                const localOf = name => name.slice(name.indexOf(":") + 1);
+                const shadowOf = el => attrShadows.get(el) || [];
+                const findNS = (el, ns, local) => [...el.attributes, ...shadowOf(el)].find(a =>
+                    (attrNamespaces.has(a) ? attrNamespaces.get(a) : a.shadowNamespace !== undefined ? a.shadowNamespace : null) === ns &&
+                    localOf(a.name) === local) || null;
+                const methods = {
+                    getAttributeNS(ns, local) { const a = findNS(this, nsName(ns), String(local)); return a ? a.value : ""; },
+                    hasAttributeNS(ns, local) { return !!findNS(this, nsName(ns), String(local)); },
+                    removeAttributeNS(ns, local) {
+                        const a = findNS(this, nsName(ns), String(local));
+                        if (a && a.shadowNamespace !== undefined)
+                            attrShadows.set(this, shadowOf(this).filter(x => x !== a));
+                        else if (a) {
+                            this.removeAttributeNode(a);
+                            const next = shadowOf(this).find(x => x.name === a.name);
+                            if (next) {
+                                attrShadows.set(this, shadowOf(this).filter(x => x !== next));
+                                this.setAttribute(next.name, next.value);
+                                const promoted = this.getAttributeNode(next.name);
+                                if (promoted)
+                                    attrNamespaces.set(promoted, next.shadowNamespace);
+                            }
+                        }
+                    },
+                    setAttributeNS(ns, qname, v) {
+                        const space = nsName(ns), name = String(qname);
+                        if (space === null && name.includes(":"))
+                            throw newDomException(14);
+                        const found = findNS(this, space, localOf(name));
+                        if (found) {
+                            found.value = String(v);
+                            return;
+                        }
+                        if (this.hasAttribute(name)) {
+                            attrShadows.set(this, [...shadowOf(this), { name, value: String(v), shadowNamespace: space }]);
+                            return;
+                        }
+                        this.setAttribute(name, String(v));
+                        const a = this.getAttributeNode(name);
+                        if (a)
+                            attrNamespaces.set(a, space);
+                    },
+                };
+                for (const name of Object.keys(methods))
+                    Object.defineProperty(nsOwner, name, { configurable: true, writable: true, enumerable: true, value: methods[name] });
+            }
             liveGetter(document, "childNodes");
             liveGetter(document, "styleSheets");
             liveGetter(document.createElement("div"), "getClientRects");
@@ -2344,6 +2739,37 @@
                 } }.toString;
                 Object.defineProperty(toString, "__lntProtoSafe", { value: true });
                 Object.defineProperty(p, "toString", { configurable: d.configurable, enumerable: d.enumerable, writable: d.writable, value: toString });
+            }
+            if (!g.Option)
+                g.Option = function Option(text, value, defaultSelected, selected) {
+                    const option = document.createElement("option");
+                    if (text !== undefined)
+                        option.textContent = String(text);
+                    if (value !== undefined)
+                        option.setAttribute("value", String(value));
+                    if (defaultSelected)
+                        option.setAttribute("selected", "");
+                    if (selected !== undefined)
+                        option.selected = !!selected;
+                    return option;
+                };
+            if (mode >= 9) {
+                const imgProto = Object.getPrototypeOf(document.createElement("img"));
+                const optionProto = Object.getPrototypeOf(document.createElement("option"));
+                if (typeof g.Image === "function" && g.Image.prototype !== imgProto) {
+                    const Image = function Image(width, height) {
+                        const img = document.createElement("img");
+                        if (width !== undefined)
+                            img.width = width;
+                        if (height !== undefined)
+                            img.height = height;
+                        return img;
+                    };
+                    Image.prototype = imgProto;
+                    g.Image = Image;
+                }
+                if (typeof g.Option === "function" && g.Option.prototype !== optionProto)
+                    try { g.Option.prototype = optionProto; } catch (e) {}
             }
             if (mode >= 9)
                 for (const name of ["DOMParser", "Image", "Option", "XMLHttpRequest", "XDomainRequest", "MutationObserver"]) {
@@ -2361,7 +2787,15 @@
                 const Xhr = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
                 if (typeof Xhr !== "function" || Object.prototype.hasOwnProperty.call(Xhr, "create"))
                     continue;
-                const create = { create() { return new Xhr(); } }.create;
+                const create = function create() {
+                    if (new.target)
+                        reflectFail(0x8000ffff);
+                    return new Xhr();
+                };
+                for (const own of ["arguments", "caller"])
+                    Object.defineProperty(create, own, { configurable: true, writable: false, value: null });
+                delete create.length;
+                delete create.name;
                 Object.defineProperty(create, "toString", { configurable: true, writable: true, value: () => "\nfunction create() {\n    [native code]\n}\n" });
                 Object.defineProperty(Xhr, "create", { configurable: true, writable: true, value: create });
             }
@@ -2369,21 +2803,22 @@
                 Object.defineProperty(document, "createEvent", { configurable: true, writable: true, value: function (name) {
                     return /^messageevent$/i.test(String(name)) ? new g.MessageEvent("") : nativeCreateEvent.call(this, name);
                 } });
-                bridgeProp(g.MessageEvent.prototype, "initMessageEvent", "IDOMMessageEvent.initMessageEvent", true);
+                const messageProto = g.MessageEvent.prototype, messageFields = new WeakMap();
+                const messageDefaults = { data: () => documentMode(g.document) < 10 ? "" : undefined, origin: () => "", source: () => null };
+                for (const name of Object.keys(messageDefaults))
+                    if (!Object.prototype.hasOwnProperty.call(messageProto, name))
+                        Object.defineProperty(messageProto, name, { configurable: true, enumerable: true, get() {
+                            const fields = messageFields.get(this);
+                            return fields && name in fields ? fields[name] : messageDefaults[name]();
+                        } });
+                if (!Object.prototype.hasOwnProperty.call(messageProto, "initMessageEvent"))
+                    Object.defineProperty(messageProto, "initMessageEvent", { configurable: true, writable: true,
+                        value: function initMessageEvent(type, bubbles, cancelable, data, origin, lastEventId, source) {
+                            for (const [name, v] of [["type", String(type)], ["bubbles", !!bubbles], ["cancelable", !!cancelable]])
+                                try { Object.defineProperty(this, name, { configurable: true, writable: true, value: v }); } catch (e) {}
+                            messageFields.set(this, { data: String(data), origin: String(origin), source: source ?? null });
+                        } });
             }
-            if (!g.Option)
-                g.Option = function Option(text, value, defaultSelected, selected) {
-                    const option = document.createElement("option");
-                    if (text !== undefined)
-                        option.textContent = String(text);
-                    if (value !== undefined)
-                        option.setAttribute("value", String(value));
-                    if (defaultSelected)
-                        option.setAttribute("selected", "");
-                    if (selected !== undefined)
-                        option.selected = !!selected;
-                    return option;
-                };
             if (mode < 9)
                 for (const name of ["Image", "Option"])
                     if (g[name] && !("create" in g[name]))
@@ -2405,8 +2840,28 @@
                 bridgeProp(commentProto, "removeNode", "IHTMLDOMNode.removeNode", true);
                 bridgeProp(commentProto, "doScroll", "IHTMLElement2.doScroll", true);
                 bridgeProp(commentProto, "clientTop", "IHTMLElement2.clientTop", false);
+                bridgeProp(commentProto, "readyState", "IHTMLElement2.readyState", false);
+                bridgeProp(commentProto, "title", "IHTMLElement.title", false);
             }
             const attrProto = document.createAttribute ? Object.getPrototypeOf(document.createAttribute("x")) : null;
+            if (mode >= 9 && typeof g.Node === "function" && !("isSupported" in g.Node.prototype))
+                Object.defineProperty(g.Node.prototype, "isSupported", { configurable: true, enumerable: true, writable: true,
+                    value: function isSupported() { return true; } });
+            const nodeValueProbe = attrProto && document.createAttribute("x");
+            if (nodeValueProbe) {
+                nodeValueProbe.value = "x";
+                let nvOwner = attrProto;
+                while (nvOwner && !Object.prototype.hasOwnProperty.call(nvOwner, "nodeValue"))
+                    nvOwner = Object.getPrototypeOf(nvOwner);
+                const nv = nvOwner && Object.getOwnPropertyDescriptor(nvOwner, "nodeValue");
+                if (nodeValueProbe.nodeValue === null && nv && nv.get && nv.configurable)
+                    Object.defineProperty(nvOwner, "nodeValue", { configurable: true, enumerable: nv.enumerable,
+                        get() { return attrProto.isPrototypeOf(this) ? (this.ownerElement || mode >= 9 ? this.value : null) : nv.get.call(this); },
+                        set(v) { if (attrProto.isPrototypeOf(this)) this.value = v; else if (nv.set) nv.set.call(this, v); } });
+            }
+            const nodeProto = typeof g.Node === "function" && g.Node.prototype;
+            if (attrProto && nodeProto && nodeProto.isPrototypeOf(document.createAttribute("x")) && !("attributes" in nodeProto))
+                Object.defineProperty(nodeProto, "attributes", { configurable: true, enumerable: true, get() { return null; } });
             if (attrProto && !("specified" in attrProto)) {
                 const owner = a => a.ownerElement || null;
                 const delegate = (name, fallback) => function (...args) {
@@ -2439,8 +2894,24 @@
                 shieldModeProps(Object.getPrototypeOf(document.createAttribute("x")), Object.assign(from(8, ["ownerElement"]),
                     from(9, ["compareDocumentPosition", "isDefaultNamespace", "isEqualNode", "isSameNode", "isSupported", "localName",
                              "lookupNamespaceURI", "lookupPrefix", "namespaceURI", "prefix", "textContent"])));
-                shieldModeProps(document.constructor && document.constructor.prototype, from(9, dom9.concat(["defaultView", "head", "createEvent"])));
+                shieldModeProps(document.constructor && document.constructor.prototype, from(9, dom9.concat(["defaultView", "head", "createEvent"])), ["createEvent"]);
             }
+            if (mode >= 9 && document.defaultView !== g) {
+                let viewOwner = document;
+                while (viewOwner && !Object.prototype.hasOwnProperty.call(viewOwner, "defaultView"))
+                    viewOwner = Object.getPrototypeOf(viewOwner);
+                const viewDesc = viewOwner && Object.getOwnPropertyDescriptor(viewOwner, "defaultView");
+                if (viewDesc && viewDesc.configurable)
+                    Object.defineProperty(viewOwner, "defaultView", { configurable: true, enumerable: viewDesc.enumerable,
+                        get() { return this === document ? g : viewDesc.get ? viewDesc.get.call(this) : viewDesc.value; } });
+            }
+            if (mode < 10 && g.performance && typeof g.performance === "object" && Object.prototype.hasOwnProperty.call(g.performance, "now"))
+                delete g.performance.now;
+            if (typeof g.XMLHttpRequest === "function")
+                for (const [name, since] of [["addEventListener", 9], ["removeEventListener", 9], ["dispatchEvent", 9],
+                                             ["response", 10], ["responseType", 10], ["overrideMimeType", 11]])
+                    if (mode < since)
+                        delete g.XMLHttpRequest.prototype[name];
             if (mode >= 9)
                 handlerAccessors(g, ["focusout"], g);
             if (mode >= 10 && !g.ProgressEvent && g.Event)
@@ -2597,6 +3068,137 @@
                     moveToProto(pick(() => perf.navigation), "PerformanceNavigation", ["redirectCount", "toJSON", "type"]);
                     moveToProto(perf, "Performance", ["navigation", ...(mode >= 10 ? ["now"] : []), "timing", "toJSON"]);
                 }
+                const memberStore = new WeakMap();
+                const storedMembers = (name, names) => {
+                    const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
+                    const proto = typeof ctor === "function" && ctor.prototype && typeof ctor.prototype === "object" ? ctor.prototype : null;
+                    if (!proto)
+                        return;
+                    for (const key of names)
+                        if (!Object.prototype.hasOwnProperty.call(proto, key))
+                            Object.defineProperty(proto, key, { configurable: true, enumerable: true,
+                                get() { const m = memberStore.get(this); return m && Object.prototype.hasOwnProperty.call(m, key) ? m[key] : undefined; },
+                                set(v) { let m = memberStore.get(this); if (!m) memberStore.set(this, m = {}); m[key] = v; } });
+                };
+                storedMembers("XMLHttpRequest", ["onload", "onreadystatechange", "ontimeout", "readyState", "responseBody", "responseText", "responseXML",
+                    "status", "statusText", "timeout", ...(mode >= 10 ? ["onabort", "onerror", "onloadend", "onloadstart", "onprogress", "upload", "withCredentials"] : [])]);
+                if (mode < 11 && typeof g.XDomainRequest === "function")
+                    storedMembers("XDomainRequest", ["onerror", "onload", "onprogress", "ontimeout", "responseText", "timeout"]);
+                const xhrProto = typeof g.XMLHttpRequest === "function" ? g.XMLHttpRequest.prototype : null;
+                if (xhrProto) {
+                    for (const key of mode < 10 ? ["response", "responseType", "overrideMimeType"] : mode < 11 ? ["overrideMimeType"] : [])
+                        delete xhrProto[key];
+                }
+                const IE_STYLE_PROTOS = [["CSSStyleDeclaration", null, [["alignContent", 11], ["alignItems", 11], ["alignSelf", 11], "alignmentBaseline", ["animation", 10], ["animationDelay", 10], ["animationDirection", 10], ["animationDuration", 10], ["animationFillMode", 10], ["animationIterationCount", 10], ["animationName", 10], ["animationPlayState", 10], ["animationTimingFunction", 10], ["backfaceVisibility", 10], "background", "backgroundAttachment", "backgroundClip", "backgroundColor", "backgroundImage", "backgroundOrigin", "backgroundPosition", "backgroundRepeat", "backgroundSize", "baselineShift", "border", "borderBottom", "borderBottomColor", "borderBottomLeftRadius", "borderBottomRightRadius", "borderBottomStyle", "borderBottomWidth", "borderCollapse", "borderColor", ["borderImage", 11], ["borderImageOutset", 11], ["borderImageRepeat", 11], ["borderImageSlice", 11], ["borderImageSource", 11], ["borderImageWidth", 11], "borderLeft", "borderLeftColor", "borderLeftStyle", "borderLeftWidth", "borderRadius", "borderRight", "borderRightColor", "borderRightStyle", "borderRightWidth", "borderSpacing", "borderStyle", "borderTop", "borderTopColor", "borderTopLeftRadius", "borderTopRightRadius", "borderTopStyle", "borderTopWidth", "borderWidth", "bottom", "boxShadow", "boxSizing", ["breakAfter", 10], ["breakBefore", 10], ["breakInside", 10], "captionSide", "clear", "clip", "clipPath", "clipRule", "color", ["colorInterpolationFilters", 10], ["columnCount", 10], ["columnFill", 10], ["columnGap", 10], ["columnRule", 10], ["columnRuleColor", 10], ["columnRuleStyle", 10], ["columnRuleWidth", 10], ["columnSpan", 10], ["columnWidth", 10], ["columns", 10], "content", "counterIncrement", "counterReset", "cssFloat", "cssText", "cursor", "direction", "display", "dominantBaseline", "emptyCells", ["enableBackground", 10], "fill", "fillOpacity", "fillRule", ["filter", 10], ["flex", 11], ["flexBasis", 11], ["flexDirection", 11], ["flexFlow", 11], ["flexGrow", 11], ["flexShrink", 11], ["flexWrap", 11], ["floodColor", 10], ["floodOpacity", 10], "font", "fontFamily", ["fontFeatureSettings", 10], "fontSize", "fontSizeAdjust", "fontStretch", "fontStyle", "fontVariant", "fontWeight", "getPropertyPriority", "getPropertyValue", "glyphOrientationHorizontal", "glyphOrientationVertical", "height", "item", ["justifyContent", 11], "kerning", "left", "length", "letterSpacing", ["lightingColor", 10], "lineHeight", "listStyle", "listStyleImage", "listStylePosition", "listStyleType", "margin", "marginBottom", "marginLeft", "marginRight", "marginTop", "marker", "markerEnd", "markerMid", "markerStart", "mask", "maxHeight", "maxWidth", "minHeight", "minWidth", ["msAnimation", 10], ["msAnimationDelay", 10], ["msAnimationDirection", 10], ["msAnimationDuration", 10], ["msAnimationFillMode", 10], ["msAnimationIterationCount", 10], ["msAnimationName", 10], ["msAnimationPlayState", 10], ["msAnimationTimingFunction", 10], ["msBackfaceVisibility", 10], ["msContentZoomChaining", 10], ["msContentZoomLimit", 10], ["msContentZoomLimitMax", 10], ["msContentZoomLimitMin", 10], ["msContentZoomSnap", 10], ["msContentZoomSnapPoints", 10], ["msContentZoomSnapType", 10], ["msContentZooming", 10], ["msFlex", 10], ["msFlexAlign", 10], ["msFlexDirection", 10], ["msFlexFlow", 10], ["msFlexItemAlign", 10], ["msFlexLinePack", 10], ["msFlexNegative", 10], ["msFlexOrder", 10], ["msFlexPack", 10], ["msFlexPositive", 10], ["msFlexPreferredSize", 10], ["msFlexWrap", 10], ["msFlowFrom", 10], ["msFlowInto", 10], ["msFontFeatureSettings", 10], ["msGridColumn", 10], ["msGridColumnAlign", 10], ["msGridColumnSpan", 10], ["msGridColumns", 10], ["msGridRow", 10], ["msGridRowAlign", 10], ["msGridRowSpan", 10], ["msGridRows", 10], ["msHighContrastAdjust", 10], ["msHyphenateLimitChars", 10], ["msHyphenateLimitLines", 10], ["msHyphenateLimitZone", 10], ["msHyphens", 10], ["msImeAlign", 11], ["msOverflowStyle", 10], ["msPerspective", 10], ["msPerspectiveOrigin", 10], ["msScrollChaining", 10], ["msScrollLimit", 10], ["msScrollLimitXMax", 10], ["msScrollLimitXMin", 10], ["msScrollLimitYMax", 10], ["msScrollLimitYMin", 10], ["msScrollRails", 10], ["msScrollSnapPointsX", 10], ["msScrollSnapPointsY", 10], ["msScrollSnapType", 10], ["msScrollSnapX", 10], ["msScrollSnapY", 10], ["msScrollTranslation", 10], ["msTextCombineHorizontal", 11], ["msTextSizeAdjust", 11], ["msTouchAction", 10], ["msTouchSelect", 10], "msTransform", "msTransformOrigin", ["msTransformStyle", 10], ["msTransition", 10], ["msTransitionDelay", 10], ["msTransitionDuration", 10], ["msTransitionProperty", 10], ["msTransitionTimingFunction", 10], ["msUserSelect", 10], ["msWrapFlow", 10], ["msWrapMargin", 10], ["msWrapThrough", 10], "opacity", ["order", 11], "orphans", "outline", "outlineColor", "outlineStyle", "outlineWidth", "overflow", "overflowX", "overflowY", "padding", "paddingBottom", "paddingLeft", "paddingRight", "paddingTop", "pageBreakAfter", "pageBreakBefore", "pageBreakInside", "parentRule", ["perspective", 10], ["perspectiveOrigin", 10], "pointerEvents", "position", "quotes", "removeProperty", "right", "rubyAlign", "rubyOverhang", "rubyPosition", "setProperty", "stopColor", "stopOpacity", "stroke", "strokeDasharray", "strokeDashoffset", "strokeLinecap", "strokeLinejoin", "strokeMiterlimit", "strokeOpacity", "strokeWidth", "tableLayout", "textAlign", "textAlignLast", "textAnchor", "textDecoration", "textIndent", "textJustify", "textOverflow", ["textShadow", 10], "textTransform", "textUnderlinePosition", "top", ["touchAction", 11], ["transform", 10], ["transformOrigin", 10], ["transformStyle", 10], ["transition", 10], ["transitionDelay", 10], ["transitionDuration", 10], ["transitionProperty", 10], ["transitionTimingFunction", 10], "unicodeBidi", "verticalAlign", "visibility", "whiteSpace", "widows", "width", "wordBreak", "wordSpacing", "wordWrap", "zIndex"]],
+                    ["MSCSSProperties", "CSSStyleDeclaration", ["accelerator", "backgroundPositionX", "backgroundPositionY", ["behavior", 9, 10], ["filter", 9, 9], "getAttribute", "imeMode", "layoutFlow", "layoutGrid", "layoutGridChar", "layoutGridLine", "layoutGridMode", "layoutGridType", "lineBreak", "msBlockProgression", "msInterpolationMode", "removeAttribute", "scrollbar3dLightColor", "scrollbarArrowColor", "scrollbarBaseColor", "scrollbarDarkShadowColor", "scrollbarFaceColor", "scrollbarHighlightColor", "scrollbarShadowColor", "scrollbarTrackColor", "setAttribute", "styleFloat", "textAutospace", "textJustifyTrim", "textKashida", "textKashidaSpace", "writingMode", "zoom"]],
+                    ["MSStyleCSSProperties", "MSCSSProperties", ["pixelBottom", "pixelHeight", "pixelLeft", "pixelRight", "pixelTop", "pixelWidth", "posBottom", "posHeight", "posLeft", "posRight", "posTop", "posWidth", "textDecorationBlink", "textDecorationLineThrough", "textDecorationNone", "textDecorationOverline", "textDecorationUnderline"]],
+                    ["MSCurrentStyleCSSProperties", "MSCSSProperties", ["blockDirection", "clipBottom", "clipLeft", "clipRight", "clipTop", "hasLayout"]]];
+                const ieForwardMembers = (name, parentName, members, sample) => {
+                    const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
+                    const proto = typeof ctor === "function" && ctor.prototype && typeof ctor.prototype === "object" ? ctor.prototype : null;
+                    if (!proto)
+                        return;
+                    const parent = parentName && Object.prototype.hasOwnProperty.call(g, parentName) && typeof g[parentName] === "function" ? g[parentName].prototype : null;
+                    if (parent && Object.getPrototypeOf(proto) === Object.prototype && !Object.prototype.isPrototypeOf.call(proto, parent))
+                        Object.setPrototypeOf(proto, parent);
+                    const foreign = self => self !== null && (typeof self === "object" || typeof self === "function") && !Object.prototype.isPrototypeOf.call(proto, self) && self !== proto;
+                    for (const m of members) {
+                        if (typeof m !== "string" && (mode < m[1] || (m.length > 2 && mode > m[2])))
+                            continue;
+                        const key = typeof m === "string" ? m : m[0];
+                        if (Object.prototype.hasOwnProperty.call(proto, key))
+                            continue;
+                        if (sample && typeof pick(() => sample[key]) === "function")
+                            Object.defineProperty(proto, key, { configurable: true, writable: true, enumerable: true, value: { [key](...args) {
+                                if (!foreign(this))
+                                    throw new g.TypeError("Invalid calling object");
+                                return Reflect.get(this, key).apply(this, args);
+                            } }[key] });
+                        else
+                            Object.defineProperty(proto, key, { configurable: true, enumerable: true,
+                                get: Object.getOwnPropertyDescriptor({ get [key]() {
+                                    if (!foreign(this))
+                                        throw new g.TypeError("Invalid calling object");
+                                    return Reflect.get(this, key);
+                                } }, key).get,
+                                set: Object.getOwnPropertyDescriptor({ set [key](v) {
+                                    if (!foreign(this))
+                                        throw new g.TypeError("Invalid calling object");
+                                    Reflect.set(this, key, v);
+                                } }, key).set });
+                    }
+                };
+                const styleSample = pick(() => document.createElement("div").style);
+                for (const [name, parentName, members] of IE_STYLE_PROTOS)
+                    ieForwardMembers(name, parentName, members, styleSample);
+                const IE_EVENT_PROTOS = [
+                    ["Event", ["AT_TARGET", "BUBBLING_PHASE", "CAPTURING_PHASE", "bubbles", "cancelBubble", "cancelable", "currentTarget", "defaultPrevented", "eventPhase", "initEvent", "isTrusted", "preventDefault", "srcElement", "stopImmediatePropagation", "stopPropagation", "target", "timeStamp", "type"]],
+                    ["UIEvent", ["detail", "initUIEvent", "view"]],
+                    ["MouseEvent", ["altKey", "button", "buttons", "clientX", "clientY", "ctrlKey", "fromElement", "getModifierState", "initMouseEvent", "layerX", "layerY", "metaKey", "offsetX", "offsetY", "pageX", "pageY", "relatedTarget", "screenX", "screenY", "shiftKey", "toElement", "which", "x", "y"]],
+                    ["KeyboardEvent", ["DOM_KEY_LOCATION_JOYSTICK", "DOM_KEY_LOCATION_LEFT", "DOM_KEY_LOCATION_MOBILE", "DOM_KEY_LOCATION_NUMPAD", "DOM_KEY_LOCATION_RIGHT", "DOM_KEY_LOCATION_STANDARD", "altKey", "char", "charCode", "ctrlKey", "getModifierState", "initKeyboardEvent", "key", "keyCode", "locale", "location", "metaKey", "repeat", "shiftKey", "which"]],
+                    ["CustomEvent", ["detail", "initCustomEvent"]],
+                    ["MessageEvent", ["data", "initMessageEvent", "origin", ["ports", 10], "source"]],
+                    ["StorageEvent", ["initStorageEvent", "key", "newValue", "oldValue", "storageArea", "url"]],
+                    ["ProgressEvent", ["initProgressEvent", "lengthComputable", "loaded", "total"]],
+                    ["PageTransitionEvent", ["persisted"]]];
+                const ieShadows = new WeakSet();
+                const ieShadowResolve = (self, key) => {
+                    for (let q = self; q; q = Object.getPrototypeOf(q)) {
+                        const d = Object.getOwnPropertyDescriptor(q, key);
+                        if (d && !ieShadows.has(d.get || d.value))
+                            return d;
+                    }
+                    return null;
+                };
+                const ieShadowMembers = (name, members) => {
+                    const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
+                    const proto = typeof ctor === "function" && ctor.prototype && typeof ctor.prototype === "object" ? ctor.prototype : null;
+                    if (!proto)
+                        return;
+                    for (const m of members) {
+                        if (typeof m !== "string" && (mode < m[1] || (m.length > 2 && mode > m[2])))
+                            continue;
+                        const key = typeof m === "string" ? m : m[0];
+                        if (Object.prototype.hasOwnProperty.call(proto, key) || /^[A-Z_]+$/.test(key))
+                            continue;
+                        if (/^(init[A-Za-z]*Event|getModifierState|preventDefault|stopPropagation|stopImmediatePropagation|addImport|addPageRule|addRule|deleteRule|insertRule|removeImport|removeRule|serializeToString)$/.test(key)) {
+                            const method = { [key](...args) {
+                                const d = ieShadowResolve(this, key);
+                                if (!d || typeof (d.get ? d.get.call(this) : d.value) !== "function")
+                                    throw new g.TypeError("Invalid calling object");
+                                return (d.get ? d.get.call(this) : d.value).apply(this, args);
+                            } }[key];
+                            ieShadows.add(method);
+                            Object.defineProperty(proto, key, { configurable: true, writable: true, enumerable: true, value: method });
+                        } else {
+                            const get = Object.getOwnPropertyDescriptor({ get [key]() {
+                                const d = ieShadowResolve(this, key);
+                                return d ? (d.get ? d.get.call(this) : d.value) : undefined;
+                            } }, key).get;
+                            const set = Object.getOwnPropertyDescriptor({ set [key](v) {
+                                const d = ieShadowResolve(this, key);
+                                if (d && d.set)
+                                    d.set.call(this, v);
+                                else if (!d || d.writable)
+                                    Object.defineProperty(this, key, { configurable: true, enumerable: true, writable: true, value: v });
+                            } }, key).set;
+                            ieShadows.add(get);
+                            Object.defineProperty(proto, key, { configurable: true, enumerable: true, get, set });
+                        }
+                    }
+                };
+                for (const [name, members] of IE_EVENT_PROTOS)
+                    ieShadowMembers(name, members);
+                if (typeof g.Event === "function" && g.Event.prototype && Object.prototype.hasOwnProperty.call(g.Event.prototype, "composedPath"))
+                    delete g.Event.prototype.composedPath;
+                for (const [name, parentName] of [["CSSStyleSheet", "StyleSheet"], ["CSSStyleRule", "CSSRule"]]) {
+                    const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null, parent = Object.prototype.hasOwnProperty.call(g, parentName) ? g[parentName] : null;
+                    if (typeof ctor === "function" && typeof parent === "function" && ctor.prototype && parent.prototype &&
+                        Object.getPrototypeOf(ctor.prototype) === Object.prototype && Object.getPrototypeOf(parent.prototype) === Object.prototype)
+                        Object.setPrototypeOf(ctor.prototype, parent.prototype);
+                }
+                for (const [name, members] of [["StyleSheet", ["disabled", "href", "media", "ownerNode", "parentStyleSheet", "title", "type"]], ["CSSStyleSheet", ["addImport", "addPageRule", "addRule", "cssRules", "cssText", "deleteRule", "href", "id", "imports", "insertRule", "isAlternate", "isPrefAlternate", "ownerRule", "owningElement", "pages", "readOnly", "removeImport", "removeRule", "rules"]], ["CSSStyleRule", ["readOnly", "selectorText", "style"]], ["XMLSerializer", ["serializeToString"]]])
+                    ieShadowMembers(name, members);
                 const evProto = name => {
                     const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
                     return typeof ctor === "function" && ctor.prototype && typeof ctor.prototype === "object" ? ctor.prototype : null;
@@ -2628,6 +3230,8 @@
                     } });
                 ieShapeInterfaces(mode);
             }
+            if (!Object.prototype.hasOwnProperty.call(g, "closed"))
+                Object.defineProperty(g, "closed", { configurable: true, enumerable: true, get: () => false });
             if (mode >= 9 && typeof g.Window === "function" && g.Window.prototype && Object.getPrototypeOf(g) !== g.Window.prototype) {
                 const windowProto = g.Window.prototype;
                 for (const name of Object.getOwnPropertyNames(g))
@@ -2638,10 +3242,73 @@
                 Object.setPrototypeOf(windowProto, Object.getPrototypeOf(g));
                 Object.setPrototypeOf(g, windowProto);
             }
+            if (mode >= 9) {
+                let owner = document;
+                while (owner && !Object.prototype.hasOwnProperty.call(owner, "createElement"))
+                    owner = Object.getPrototypeOf(owner);
+                const createDesc = owner && Object.getOwnPropertyDescriptor(owner, "createElement");
+                if (createDesc && typeof createDesc.value === "function" && createDesc.configurable && !thisCheckedCreates.has(createDesc.value)) {
+                    const plainCreate = createDesc.value;
+                    const checked = function createElement(tag, ...rest) {
+                        if (new.target || !this || this.nodeType !== 9)
+                            reflectFail(0x8000ffff);
+                        return plainCreate.call(this, tag, ...rest);
+                    };
+                    for (const key of Reflect.ownKeys(checked))
+                        if (!Object.prototype.hasOwnProperty.call(plainCreate, key))
+                            delete checked[key];
+                    for (const key of Reflect.ownKeys(plainCreate))
+                        Object.defineProperty(checked, key, Object.getOwnPropertyDescriptor(plainCreate, key));
+                    Object.setPrototypeOf(checked, Object.getPrototypeOf(plainCreate));
+                    thisCheckedCreates.add(checked);
+                    Object.defineProperty(owner, "createElement", { configurable: true, enumerable: createDesc.enumerable, writable: createDesc.writable, value: checked });
+                }
+                const objectFormProtos = new Set(), elementProto = g.Element && g.Element.prototype, objectForm = Object.prototype.toString;
+                const samples = [document.createTextNode(""), document.createComment(""), document.createAttribute("x"), document.doctype, document,
+                                 ...["script", "style", "textarea", "title"].map(tag => document.createElement(tag))];
+                for (const type of ["text/xml", "image/svg+xml", "application/xhtml+xml"])
+                    try { samples.push(new g.DOMParser().parseFromString("<a/>", type)); } catch (e) {}
+                for (const sample of samples)
+                    for (let p = sample ? Object.getPrototypeOf(sample) : null; p && p !== Object.prototype && p !== Array.prototype; p = Object.getPrototypeOf(p))
+                        if (Object.prototype.hasOwnProperty.call(p, "toString") && !objectFormProtos.has(p) && p !== elementProto && !(g.Node && p === g.Node.prototype))
+                            objectFormProtos.add(p);
+                for (const p of objectFormProtos) {
+                    const desc = Object.getOwnPropertyDescriptor(p, "toString"), orig = desc.value;
+                    if (typeof orig !== "function" || !desc.configurable)
+                        continue;
+                    Object.defineProperty(p, "toString", { configurable: true, enumerable: desc.enumerable, writable: desc.writable, value: { toString(...args) {
+                        if (elementProto && Object.prototype.hasOwnProperty.call(elementProto, "toString"))
+                            return orig.apply(this, args);
+                        return objectForm.call(this);
+                    } }.toString });
+                }
+                if (g.NodeList && g.NodeList.prototype && !Object.prototype.hasOwnProperty.call(g.NodeList.prototype, "toString"))
+                    Object.defineProperty(g.NodeList.prototype, "toString", { configurable: true, enumerable: false, writable: true,
+                        value: { toString() { return objectForm.call(this); } }.toString });
+                Object.defineProperty(g, Symbol.toStringTag, { configurable: true, enumerable: false, writable: false, value: "Window" });
+                if (typeof g.Window === "function" && g.Window.prototype && !Object.prototype.hasOwnProperty.call(g.Window.prototype, "toString"))
+                    Object.defineProperty(g.Window.prototype, "toString", { configurable: true, enumerable: false, writable: true,
+                        value: { toString() { return "[object Window]"; } }.toString });
+            }
             try { Object.defineProperty(document, "compatMode", { configurable: true, get: () => mode > 5 ? "CSS1Compat" : "BackCompat" }); } catch (e) {}
+            if (mode < 9) {
+                const deleteHook = (o, key) => {
+                    if (o === g || mode < 8)
+                        throw scriptError(g.TypeError, 0x1bd);
+                    if (!(key in o))
+                        throw scriptError(g.TypeError, 0x1b6);
+                };
+                N.deleteHook(g, deleteHook);
+                if (g.Element)
+                    N.deleteHook(g.Element.prototype, deleteHook);
+            }
             N.state("started");
             parsing = true;
             g.__lntPlugins(document);
+            if (mode >= 9 && g.Element && ieHiddenLayers.has(g.Element.prototype))
+                ieHideExtras(g.HTMLElement && g.HTMLElement.prototype, ieMembers("HTMLElement", mode), mode, ieHiddenLayers.get(g.Element.prototype));
+            if (mode >= 9)
+                ieCopyAll(mode);
             const parserList = [...document.querySelectorAll("script")];
             for (const script of parserList)
                 parserScripts.add(script);
@@ -3913,6 +4580,7 @@
             [...el.attributes].filter(a => !attrOnlyNode(el, a.name) && !aliasNode(el, a.name)));
     };
     const attrCollections = new WeakMap(), attrSlots = new WeakMap();
+    g.__lntDelete = (o, name) => Reflect.deleteProperty(Object(o), String(name));
     g.__lntDynamicName = (o, name) => {
         if (!((name in Object(o)) || g.__lntNamedItem(o, name)))
             return false;
@@ -4146,7 +4814,7 @@
         shieldOff++;
         try { return name in Object(o); } finally { shieldOff--; }
     };
-    const shieldModeProps = (proto, since) => {
+    const shieldModeProps = (proto, since, hideValue = []) => {
         if (!proto || shielded.has(proto))
             return;
         shielded.add(proto);
@@ -4162,6 +4830,7 @@
             Object.prototype.hasOwnProperty.call(since, k) && documentMode(g.document) < since[k];
         Object.setPrototypeOf(proto, new Proxy(base, {
             has: (t, k) => !hiddenNow(k) && k in t,
+            get: (t, k, r) => hideValue.includes(k) && hiddenNow(k) ? undefined : Reflect.get(t, k, r),
             getPrototypeOf: t => t,
         }));
     };
@@ -4558,8 +5227,9 @@
             return null;
         return d.getElementById(name);
     };
-    const documentNamed = (d, name) => [...d.querySelectorAll("object[name],embed[name],form[name],img[name],iframe[name],applet[name]")]
-        .find(e => e.getAttribute("name") === name) ?? null;
+    const documentNamed = (d, name) => [...d.querySelectorAll("object[name],embed[name],form[name],img[name],iframe[name],applet[name],object[id],applet[id]")]
+        .find(e => e.getAttribute("name") === name || (e.getAttribute("id") === name && (e.localName === "object" || e.localName === "applet" || e.hasAttribute("name")))) ?? null;
+    const documentNames = d => [...new Set([...d.querySelectorAll("applet[name],embed[name],form[name],iframe[name],img[name],object[name]")].map(e => e.getAttribute("name")))];
     g.__lntNamedItem = (o, name) => {
         if (!o || o.nodeType !== 9 || typeof o.querySelectorAll !== "function" || !documentNamed(o, name))
             return false;
@@ -4692,7 +5362,7 @@
             }
         }
     };
-    let legacyReading = 0, legacyModes = null, attributeSet = null;
+    let legacyReading = 0, legacyModes = null, attributeSet = null, attributeRemove = null;
     const legacyModeOf = el => {
         const d = el.ownerDocument || g.document;
         if (!legacyModes) {
@@ -4760,13 +5430,27 @@
             set(v) { Object.defineProperty(this, name, { configurable: true, enumerable: true, writable: true, value: v }); } });
     };
     const legacyAttributeOwners = new WeakSet(), legacyRemoveOwners = new WeakSet();
+    const ie8DefaultAttributes = {
+        td: { rowspan: "1", colspan: "1" }, input: { type: "text", disabled: "", checked: "" }, area: { shape: "rect" }, a: { shape: "" },
+        form: { enctype: "application/x-www-form-urlencoded", method: "get" }, button: { type: "submit" },
+        iframe: { frameborder: "1", scrolling: "auto" }, frame: { frameborder: "1", scrolling: "auto" }, col: { span: "1" },
+    };
+    const inputTypes = ["button", "checkbox", "color", "date", "datetime-local", "email", "file", "hidden", "image", "month",
+                        "number", "password", "radio", "range", "reset", "search", "submit", "tel", "text", "time", "url", "week"];
+    const attrNamespaceOwners = new WeakSet(), attrNamespaces = new WeakMap(), attrShadows = new WeakMap();
     const legacySetup = document => {
         let owner = document.createElement("div");
         while (owner && (!Object.prototype.hasOwnProperty.call(owner, "setAttribute") || colorProtoSet.has(owner) || reflectProtoSet.has(owner)))
             owner = Object.getPrototypeOf(owner);
         if (owner && !legacyAttributeOwners.has(owner)) {
             legacyAttributeOwners.add(owner);
-            const set = owner.setAttribute, get = owner.getAttribute;
+            const set = owner.setAttribute, nodeGet = owner.getAttribute;
+            const get = function (name, ...rest) {
+                const key = String(name).toLowerCase(), defaults = Object.prototype.hasOwnProperty.call(ie8DefaultAttributes, this.localName) && legacyModeOf(this) === 8 && ie8DefaultAttributes[this.localName];
+                if (defaults && Object.prototype.hasOwnProperty.call(defaults, key) && ![...this.attributes].some(a => a.name.toLowerCase() === key))
+                    return defaults[key];
+                return String(name) === "class" && !this.hasAttribute("class") ? null : nodeGet.call(this, name, ...rest);
+            };
             attributeSet = set;
             const hostCall = (fn, el, args) => {
                 if (el === null || typeof el !== "object" || owner.isPrototypeOf(el))
@@ -4780,8 +5464,22 @@
                 finally { Object.setPrototypeOf(el, proto); }
             };
             Object.defineProperty(owner, "setAttribute", { configurable: true, writable: true, value: function (name, v, flags) {
-                if (legacyModeOf(this) >= 8)
-                    return hostCall(set, this, [name, v]);
+                if (legacyModeOf(this) === 8 && typeof v !== "object") {
+                    const key = String(name).toLowerCase(), text = String(v), lower = text.toLowerCase();
+                    const keywords = key === "dir" ? ["ltr", "rtl"] : key === "method" && this.localName === "form" ? ["get", "post"] :
+                        key === "type" && this.localName === "input" ? inputTypes : null;
+                    if (keywords && keywords.includes(lower))
+                        return hostCall(set, this, [name, lower]);
+                    if (key === "disabled" || key === "checked")
+                        return hostCall(set, this, [name, key]);
+                }
+                if (legacyModeOf(this) >= 8) {
+                    const result = hostCall(set, this, [name, legacyModeOf(this) < 10 && v !== null && typeof v === "object" ? "" + v : v]);
+                    const handlerName = String(name).toLowerCase();
+                    if (legacyModeOf(this) >= 9 && legacyModeOf(this) < 11 && /^on[a-z]+$/.test(handlerName) && handlerName in this && typeof g.__lntInlineHandler === "function")
+                        setHandler(this, handlerName.slice(2), g.__lntInlineHandler(String(v)));
+                    return result;
+                }
                 const key = String(name);
                 const prop = legacyProperty(this, key, flags === undefined || (flags & 1) !== 0);
                 const text = v === null || v === undefined ? "null" : String(v);
@@ -4980,18 +5678,23 @@
             owner = Object.getPrototypeOf(owner);
         if (owner && !legacyRemoveOwners.has(owner)) {
             const remove = owner.removeAttribute;
+            attributeRemove = remove;
             legacyRemoveOwners.add(owner);
             owner.removeAttribute = function (name) {
                 const key = String(name);
                 const own = Object.prototype.hasOwnProperty.call(this, key);
                 const had = this.hasAttribute(key) || own || (key === "style" && documentMode(this.ownerDocument || g.document) < 8);
-                if (own)
-                    delete this[key];
+                if (own && documentMode(this.ownerDocument || g.document) < 9)
+                    Reflect.deleteProperty(this, key);
+                const attributeHandler = this.hasAttribute(key) && /^on[a-z]+$/i.test(key) && key.toLowerCase() in this;
                 remove.call(this, key);
+                if (attributeHandler && documentMode(this.ownerDocument || g.document) >= 9 && documentMode(this.ownerDocument || g.document) < 11)
+                    setHandler(this, key.toLowerCase().slice(2), null);
                 return documentMode(this.ownerDocument || g.document) < 9 ? had : undefined;
             };
         }
-        const style = Object.getPrototypeOf(document.createElement("div").style);
+        const styleObject = document.createElement("div").style;
+        const style = Object.getPrototypeOf((() => { try { return styleObject[Symbol.for("lnt.styleInner")]; } catch (e) { return undefined; } })() || styleObject);
         if (style && !Object.prototype.hasOwnProperty.call(style, "removeAttribute"))
             Object.defineProperty(style, "removeAttribute", { configurable: true, writable: true, value: function (name) {
                 const key = String(name);
@@ -5019,6 +5722,14 @@
             Object.setPrototypeOf(document, new Proxy(docProto, {
                 get: (t, k, r) => reachable(t, k) || !named(k) ? Reflect.get(t, k, r) : documentNamed(document, k) ?? undefined,
                 has: (t, k) => k in t || (named(k) && !!documentNamed(document, k)),
+                set: (t, k, v, r) => {
+                    if (r === document && !(k in t) && named(k) && documentMode(document) < 9 && documentNamed(document, k))
+                        reflectFail(0x800a01b6);
+                    return Reflect.set(t, k, v, r);
+                },
+                ownKeys: t => [...new Set([...Reflect.ownKeys(t), ...documentNames(document).filter(named)])],
+                getOwnPropertyDescriptor: (t, k) => Reflect.getOwnPropertyDescriptor(t, k) ??
+                    (named(k) && documentNames(document).includes(k) ? { configurable: true, enumerable: true, writable: true, value: documentNamed(document, k) } : undefined),
             }));
             const windowNamed = k => {
                 const d = g.document;
@@ -5058,11 +5769,10 @@
                     get() { return src && src.get ? src.get.call(this) : this.getAttribute("src") || ""; } });
             }
         }
-        const select = Object.getPrototypeOf(document.createElement("select"));
-        if (select && !Object.prototype.hasOwnProperty.call(select, "0"))
-            for (let i = 0; i < 64; i++)
-                Object.defineProperty(select, String(i), { configurable: true, enumerable: false,
-                    get() { return this.querySelectorAll("option")[i] ?? null; } });
+        if (!elementFixups.includes(selectIndexes))
+            elementFixups.push(selectIndexes);
+        for (const el of [...document.querySelectorAll("select")])
+            selectIndexes(el);
     };
     g.__lntPlugins = document => {
         pluginElementSetup(document);
@@ -5988,7 +6698,8 @@
             if (/^messageevent$/i.test(String(name)) && g.MessageEvent)
             {
                 const event = new g.MessageEvent("");
-                try { Object.defineProperty(event, "data", { configurable: true, enumerable: true, writable: true, value: undefined }); } catch (e) {}
+                for (const name of ["data", "origin"])
+                    try { Object.defineProperty(event, name, { configurable: true, enumerable: true, writable: true, value: undefined }); } catch (e) {}
                 return event;
             }
             const kind = String(name).toLowerCase();
@@ -6014,12 +6725,13 @@
             for (const [name, v] of [["type", String(type)], ["bubbles", !!bubbles], ["cancelable", !!cancelable]]) {
                 try { Object.defineProperty(this, name, { configurable: true, writable: true, value: v }); } catch (e) {}
             }
+            const own = (name, v) => Object.defineProperty(this, name, { configurable: true, enumerable: true, writable: true, value: v });
             if (data !== undefined && data !== null && data !== "")
-                this.data = data;
+                own("data", data);
             if (origin !== undefined && origin !== null && origin !== "")
-                this.origin = String(origin);
-            this.lastEventId = lastEventId === undefined || lastEventId === null ? "" : String(lastEventId);
-            this.source = source === undefined ? null : source;
+                own("origin", String(origin));
+            own("lastEventId", lastEventId === undefined || lastEventId === null ? "" : String(lastEventId));
+            own("source", source === undefined ? null : source);
         }),
         "IHTMLWindow6.toStaticHTML": method(html => String(html).replace(/<script[\s\S]*?<\/script>/gi, "")),
         "IHTMLWindow6.msWriteProfilerMark": method(() => {}),
@@ -6135,9 +6847,52 @@
         }
     };
     g.__lntDomExceptionMode(11);
-    const invalidSelector = text => /(^|,)\s*(,|$)/.test(text) || (!/["'\[]/.test(text) && /#(?![\w\u00a0-\uffff\\-])/.test(text));
+    const invalidSelector = text => /(^|,)\s*(,|$)/.test(text) || (!/["'\[]/.test(text) && /#(?![\w\u00a0-\uffff\\-])/.test(text)) ||
+        /\[\s*[^\]"'=!]*!=/.test(text);
+    const selectorParts = text => {
+        const parts = [];
+        let depth = 0, quote = "", start = 0;
+        for (let i = 0; i < text.length; i++) {
+            const c = text[i];
+            if (quote) {
+                if (c === "\\")
+                    i++;
+                else if (c === quote)
+                    quote = "";
+            } else if (c === "\\")
+                i++;
+            else if (c === "\"" || c === "'")
+                quote = c;
+            else if (c === "(" || c === "[")
+                depth++;
+            else if (c === ")" || c === "]")
+                depth--;
+            else if (c === "," && !depth) {
+                parts.push(text.slice(start, i));
+                start = i + 1;
+            }
+        }
+        parts.push(text.slice(start));
+        return parts;
+    };
     g.__lntCheckSelector = (node, text) => {
-        if (!invalidSelector(text))
+        if (!invalidSelector(text)) {
+            const parts = text.includes(",") ? selectorParts(text) : [];
+            if (parts.length > 1) {
+                const owner = node.nodeType === 9 ? node : node.ownerDocument;
+                const probe = owner && typeof owner.createElement === "function" ? owner.createElement("div") : null;
+                if (probe && typeof probe.matches === "function")
+                    for (const part of parts)
+                        probe.matches(part);
+            }
+            return;
+        }
+        if (documentMode(node.ownerDocument || node) >= 9)
+            throw newDomException(12);
+        reflectFail(0x80070057);
+    };
+    g.__lntSelectorError = (node, e) => {
+        if (!(e instanceof Error) || (e.constructor !== Error && e.constructor !== SyntaxError) || errorNumbers.has(e))
             return;
         if (documentMode(node.ownerDocument || node) >= 9)
             throw newDomException(12);
@@ -6312,6 +7067,74 @@
         finally { legacyReading--; }
     };
     const colorProtoSet = new WeakSet(), colorProtos = new WeakMap();
+    const colorHooks = new WeakMap(), colorMerged = new Map();
+    const colorMine = el => {
+        const t = el && el.nodeType === 1 ? colorMerged.get(String(el.localName).toLowerCase()) : null;
+        return t && t.isPrototypeOf(el) ? String(el.localName).toLowerCase() : null;
+    };
+    const colorHook = start => {
+        const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k), ops = ["setAttribute", "getAttribute", "removeAttribute"];
+        let owner = start;
+        while (owner && (colorProtoSet.has(owner) || reflectProtoSet.has(owner) || !ops.every(op => own(owner, op))))
+            owner = Object.getPrototypeOf(owner);
+        if (!owner || ops.some(op => typeof owner[op] !== "function"))
+            return null;
+        let prevs = colorHooks.get(owner);
+        if (prevs)
+            return prevs;
+        prevs = { setAttribute: owner.setAttribute, getAttribute: owner.getAttribute, removeAttribute: owner.removeAttribute };
+        colorHooks.set(owner, prevs);
+        const lowerOf = tag => COLOR_PROPS[tag].map(n => n.toLowerCase());
+        const fns = {
+            setAttribute(name, v, ...rest) {
+                const tag = colorMine(this), lower = String(name).toLowerCase();
+                if (!tag || !lowerOf(tag).includes(lower))
+                    return prevs.setAttribute.call(this, name, v, ...rest);
+                const mode = documentMode(this.ownerDocument || g.document);
+                return prevs.setAttribute.call(this, lower, mode >= 8 ? normalColor(String(v), mode >= 9, mode < 10) : v, ...rest);
+            },
+            getAttribute(name, ...rest) {
+                const tag = colorMine(this), lower = String(name).toLowerCase();
+                if (!tag || !lowerOf(tag).includes(lower))
+                    return prevs.getAttribute.call(this, name, ...rest);
+                return legacyReading || documentMode(this.ownerDocument || g.document) >= 8 ? prevs.getAttribute.call(this, lower, ...rest)
+                    : readColor(this, rawColorAttr(this, lower));
+            },
+            removeAttribute(name, ...rest) {
+                const tag = colorMine(this), lower = String(name).toLowerCase();
+                return prevs.removeAttribute.call(this, tag && lowerOf(tag).includes(lower) ? lower : name, ...rest);
+            },
+        };
+        for (const op of ops) {
+            const d = Object.getOwnPropertyDescriptor(owner, op), fn = { [op]: fns[op] }[op];
+            if (Object.prototype.hasOwnProperty.call(prevs[op], "toString"))
+                Object.defineProperty(fn, "toString", Object.getOwnPropertyDescriptor(prevs[op], "toString"));
+            Object.defineProperty(owner, op, { configurable: d.configurable, enumerable: d.enumerable, writable: d.writable, value: fn });
+        }
+        return prevs;
+    };
+    const colorMerge = (target, tag) => {
+        const base = Object.getPrototypeOf(target), prevs = base && colorHook(base);
+        if (!prevs)
+            return false;
+        colorMerged.set(tag, target);
+        if (colorProtoSet.has(target))
+            return true;
+        const props = {};
+        for (const name of COLOR_PROPS[tag]) {
+            const attr = name.toLowerCase();
+            props[name] = { configurable: true, enumerable: true, get() { return readColor(this, rawColorAttr(this, attr)); }, set(v) {
+                const text = putColor(v);
+                if (text === null)
+                    this.removeAttribute(attr);
+                else
+                    prevs.setAttribute.call(this, attr, text);
+            } };
+        }
+        Object.defineProperties(target, props);
+        colorProtoSet.add(target);
+        return true;
+    };
     const colorProto = (base, tag) => {
         let byTag = colorProtos.get(base);
         if (!byTag)
@@ -6378,6 +7201,7 @@
             Object.setPrototypeOf(el, colorProto(base, tag));
         return el;
     };
+    const thisCheckedCreates = new WeakSet();
     const reflectFail = hr => {
         const e = new g.Error();
         e.number = hr | 0;
@@ -6555,6 +7379,7 @@
             dir: [0, { ...compact, ...type }], menu: [0, { ...compact, ...type }], li: [0, { ...type, value: reflectInt(0, true) }],
             dd: [0, nowrap], dt: [0, nowrap],
             div: [0, { align: reflectList(REFLECT_ALIGN, true), noWrap: reflectBool("nowrap") }],
+            input: [8, { maxLength: reflectDefault(2147483647, /^\s*[-+]?\d/, true), size: reflectDefault(20, /^\s*[-+]?\d/, true), readOnly: reflectBool("readonly") }],
             hr: [0, { align: reflectList(REFLECT_ALIGN, true), noShade: reflectBool("noshade"),
                       width: reflectLength("1", false), size: reflectLength(null, true) }],
             b: [9, phrase], q: [9, phrase], del: [9, phrase], ins: [9, phrase], center: [9, block], pre: [9, block],
@@ -6723,7 +7548,30 @@
         catch (e) { return false; }
         finally { legacyToStringBusy--; }
     };
-    const legacyHostString = { toString() { return this === g ? "[object Window]" : "[object]"; } }.toString;
+    const legacyHostString = { toString() {
+        if (this === null || this === undefined)
+            throw scriptError(g.TypeError, 0x138f);
+        return this === g ? "[object Window]" : "[object]";
+    } }.toString;
+    const parsedDocs = new WeakSet();
+    const installParsedDocToString = () => {
+        const P = g.DOMParser && g.DOMParser.prototype;
+        const desc = P && Object.getOwnPropertyDescriptor(P, "parseFromString");
+        if (!desc || typeof desc.value !== "function" || parsedDocs.has(desc.value))
+            return;
+        const parse = desc.value;
+        const wrapped = ({ parseFromString(text, type, ...rest) {
+            const doc = parse.call(this, text, type, ...rest);
+            if (doc && typeof doc === "object" && String(type).toLowerCase() !== "text/html") {
+                const name = documentMode(g.document) < 11 ? "Document" : "XMLDocument";
+                Object.defineProperty(doc, "toString", { configurable: true, writable: true, value: function toString() { return "[object " + name + "]"; } });
+                Object.defineProperty(doc, Symbol.toStringTag, { configurable: true, value: name });
+            }
+            return doc;
+        } }).parseFromString;
+        parsedDocs.add(wrapped);
+        Object.defineProperty(P, "parseFromString", { configurable: true, writable: true, enumerable: desc.enumerable, value: wrapped });
+    };
     const installLegacyToString = document => {
         if (legacyToStringDone)
             return;
@@ -6783,7 +7631,7 @@
     const styleViews = new WeakMap();
     const STYLE_HIDDEN = { 8: ["setProperty", "removeProperty"] };
     const styleNumber = (k, v) => (k === "zIndex" || k === "z-index") && typeof v === "string" && /^-?\d+$/.test(v) ? +v : v;
-    const styleView = inner => {
+    const styleView = (inner, iface = null) => {
         if (inner === null || typeof inner !== "object")
             return inner;
         let view = styleViews.get(inner);
@@ -6804,7 +7652,7 @@
         };
         const ownName = k => typeof k === "string" && !hidden(k) && k in inner && (mode() < 9 || k.includes("-") || k === "float");
         view = new Proxy({}, {
-            get: (t, k) => Object.prototype.hasOwnProperty.call(t, k) ? Reflect.get(t, k) : read(k),
+            get: (t, k) => k === Symbol.for("lnt.styleInner") ? inner : Object.prototype.hasOwnProperty.call(t, k) ? Reflect.get(t, k) : read(k),
             set: (t, k, v) => {
                 const own = Object.getOwnPropertyDescriptor(t, k);
                 if (own && "value" in own)
@@ -6817,17 +7665,56 @@
             getOwnPropertyDescriptor: (t, k) => Object.prototype.hasOwnProperty.call(t, k) ? Reflect.getOwnPropertyDescriptor(t, k)
                 : ownName(k) ? { configurable: true, enumerable: true, writable: true, value: read(k) } : undefined,
             ownKeys: t => Reflect.ownKeys(t),
-            getPrototypeOf: () => Object.getPrototypeOf(inner),
+            getPrototypeOf: () => {
+                const ctor = iface && mode() >= 9 && Object.prototype.hasOwnProperty.call(g, iface) ? g[iface] : null;
+                return typeof ctor === "function" && ctor.prototype && typeof ctor.prototype === "object" ? ctor.prototype : Object.getPrototypeOf(inner);
+            },
         });
         styleViews.set(inner, view);
         return view;
     };
     const DOCUMENT_COLORS = [["bgColor", "bgColor"], ["fgColor", "text"], ["linkColor", "link"], ["alinkColor", "aLink"], ["vlinkColor", "vLink"]];
+    const selectIndexes = el => {
+        if (!el || el.nodeType !== 1 || String(el.localName).toLowerCase() !== "select" || Object.prototype.hasOwnProperty.call(el, "0"))
+            return el;
+        for (let i = 0; i < 64; i++)
+            Object.defineProperty(el, String(i), { configurable: true, enumerable: false,
+                get() { return this.querySelectorAll("option")[i] ?? null; } });
+        return el;
+    };
+    const formIndexStore = new WeakMap(), formIndexGetters = new WeakSet();
+    const formIndexes = (form, count) => {
+        let store = formIndexStore.get(form);
+        if (!store)
+            formIndexStore.set(form, store = {});
+        for (let i = 0; i < count; i++) {
+            const key = String(i), d = Object.getOwnPropertyDescriptor(form, key);
+            if (d && (formIndexGetters.has(d.get) || !d.configurable))
+                continue;
+            if (d && "value" in d)
+                store[key] = d.value;
+            const get = function () { const control = formControls(this)[i]; return control !== undefined ? control : store[key]; };
+            formIndexGetters.add(get);
+            Object.defineProperty(form, key, { configurable: true, enumerable: false, get, set(v) { store[key] = v; } });
+        }
+    };
+    const formElement = el => {
+        if (!el || el.nodeType !== 1 || String(el.localName).toLowerCase() !== "form")
+            return el;
+        if (!Object.prototype.hasOwnProperty.call(el, "length"))
+            Object.defineProperty(el, "length", { configurable: true, enumerable: false, get() {
+                const count = formControls(this).length;
+                formIndexes(this, count);
+                return count;
+            } });
+        formIndexes(el, formControls(el).length);
+        return el;
+    };
     const elementFixups = [reflectElement, colorElement];
     const fixupElement = el => {
         for (const fix of elementFixups)
             el = fix(el) || el;
-        return el;
+        return formElement(el);
     };
     const fixupTree = root => {
         for (const r of [root, root && root.content])
@@ -7177,7 +8064,7 @@
             this.innerHTML = v == null ? "" : String(v);
             rawNoscript(this);
             if (documentMode(this.ownerDocument) < 9)
-                for (const svg of [...this.querySelectorAll("*")].filter(e => String(e.localName).toLowerCase() === "svg"))
+                for (const svg of [...this.querySelectorAll("*")].filter(e => String(e.localName).toLowerCase() === "svg" || e.namespaceURI === "http://www.w3.org/2000/svg"))
                     svg.remove();
         }),
         "IHTMLRectCollection._newEnum": value(function () { return this._newEnum(); }),
@@ -8397,7 +9284,12 @@
             return null;
         };
     }
+    const windowFactories = { IHTMLImageElementFactory: ["IHTMLWindow2", "Image"], IHTMLOptionElementFactory: ["IHTMLWindow2", "Option"],
+                              IHTMLXMLHttpRequestFactory: ["IHTMLWindow5", "XMLHttpRequest"] };
     g.__lntBridge = (o, iface, name, kind, args) => {
+        /* FIXME: a factory kept across a navigation creates in the current document, not in its detached one */
+        if (o === undefined && windowFactories[iface])
+            o = bridge(g, ...windowFactories[iface], 1, []);
         const result = bridge(o, iface, name, kind, args);
         if (o !== null && typeof o === "object" && o.nodeType === 1 && !/^on[a-z]+$/i.test(name)) {
             if (kind === 2 || kind === 3)
@@ -8425,7 +9317,7 @@
         for (const el of elements) {
             if (!lntIds.has(el)) lntIds.set(el, String(nextId++));
             rendered.set(lntIds.get(el), el);
-            el.setAttribute("data-lntid", lntIds.get(el));
+            (attributeSet || el.setAttribute).call(el, "data-lntid", lntIds.get(el));
             if (el.localName === "input") {
                 const type = (el.getAttribute("type") || "text").toLowerCase();
                 if (type === "checkbox" || type === "radio") { if (el.checked) (attributeSet || el.setAttribute).call(el, "checked", ""); else el.removeAttribute("checked"); }
@@ -8434,7 +9326,7 @@
         }
         const html = "<!DOCTYPE html>" + document.documentElement.outerHTML;
         for (const el of elements)
-            el.removeAttribute("data-lntid");
+            (attributeRemove || el.removeAttribute).call(el, "data-lntid");
         if (target)
             target.removeAttribute("data-lnt-target");
         return html;
