@@ -1352,8 +1352,18 @@
                 return this._body;
             }
             open(method, url, async = true) {
+                const target = resolve(url);
+                if (g.document && documentMode(g.document) < 10) {
+                    let origin = null;
+                    try { origin = new URL(url, document.baseURI || pageUrl.href).origin; } catch (e) {}
+                    if (origin !== null && origin !== "null" && origin !== pageUrl.origin) {
+                        const denied = new g.Error("Access is denied.");
+                        errorNumbers.set(denied, 0x80070005 | 0);
+                        throw denied;
+                    }
+                }
                 this._send = 0;
-                this.method = String(method).toUpperCase(); this.url = resolve(url); this.async = !(async === false || async === 0);
+                this.method = String(method).toUpperCase(); this.url = target; this.async = !(async === false || async === 0);
                 this._headers = []; this._responseHeaders = null; this.status = 0; this.statusText = ""; this.responseText = ""; this.responseXML = null; this._body = null;
                 xhrInternal._state.call(this, 1);
             }
