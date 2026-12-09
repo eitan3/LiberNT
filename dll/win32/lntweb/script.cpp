@@ -448,7 +448,7 @@ NativeExternal(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
     int32_t Operation = 0;
 
     if (Count < 3 || JS_ToInt32(Context, &Operation, Arguments[0]) ||
-        Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::Release ||
+        Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::Object ||
         JS_ToFloat64(Context, &Call.Target, Arguments[1]))
         return JS_ThrowTypeError(Context, "bad external request");
     Call.Operation = (ExternalOperation)Operation;
