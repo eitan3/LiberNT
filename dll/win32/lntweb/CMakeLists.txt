@@ -2,6 +2,29 @@
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 spec2def(lntweb.dll lntweb.spec)
 
+find_program(LNTWEB_PYTHON_EXECUTABLE NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+set(LNTWEB_PSDK ${REACTOS_SOURCE_DIR}/sdk/include/psdk)
+set(LNTWEB_DELEGATE_IDLS
+    ${LNTWEB_PSDK}/mshtml.idl ${LNTWEB_PSDK}/oleidl.idl ${LNTWEB_PSDK}/ocidl.idl ${LNTWEB_PSDK}/docobj.idl
+    ${LNTWEB_PSDK}/objidl.idl ${LNTWEB_PSDK}/oaidl.idl ${LNTWEB_PSDK}/mshtmhst.idl ${LNTWEB_PSDK}/urlmon.idl
+    ${LNTWEB_PSDK}/hlink.idl ${LNTWEB_PSDK}/servprov.idl ${LNTWEB_PSDK}/dispex.idl ${LNTWEB_PSDK}/objsafe.idl
+    ${LNTWEB_PSDK}/perhist.idl)
+set(LNTWEB_DELEGATES
+    IHTMLDocument2 IHTMLDocument3 IHTMLDocument4 IHTMLDocument5 IHTMLDocument6 IHTMLDocument7 IHTMLDocument8
+    IDocumentEvent IDocumentSelector IDocumentRange IEventTarget IDispatchEx IOleObject IOleDocument
+    IOleInPlaceActiveObject IOleInPlaceObjectWindowless IOleControl IObjectWithSite IOleContainer IObjectSafety
+    IConnectionPointContainer IPersistStreamInit IPersistMoniker IPersistFile IPersistHistory IMonikerProp
+    IHlinkTarget IOleCommandTarget ISupportErrorInfo IProvideMultipleClassInfo)
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/bridges.inc
+    COMMAND ${LNTWEB_PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genbridges.py ${LNTWEB_PSDK}/mshtml.idl ${CMAKE_CURRENT_BINARY_DIR}/bridges.inc
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/genbridges.py ${LNTWEB_PSDK}/mshtml.idl)
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/delegates.inc
+    COMMAND ${LNTWEB_PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genbridges.py --delegates ${CMAKE_CURRENT_BINARY_DIR}/delegates.inc ${LNTWEB_DELEGATE_IDLS} -- ${LNTWEB_DELEGATES}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/genbridges.py ${LNTWEB_DELEGATE_IDLS})
+include_directories(${CMAKE_CURRENT_BINARY_DIR})
+
 list(APPEND SOURCE
     bridge.cpp
     container.cpp
@@ -11,7 +34,9 @@ list(APPEND SOURCE
     script.cpp
     view.cpp
     bridges.h
-    lntwebp.h)
+    lntwebp.h
+    ${CMAKE_CURRENT_BINARY_DIR}/bridges.inc
+    ${CMAKE_CURRENT_BINARY_DIR}/delegates.inc)
 
 add_library(lntweb MODULE
     ${SOURCE}
