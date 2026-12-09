@@ -108,6 +108,7 @@ public:
     ULONGLONG TimeLimit = LNTWEB_SCRIPT_TIME_LIMIT;
     ULONGLONG Ticks = 1;
     bool TickClock = false;
+    bool InTask = false;
     ULONGLONG LastRender = 0;
 
     ULONGLONG Clock() const { return TickClock ? Ticks : GetTickCount64(); }
@@ -857,8 +858,13 @@ NativeScroll(JSContext *Context, JSValueConst, int Count, JSValueConst *Argument
 static JSValue
 NativeEvalScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
+    Script *Self = Owner(Context);
+
     if (Count < 2)
         return JS_UNDEFINED;
+    /* A script of the page start-up gets the whole limit: the set-up of the page before it does not count */
+    if (!Self->InTask)
+        Self->TaskStart = Self->Clock();
     std::string Code = ToString(Context, Arguments[0]), Name = ToString(Context, Arguments[1]);
     JSValue Result = JS_Eval(Context, Code.c_str(), Code.size(), Name.c_str(),
                              JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_DISCARD_RESULT);
@@ -1739,13 +1745,8 @@ Script::Run()
 
         if (GetEnvironmentVariableA("LNTWEB_SCRIPT_TICK_LIMIT", Limit, sizeof(Limit)) - 1 < sizeof(Limit) - 1)
         {
-            ULONGLONG Wanted = strtoull(Limit, nullptr, 10);
-
-            if (Wanted)
-            {
-                TickClock = true;
-                TimeLimit = Wanted;
-            }
+            TickClock = true;
+            TimeLimit = strtoull(Limit, nullptr, 10);
         }
         JS_SetMaxStackSize(Runtime, LNTWEB_SCRIPT_STACK - 512 * 1024);
         JS_SetMemoryLimit(Runtime, LNTWEB_SCRIPT_MEMORY);
@@ -1758,7 +1759,6 @@ Script::Run()
         JS_SetTypedArrayCallable(Context, true);
         JS_SetFunctionCaller(Context, true);
         JS_SetDatePrototypeDate(Context);
-        TaskStart = GetTickCount64();
         if (Install() && SetLayout(Context) && EvalResource(IDR_BOOTSTRAP, "bootstrap.js") && EvalResource(IDR_LINKEDOM, "linkedom.js"))
         {
             JSValue Arguments[3] = { JS_NewStringLen(Context, Html.data(), Html.size()),
@@ -1825,6 +1825,7 @@ Script::Run()
         Pending.swap(Tasks);
         ReleaseSRWLockExclusive(&Lock);
         TaskStart = Clock();
+        InTask = true;
         for (const auto &Task : Pending)
         {
             if (Stopping)
@@ -1844,6 +1845,7 @@ Script::Run()
         FireTimers();
         DrainJobs();
         TaskStart = 0;
+        InTask = false;
         if (!Stopping && Dirty && GetTickCount64() >= LastRender + LNTWEB_RENDER_INTERVAL)
             Render(false);
     }
