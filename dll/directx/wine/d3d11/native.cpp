@@ -145,6 +145,9 @@ class NativeContext;
 class NativeDeviceContextState;
 class NativeTexture2D;
 class NativeRenderTargetView;
+/* DWM holds the frame it shows and the one it composes, and one is published: a present always finds a free transport. */
+static const UINT NATIVE_TRANSPORTS = 4;
+
 class NativeSwapChain;
 class NativeShaderResourceView;
 
@@ -7570,8 +7573,8 @@ public:
     /* A chain whose buffers cannot be handed to DWM copies each frame into
      * the free member of this ring. One frame is on screen and one may be
      * waiting to be picked up, so a third keeps Present from blocking. */
-    NativeTexture2D *transports[3] = {};
-    UINT transport_frame[3] = {}, transport_fills = 0;
+    NativeTexture2D *transports[NATIVE_TRANSPORTS] = {};
+    UINT transport_frame[NATIVE_TRANSPORTS] = {}, transport_fills = 0;
     NativeTexture2D *transport = NULL; /* the latest frame, one of transports */
     NativeTexture2D *resolved = NULL;
     RECT frame_damage[8] = {};
@@ -7618,10 +7621,39 @@ public:
     LUID primary_adapter_luid = {};
     D3DDDI_VIDEO_PRESENT_SOURCE_ID primary_source = 0;
     ID3D11Query *primary_render_query = NULL;
+    ID3D11Fence *primary_fence = NULL;
+    HANDLE primary_fence_event = NULL;
+    UINT64 primary_fence_value = 0;
+    bool primary_fence_failed = false;
     bool primary_in_flight[16] = {};
     UINT primary_slot = 0;
+    /* The completion interrupt sets the fence's event, so the wait ends with the rendering, not at the next clock tick. */
+    bool WaitPrimaryFence()
+    {
+        if (!primary_fence && !primary_fence_failed)
+        {
+            primary_fence_failed = FAILED(device->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_ID3D11Fence,
+                    reinterpret_cast<void **>(&primary_fence)))
+                    || !(primary_fence_event = CreateEventW(NULL, FALSE, FALSE, NULL));
+            if (primary_fence_failed && primary_fence) { primary_fence->Release(); primary_fence = NULL; }
+        }
+        if (!primary_fence) return false;
+        UINT64 value = primary_fence_value + 1;
+        if (FAILED(device->context->Signal(primary_fence, value))) return false;
+        primary_fence_value = value;
+        if (primary_fence->GetCompletedValue() >= value) return true;
+        if (FAILED(primary_fence->SetEventOnCompletion(value, primary_fence_event))) return false;
+        DWORD start = GetTickCount();
+        while (primary_fence->GetCompletedValue() < value && GetTickCount() - start < 2000)
+        {
+            DWORD wait = WaitForSingleObject(primary_fence_event, 2000);
+            if (wait != WAIT_OBJECT_0 && wait != WAIT_TIMEOUT) return false;
+        }
+        return true;
+    }
     HRESULT WaitPrimaryRender()
     {
+        if (WaitPrimaryFence()) return S_OK;
         if (!primary_render_query)
         {
             D3D11_QUERY_DESC qdesc = { D3D11_QUERY_EVENT, 0 };
@@ -7632,7 +7664,9 @@ public:
         device->context->End(primary_render_query);
         device->context->Flush();
         DWORD start = GetTickCount();
-        UINT spins = 0;
+        LARGE_INTEGER frequency, spin_start, now;
+        QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&spin_start);
         for (;;)
         {
             HRESULT hr = device->context->GetData(primary_render_query, NULL, 0, 0);
@@ -7640,7 +7674,9 @@ public:
                 return SUCCEEDED(hr) ? S_OK : hr;
             if (GetTickCount() - start >= 2000)
                 return S_OK;
-            if (++spins <= 8)
+            /* A sleep lasts a clock tick, longer than a frame's rendering usually takes: yield for the first 4 ms. */
+            QueryPerformanceCounter(&now);
+            if ((now.QuadPart - spin_start.QuadPart) * 250 < frequency.QuadPart)
                 SwitchToThread();
             else
                 Sleep(1);
@@ -7719,13 +7755,15 @@ public:
         DeleteCriticalSection(&publish_lock);
         for (UINT i = 0; i < 16; ++i) if (publish_records[i].completion) CloseHandle(publish_records[i].completion);
         if (publishes_drained) CloseHandle(publishes_drained);
-        for (UINT i = 0; i < 3; ++i) if (transports[i]) transports[i]->Drop();
+        for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i) if (transports[i]) transports[i]->Drop();
         if (foreign_target) foreign_target->Drop();
         if (crop_texture) crop_texture->Drop();
         if (window_target) window_target->Drop();
         if (window_staging) window_staging->Drop();
         if (resolved) resolved->Drop();
         if (primary_render_query) { primary_render_query->Release(); primary_render_query = NULL; }
+        if (primary_fence) { primary_fence->Release(); primary_fence = NULL; }
+        if (primary_fence_event) { CloseHandle(primary_fence_event); primary_fence_event = NULL; }
         for (UINT i = 0; i < 16; ++i) if (buffers[i]) buffers[i]->Drop();
         if (device_child) device->ChildRelease();
         else device->Release();
@@ -8497,18 +8535,18 @@ HRESULT NativeSwapChain::Scroll(const DXGI_PRESENT_PARAMETERS *parameters)
  * holds an older frame, so the damage of every present since is copied. */
 HRESULT NativeSwapChain::FillTransport(UINT flags, const DXGI_PRESENT_PARAMETERS *parameters)
 {
-    UINT frame = transport_fills + 1, index = 3;
-    for (UINT i = 0; i < 3; ++i)
+    UINT frame = transport_fills + 1, index = NATIVE_TRANSPORTS;
+    for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i)
     {
         if (transports[i] == transport || !Released(transports[i])) continue;
-        if (index == 3 || transport_frame[i] > transport_frame[index]) index = i;
+        if (index == NATIVE_TRANSPORTS || transport_frame[i] > transport_frame[index]) index = i;
     }
-    if (index == 3)
+    if (index == NATIVE_TRANSPORTS)
     {
         if (flags & DXGI_PRESENT_DO_NOT_WAIT) return DXGI_ERROR_WAS_STILL_DRAWING;
-        HANDLE events[3];
-        UINT candidates[3], count = 0;
-        for (UINT i = 0; i < 3; ++i)
+        HANDLE events[NATIVE_TRANSPORTS];
+        UINT candidates[NATIVE_TRANSPORTS], count = 0;
+        for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i)
         {
             if (transports[i] == transport) continue;
             events[count] = ReleaseEvent(transports[i], NULL);
@@ -9168,7 +9206,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
     primary_desc.ModeDesc.ScanlineOrdering = DXGI_DDI_MODE_SCANLINE_ORDER_PROGRESSIVE;
     primary_desc.ModeDesc.Rotation = DXGI_DDI_MODE_ROTATION_IDENTITY;
     NativeTexture2D *new_buffers[16] = {};
-    NativeTexture2D *new_transports[3] = {};
+    NativeTexture2D *new_transports[NATIVE_TRANSPORTS] = {};
     NativeTexture2D *new_resolved = NULL;
     HRESULT hr = S_OK;
     for (UINT i = 0; i < requested.BufferCount; ++i)
@@ -9209,7 +9247,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
     bool cross_adapter = window && !device->software_render && NativeWindowOnOtherAdapter(window, device->adapter_luid);
     for (UINT i = 0; SUCCEEDED(hr) && !primary
             && (requested.BufferCount == 1 || blt_model || cross_adapter || composition || multisampled
-                || new_publish_format != requested.Format) && i < 3; ++i)
+                || new_publish_format != requested.Format) && i < NATIVE_TRANSPORTS; ++i)
     {
         ID3D11Texture2D *texture = NULL;
         hr = device->CreateTexture(&transport_desc, NULL, &texture, true);
@@ -9229,7 +9267,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
             buffers[i] = new_buffers[i];
             new_buffers[i] = NULL;
         }
-        for (UINT i = 0; i < 3; ++i)
+        for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i)
         {
             if (transports[i]) transports[i]->Drop();
             transports[i] = new_transports[i];
@@ -9255,7 +9293,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
         if (crop_texture) crop_texture->Drop();
         crop_texture = NULL;
     }
-    for (UINT i = 0; i < 3; ++i) if (new_transports[i]) new_transports[i]->Drop();
+    for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i) if (new_transports[i]) new_transports[i]->Drop();
     if (new_resolved) new_resolved->Drop();
     for (UINT i = 0; i < 16; ++i) if (new_buffers[i]) new_buffers[i]->Drop();
     return hr;

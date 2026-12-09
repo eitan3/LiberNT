@@ -2137,6 +2137,12 @@ co_IntSendMessageTimeoutSingle( HWND hWnd,
         goto Cleanup; // Return FALSE
     }
 
+    if ((LONG)uTimeout < 0)
+    {
+        EngSetLastError(ERROR_TIMEOUT);
+        goto Cleanup; // Return FALSE
+    }
+
     if ((uFlags & SMTO_ABORTIFHUNG) && MsqIsHung(ptiSendTo, 4 * MSQ_HUNG))
     {
         // FIXME: Set window hung and add to a list.
