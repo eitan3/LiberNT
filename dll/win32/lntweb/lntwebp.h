@@ -354,7 +354,8 @@ enum class ExternalOperation
     Describe,
     Enumerate,
     Next,
-    Release
+    Release,
+    Object
 };
 
 struct ExternalCall

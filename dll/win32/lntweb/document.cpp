@@ -70,6 +70,9 @@ GuidText(REFGUID Guid)
 #define WM_LNTWEB_PROGRESS (WM_APP + 0x113)
 #define WM_LNTWEB_DOWNLOADING (WM_APP + 0x114)
 #define WM_LNTWEB_DESIGNMODE (WM_APP + 0x115)
+#define WM_LNTWEB_SCRIPTURL (WM_APP + 0x116)
+#define WM_LNTWEB_LOADNAVIGATE (WM_APP + 0x120)
+#define WM_LNTWEB_REFRESH (WM_APP + 0x121)
 #define LNTWEB_UPDATE_TIMER 0x1000
 #define LNTWEB_UPDATE_UI 0x1
 #define LNTWEB_UPDATE_TITLE 0x2
@@ -1050,6 +1053,7 @@ private:
     ConnectionPoint m_Events2Point{ static_cast<IHTMLWindow2 *>(this), DIID_HTMLWindowEvents2 };
     WindowDispatchEx m_DispatchEx{ this };
     WindowServices m_Services{ this };
+    IHTMLDocument2 *m_Detached = nullptr;
 };
 
 class DocumentNode;
@@ -1072,6 +1076,7 @@ class DocumentNode : public DelegateImplIHTMLDocument2, public DelegateImplIHTML
 {
 public:
     explicit DocumentNode(Document *Owner);
+    DocumentNode();
     virtual ~DocumentNode();
 
     STDMETHODIMP QueryInterface(REFIID Iid, void **Object) override;
@@ -1725,6 +1730,7 @@ public:
     HRESULT Markup(std::string &Text);
     void LoadData(const std::string &Html);
     void ReadHeaders(IBinding *Binding);
+    void SetContentType(PCWSTR ContentType);
     bool ConfirmLeave(const std::wstring &Message);
     void ApplyScroll(int Y);
     void Reload();
@@ -1732,6 +1738,11 @@ public:
     HRESULT NavigateTo(const std::wstring &Url);
     HWND BindingWindow() const;
     HRESULT SuperNavigate(BSTR Url, VARIANT *PostData, VARIANT *Headers, ULONG Flags);
+    HRESULT HostNavigate(const std::string &Target, BSTR Url, bool Replace);
+    HRESULT Refresh(DWORD Option, VARIANT *In, VARIANT *Out, bool AskHost);
+    void TranslateHostUrl(std::wstring &Url);
+    bool IsMainLocation(const std::string &Target);
+    bool TravelLogEntries(DWORD &Entries);
     const std::string &CurrentUrl() const { return m_Url; }
 
 private:
@@ -1760,6 +1771,15 @@ private:
     void ReleaseHostServices();
     void PrepareForBinding(IMoniker *Moniker, const std::string &Url);
     void CallDocView84();
+    void QueryLoadAmbients();
+    void ExecNavigateWindow();
+    HRESULT ScriptNavigate(const std::wstring &Url);
+    void ScriptUrlTask();
+    HRESULT NavigateUrl(const std::wstring &Url, bool Post, std::string &&Body, std::string &&ContentType,
+                        bool Replace, bool FromHistory = false);
+    void UpdateHistory();
+    void NavigateTask();
+    void ExecDocView37();
     void QueryPendingUrl();
     void QueueDownload(const std::wstring &Url, bool SetDownload);
     void ProgressTask();
@@ -1872,6 +1892,26 @@ private:
     bool m_Written = false;
     bool m_EmptyLoad = false;
     bool m_StreamLoad = false;
+    enum class BindMode
+    {
+        Load,
+        Navigated,
+        Refresh
+    };
+    BindMode m_BindMode = BindMode::Load;
+    bool m_RefreshLoad = false;
+    bool m_PendingReplace = false;
+    bool m_PendingHistory = false;
+    bool m_HistoryLoad = false;
+    std::string m_AddressUrl;
+    std::string m_PendingAddress;
+    IMoniker *m_PendingNavigate = nullptr;
+    bool m_PendingPost = false;
+    std::string m_PendingBody;
+    std::string m_PendingContentType;
+    std::string m_PendingReferrer;
+    bool m_NavigatedLoad = false;
+    std::wstring m_ScriptUrl;
     bool m_Mhtml = false;
     IMoniker *m_Moniker = nullptr;
     bool m_ContainerLocked = false;
@@ -2273,6 +2313,34 @@ HRESULT
 ScriptObject::Bridge(const char *Interface, const char *Name, BridgeKind Kind, VARIANT *Args, UINT Count,
                      VARIANT *Result)
 {
+    if (!strcmp(Interface, "IHTMLLocation") && Count >= 1 && V_VT(&Args[0]) == VT_BSTR &&
+        ((Kind == BridgeKind::Put && !strcmp(Name, "href")) || (Kind == BridgeKind::Call && !strcmp(Name, "replace"))))
+    {
+        HRESULT hr = m_Owner->HostNavigate(Target(), V_BSTR(&Args[0]), Kind == BridgeKind::Call);
+
+        if (hr != S_FALSE)
+        {
+            VariantInit(Result);
+            return hr;
+        }
+    }
+    if (!strcmp(Interface, "IOmHistory") && Kind == BridgeKind::Get && !strcmp(Name, "length"))
+    {
+        DWORD Entries;
+
+        if (m_Owner->TravelLogEntries(Entries))
+        {
+            V_VT(Result) = VT_I2;
+            V_I2(Result) = (SHORT)Entries;
+            return S_OK;
+        }
+    }
+    if (!strcmp(Interface, "IHTMLLocation") && Kind == BridgeKind::Call && !strcmp(Name, "reload") &&
+        m_Owner->IsMainLocation(Target()))
+    {
+        VariantInit(Result);
+        return m_Owner->Refresh(0, nullptr, nullptr, false);
+    }
     return m_Owner->BridgeCall(Target(), Interface, Name, Kind, Args, Count, Result);
 }
 
@@ -2618,6 +2686,8 @@ Window::Window(Document *Owner) : BridgeImplIHTMLWindow2(this), m_Owner(Owner)
 
 Window::~Window()
 {
+    if (m_Detached)
+        m_Detached->Release();
     if (m_ScriptSite)
     {
         m_ScriptSite->Detach();
@@ -3001,6 +3071,23 @@ Window::Bridge(const char *Interface, const char *Name, BridgeKind Kind, VARIANT
 {
     if (!m_Owner)
         return E_ACCESSDENIED;
+    if (!strcmp(Interface, "IHTMLWindow2") && Kind == BridgeKind::Call && !strcmp(Name, "open") && Count >= 1 &&
+        V_VT(&Args[0]) == VT_BSTR && V_BSTR(&Args[0]))
+    {
+        std::wstring Url = V_BSTR(&Args[0]);
+        BSTR Original = V_BSTR(&Args[0]), Translated;
+        HRESULT hr;
+
+        m_Owner->TranslateHostUrl(Url);
+        Translated = SysAllocString(Url.c_str());
+        if (!Translated)
+            return E_OUTOFMEMORY;
+        V_BSTR(&Args[0]) = Translated;
+        hr = m_Owner->BridgeCall("globalThis", Interface, Name, Kind, Args, Count, Result);
+        V_BSTR(&Args[0]) = Original;
+        SysFreeString(Translated);
+        return hr;
+    }
     return m_Owner->BridgeCall("globalThis", Interface, Name, Kind, Args, Count, Result);
 }
 
@@ -3010,9 +3097,19 @@ Window::get_document(IHTMLDocument2 **Value)
     if (!Value)
         return E_POINTER;
     *Value = nullptr;
-    if (!m_Owner)
-        return E_ACCESSDENIED;
-    return m_Owner->GetNode(Value);
+    if (m_Owner)
+        return m_Owner->GetNode(Value);
+    if (!m_Detached)
+    {
+        DocumentNode *Node = new (std::nothrow) DocumentNode();
+
+        if (!Node)
+            return E_OUTOFMEMORY;
+        m_Detached = static_cast<IHTMLDocument2 *>(Node);
+    }
+    m_Detached->AddRef();
+    *Value = m_Detached;
+    return S_OK;
 }
 
 STDMETHODIMP
@@ -3176,6 +3273,11 @@ DocumentNode::DocumentNode(Document *Owner)
     : DelegateImplIHTMLDocument2(this), DelegateImplIHTMLDocument3(this), m_Owner(Owner)
 {
     assert(Owner);
+}
+
+DocumentNode::DocumentNode()
+    : DelegateImplIHTMLDocument2(this), DelegateImplIHTMLDocument3(this), m_Owner(nullptr)
+{
 }
 
 DocumentNode::~DocumentNode()
@@ -3403,6 +3505,8 @@ Document::~Document()
     assert(!m_OpenFrame);
     assert(!m_Loading);
     Revoke();
+    if (m_PendingNavigate)
+        m_PendingNavigate->Release();
     for (IMoniker *&Moniker : m_OleMonikers)
     {
         if (Moniker)
@@ -3519,6 +3623,24 @@ Document::ParkingProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         }
         return 0;
     }
+    if (Message == WM_LNTWEB_SCRIPTURL)
+    {
+        if (Self)
+            Self->ScriptUrlTask();
+        return 0;
+    }
+    if (Message == WM_LNTWEB_LOADNAVIGATE)
+    {
+        if (Self)
+            Self->NavigateTask();
+        return 0;
+    }
+    if (Message == WM_LNTWEB_REFRESH)
+    {
+        if (Self)
+            Self->Reload();
+        return 0;
+    }
     if (Message == WM_LNTWEB_DESIGNMODE)
     {
         if (Self && Self->m_UserMode != UserMode::Edit)
@@ -3628,35 +3750,65 @@ Document::QueryPendingUrl()
 }
 
 void
+Document::QueryLoadAmbients()
+{
+    VARIANT Value;
+
+    if (!m_Site)
+        return;
+    if (SUCCEEDED(GetAmbient(m_Site, DISPID_AMBIENT_SILENT, &Value)))
+        VariantClear(&Value);
+    if (SUCCEEDED(GetAmbient(m_Site, DISPID_AMBIENT_OFFLINEIFNOTCONNECTED, &Value)))
+        VariantClear(&Value);
+}
+
+void
+Document::ExecNavigateWindow()
+{
+    IOleCommandTarget *Target = ClientCommandTarget();
+    IHTMLWindow2 *Window = nullptr;
+    VARIANT In, Out;
+
+    if (!Target)
+        return;
+    if (SUCCEEDED(get_parentWindow(&Window)) && Window)
+    {
+        V_VT(&In) = VT_UNKNOWN;
+        V_UNKNOWN(&In) = Window;
+        VariantInit(&Out);
+        Target->Exec(&CGID_ShellDocView, 63, 0, &In, &Out);
+        VariantClear(&Out);
+        Window->Release();
+    }
+    Target->Release();
+}
+
+void
 Document::PrepareForBinding(IMoniker *Moniker, const std::string &Url)
 {
-    IOleCommandTarget *Target;
-
-    if (m_Site)
-    {
-        VARIANT Value;
-
-        if (SUCCEEDED(GetAmbient(m_Site, DISPID_AMBIENT_SILENT, &Value)))
-            VariantClear(&Value);
-        if (SUCCEEDED(GetAmbient(m_Site, DISPID_AMBIENT_OFFLINEIFNOTCONNECTED, &Value)))
-            VariantClear(&Value);
-    }
+    QueryLoadAmbients();
     /* htmldoc test_editing_mode: a UI update armed before a new load is not delivered once it starts */
     m_Update &= ~LNTWEB_UPDATE_UI;
     m_StreamLoad = false;
+    m_NavigatedLoad = false;
     UpdateDoc(m_Moniker ? LNTWEB_UPDATE_TITLE | LNTWEB_UPDATE_UI : LNTWEB_UPDATE_TITLE);
     SetMoniker(Moniker);
     m_Url = Url;
-    Target = ClientCommandTarget();
-    if (Target)
-    {
-        VARIANT Value;
+    ExecDocView37();
+}
 
-        V_VT(&Value) = VT_I4;
-        V_I4(&Value) = 0;
-        Target->Exec(&CGID_ShellDocView, 37, 0, &Value, nullptr);
-        Target->Release();
-    }
+void
+Document::ExecDocView37()
+{
+    IOleCommandTarget *Target = ClientCommandTarget();
+    VARIANT Value;
+
+    if (!Target)
+        return;
+    V_VT(&Value) = VT_I4;
+    V_I4(&Value) = 0;
+    Target->Exec(&CGID_ShellDocView, 37, 0, &Value, nullptr);
+    Target->Release();
 }
 
 void
@@ -3682,7 +3834,7 @@ Document::ProgressTask()
         SetProgress(Target);
         Target->Release();
     }
-    if (m_UserMode == UserMode::Edit && m_UIHandler)
+    if ((m_UserMode == UserMode::Edit || m_NavigatedLoad) && m_UIHandler)
     {
         DOCHOSTUIINFO Info = {};
 
@@ -3824,7 +3976,8 @@ Document::ParseComplete()
             VariantClear(&Result);
         Target->Release();
     }
-    if (m_DocObjectService && m_UserMode != UserMode::Edit && !m_Mhtml && (m_WebBrowser || m_DownloadState))
+    if (m_DocObjectService && m_UserMode != UserMode::Edit && !m_Mhtml && !m_RefreshLoad &&
+        (m_WebBrowser || m_DownloadState))
     {
         IHTMLWindow2 *Window = nullptr;
 
@@ -3875,7 +4028,7 @@ Document::LoadCompleted()
         IHTMLWindow2 *Window = nullptr;
         IHTMLElement *Active = nullptr;
 
-        if (m_UserMode != UserMode::Edit && SUCCEEDED(get_parentWindow(&Window)) && Window)
+        if (m_UserMode != UserMode::Edit && !m_RefreshLoad && SUCCEEDED(get_parentWindow(&Window)) && Window)
         {
             m_DocObjectService->FireDocumentComplete(Window, 0);
             Window->Release();
@@ -4987,6 +5140,7 @@ Document::Load(LPSTREAM Stream)
         return hr;
     m_Info = DocumentInfo();
     m_Info.MimeName = MimeDisplayName(L"text/html");
+    m_HistoryLoad = false;
     PrepareForBinding(Blank, "about:blank");
     Blank->Release();
     m_StreamLoad = true;
@@ -5065,15 +5219,44 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
     std::string Url = WideToUtf8(Name);
     StopLoading();
     m_Info = DocumentInfo();
-    /* TODO: take the content type the binding reports instead of text/html */
     m_Info.MimeName = MimeDisplayName(L"text/html");
     m_Info.Referrer = std::move(m_NextReferrer);
     m_NextReferrer.clear();
     m_Info.NavigationType = m_NextNavigationType;
     m_NextNavigationType = 0;
-    PrepareForBinding(Moniker, Url);
-    CallDocView84();
-    QueryPendingUrl();
+    if (m_BindMode == BindMode::Navigated)
+    {
+        m_Update &= ~LNTWEB_UPDATE_UI;
+        m_StreamLoad = false;
+        if (m_Moniker && !m_PendingReplace)
+            UpdateHistory();
+        m_PendingReplace = false;
+        SetMoniker(Moniker);
+        m_Url = Url;
+        ExecDocView37();
+        m_State = READYSTATE_UNINITIALIZED;
+    }
+    else
+    {
+        if (m_BindMode == BindMode::Refresh)
+        {
+            m_State = READYSTATE_UNINITIALIZED;
+            ExecDocView37();
+        }
+        PrepareForBinding(Moniker, Url);
+        if (m_BindMode == BindMode::Load)
+        {
+            CallDocView84();
+            QueryPendingUrl();
+        }
+    }
+    m_NavigatedLoad = m_BindMode != BindMode::Load;
+    if (m_BindMode != BindMode::Navigated)
+        m_HistoryLoad = false;
+    m_RefreshLoad = m_BindMode == BindMode::Refresh;
+    if (m_BindMode != BindMode::Load && !m_AddressUrl.empty())
+        m_Url = Url = m_AddressUrl;
+    m_AddressUrl.clear();
     SetState(READYSTATE_LOADING);
     LockContainer(true);
     QueueDownload(Name, true);
@@ -5789,7 +5972,10 @@ void
 Document::StateChanged(const std::string &State)
 {
     if (State == "title")
-        NotifyChanged(DISPID_IHTMLDOCUMENT2_TITLE);
+    {
+        if (!m_HistoryLoad)
+            NotifyChanged(DISPID_IHTMLDOCUMENT2_TITLE);
+    }
     else if (State == "written")
         PostMessageW(m_Parking, WM_LNTWEB_WRITTEN, 0, 0);
     else if (State == "loading")
@@ -6074,6 +6260,15 @@ Document::External(ExternalCall &Call)
     {
         ReleaseHost(Call.Target);
         Call.Result = ScriptValue();
+        goto Done;
+    }
+    if (Call.Operation == ExternalOperation::Object)
+    {
+        Target = External();
+        Call.Result = ScriptValue();
+        Call.Result.Type = Target ? ScriptValue::Kind::Host : ScriptValue::Kind::Null;
+        if (Target)
+            Call.Result.Number = RegisterHost(Target);
         goto Done;
     }
     if (Call.Target == 0)
@@ -7331,8 +7526,7 @@ CommandTarget::Exec(const GUID *Group, DWORD Id, DWORD Option, VARIANT *In, VARI
                 return S_OK;
             }
             case OLECMDID_REFRESH:
-                m_Owner->Reload();
-                return S_OK;
+                return m_Owner->Refresh(Option, In, Out, true);
         }
         Trace("E_NOTIMPL IOleCommandTarget::Exec command " + std::to_string(Id));
         return E_NOTIMPL;
@@ -7825,6 +8019,16 @@ PersistHistory::LoadHistory(IStream *Stream, IBindCtx *)
     if (FAILED(hr) || Read != Length * sizeof(WCHAR))
         return E_FAIL;
     Trace("LoadHistory " + WideToUtf8(Url));
+    if (m_Owner->m_WebBrowser && m_Owner->m_DocObjectService)
+    {
+        BOOL Cancel = FALSE;
+
+        m_Owner->m_DocObjectService->FireBeforeNavigate2(nullptr, Url.c_str(), 0x40, nullptr, nullptr, 0, nullptr,
+                                                         TRUE, &Cancel);
+        if (Cancel)
+            return S_OK;
+        return m_Owner->NavigateUrl(Url, false, std::string(), std::string(), false, true);
+    }
     hr = CreateURLMonikerEx(nullptr, Url.c_str(), &Moniker, URL_MK_UNIFORM);
     if (FAILED(hr))
         return hr;
@@ -8509,6 +8713,8 @@ LoadCallback::OnProgress(ULONG Progress, ULONG Maximum, ULONG Status, LPCWSTR Te
 {
     if (Status == BINDSTATUS_REDIRECTING && Text)
         m_Url = WideToUtf8(Text);
+    if (Status == BINDSTATUS_MIMETYPEAVAILABLE && Text && !m_Done)
+        m_Owner->SetContentType(Text);
     if (m_Previous)
         m_Previous->OnProgress(Progress, Maximum, Status, Text);
     return S_OK;
@@ -8684,6 +8890,16 @@ LoadCallback::Abort()
 }
 
 void
+Document::SetContentType(PCWSTR ContentType)
+{
+    std::string Name = MimeDisplayName(ContentType);
+
+    assert(ContentType);
+    if (!Name.empty())
+        m_Info.MimeName = std::move(Name);
+}
+
+void
 Document::ReadHeaders(IBinding *Binding)
 {
     IWinInetHttpInfo *Http = nullptr;
@@ -8786,6 +9002,7 @@ Document::LoadData(const std::string &Html)
     StopLoading();
     m_Info = DocumentInfo();
     m_Info.MimeName = MimeDisplayName(L"text/html");
+    m_HistoryLoad = false;
     if (FAILED(SetBlankMoniker()))
         Trace("cannot set the blank moniker");
     BeginLoad(Html, "about:blank");
@@ -8802,15 +9019,13 @@ HRESULT
 Document::SuperNavigate(BSTR Url, VARIANT *PostData, VARIANT *Headers, ULONG Flags)
 {
     LPOLESTR Translated = nullptr;
-    IMoniker *Moniker = nullptr;
     std::string Body, ContentType;
     bool Post = false;
-    HRESULT hr;
 
     if (!Url)
         return E_INVALIDARG;
-    if (Flags & ~2)
-        Trace("SuperNavigate: unsupported flags " + std::to_string(Flags & ~2));
+    if (Flags & ~7)
+        Trace("SuperNavigate: unsupported flags " + std::to_string(Flags & ~7));
     if (Headers && V_VT(Headers) != VT_EMPTY && V_VT(Headers) != VT_ERROR)
     {
         if (V_VT(Headers) != VT_BSTR)
@@ -8854,23 +9069,269 @@ Document::SuperNavigate(BSTR Url, VARIANT *PostData, VARIANT *Headers, ULONG Fla
         CoTaskMemFree(Translated);
         Translated = nullptr;
     }
-    hr = CreateURLMoniker(nullptr, Translated ? Translated : Url, &Moniker);
+    std::wstring Final = Translated ? Translated : Url;
     CoTaskMemFree(Translated);
+    if ((Flags & 1) && m_DocObjectService)
+    {
+        BOOL Cancel = FALSE;
+
+        m_DocObjectService->FireBeforeNavigate2(nullptr, Final.c_str(), 0x40, nullptr,
+                                                Post ? (BYTE *)Body.data() : nullptr, Post ? (DWORD)Body.size() : 0,
+                                                nullptr, TRUE, &Cancel);
+        if (Cancel)
+            return S_OK;
+    }
+    return NavigateUrl(Final, Post, std::move(Body), std::move(ContentType), (Flags & 2) != 0);
+}
+
+HRESULT
+Document::NavigateUrl(const std::wstring &Url, bool Post, std::string &&Body, std::string &&ContentType,
+                      bool Replace, bool FromHistory)
+{
+    IMoniker *Moniker = nullptr;
+    HRESULT hr;
+
+    if (!_wcsnicmp(Url.c_str(), L"javascript:", 11))
+        return ScriptNavigate(Url);
+    hr = CreateURLMoniker(nullptr, Url.substr(0, Url.find(L'#')).c_str(), &Moniker);
     if (FAILED(hr))
         return hr;
-    AddRef();
-    m_NextReferrer = m_Url;
-    m_NextPost = Post;
-    if (Post)
+    if (!PostMessageW(m_Parking, WM_LNTWEB_LOADNAVIGATE, 0, 0))
     {
-        m_NextBody = std::move(Body);
-        m_NextContentType = ContentType.empty() ? "application/x-www-form-urlencoded" : std::move(ContentType);
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        Moniker->Release();
+        return hr;
     }
-    hr = LoadMoniker(Moniker, nullptr);
+    QueryLoadAmbients();
+    UpdateDoc(m_Moniker ? LNTWEB_UPDATE_TITLE | LNTWEB_UPDATE_UI : LNTWEB_UPDATE_TITLE);
+    if (!FromHistory)
+        ExecNavigateWindow();
+    m_State = READYSTATE_LOADING;
+    if (!FromHistory)
+        CallDocView84();
+    if (m_PendingNavigate)
+        m_PendingNavigate->Release();
+    m_PendingNavigate = Moniker;
+    m_PendingReferrer = m_Url;
+    m_PendingPost = Post;
+    m_PendingReplace = Replace;
+    m_PendingHistory = FromHistory;
+    m_PendingAddress = WideToUtf8(Url);
+    m_PendingBody = Post ? std::move(Body) : std::string();
+    m_PendingContentType = !Post ? std::string()
+                                 : ContentType.empty() ? "application/x-www-form-urlencoded" : std::move(ContentType);
+    return S_OK;
+}
+
+void
+Document::NavigateTask()
+{
+    IMoniker *Moniker = m_PendingNavigate;
+
+    if (!Moniker)
+        return;
+    m_PendingNavigate = nullptr;
+    AddRef();
+    assert(m_BindMode == BindMode::Load);
+    m_NextReferrer = std::move(m_PendingReferrer);
+    m_AddressUrl = std::move(m_PendingAddress);
+    m_HistoryLoad = m_PendingHistory;
+    m_PendingHistory = false;
+    if (m_HistoryLoad)
+        m_NextNavigationType = 2;
+    m_NextPost = m_PendingPost;
+    m_NextBody = std::move(m_PendingBody);
+    m_NextContentType = std::move(m_PendingContentType);
+    m_PendingPost = false;
+    m_BindMode = BindMode::Navigated;
+    LoadMoniker(Moniker, nullptr);
+    m_BindMode = BindMode::Load;
     m_NextPost = false;
     m_NextBody.clear();
     m_NextContentType.clear();
     Moniker->Release();
+    Release();
+}
+
+bool
+Document::TravelLogEntries(DWORD &Entries)
+{
+    if (!m_TravelLog)
+        return false;
+    Entries = m_TravelLog->CountEntries(m_BrowserService);
+    return true;
+}
+
+bool
+Document::IsMainLocation(const std::string &Target)
+{
+    ScriptValue Same;
+
+    return Evaluate("(" + Target + ") === location", Same) && Same.Type == ScriptValue::Kind::Boolean && Same.Boolean;
+}
+
+void
+Document::UpdateHistory()
+{
+    IOleCommandTarget *Target;
+    VARIANT In;
+
+    if (!m_WebBrowser)
+        return;
+    Target = ClientCommandTarget();
+    if (!Target)
+        return;
+    V_VT(&In) = VT_I4;
+    V_I4(&In) = 0;
+    Target->Exec(&CGID_Explorer, 38, 0, &In, nullptr);
+    Target->Release();
+}
+
+void
+Document::TranslateHostUrl(std::wstring &Url)
+{
+    LPOLESTR Translated = nullptr;
+
+    if (m_UIHandler && m_UIHandler->TranslateUrl(0, &Url[0], &Translated) == S_OK && Translated)
+        Url = Translated;
+    CoTaskMemFree(Translated);
+}
+
+HRESULT
+Document::Refresh(DWORD Option, VARIANT *In, VARIANT *Out, bool AskHost)
+{
+    IOleCommandTarget *Target = AskHost ? ClientCommandTarget() : nullptr;
+
+    if (Target)
+    {
+        HRESULT hr = Target->Exec(&CGID_DocHostCommandHandler, 2300, Option, In, Out);
+
+        Target->Release();
+        if (SUCCEEDED(hr))
+            return S_OK;
+    }
+    return PostMessageW(m_Parking, WM_LNTWEB_REFRESH, 0, 0) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+HRESULT
+Document::ScriptNavigate(const std::wstring &Url)
+{
+    assert(!_wcsnicmp(Url.c_str(), L"javascript:", 11));
+    QueryLoadAmbients();
+    ExecNavigateWindow();
+    CallDocView84();
+    m_NavigatedLoad = false;
+    m_RefreshLoad = false;
+    m_ScriptUrl = Url;
+    QueueDownload(Url, true);
+    return PostMessageW(m_Parking, WM_LNTWEB_SCRIPTURL, 0, 0) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+void
+Document::ScriptUrlTask()
+{
+    IOleCommandTarget *Target;
+    IHTMLWindow2 *Window = nullptr;
+    std::wstring Code;
+    BSTR Text, Language;
+    VARIANT Result;
+
+    if (m_ScriptUrl.empty())
+        return;
+    AddRef();
+    Code = m_ScriptUrl.substr(11);
+    m_ScriptUrl.clear();
+    if (!Code.empty() && SUCCEEDED(UrlUnescapeW(&Code[0], nullptr, nullptr, URL_UNESCAPE_INPLACE)))
+        Code.resize(wcslen(Code.c_str()));
+    if (SUCCEEDED(get_parentWindow(&Window)) && Window)
+    {
+        Text = SysAllocString(Code.c_str());
+        Language = SysAllocString(L"javascript");
+        VariantInit(&Result);
+        if (Text && Language)
+            Window->execScript(Text, Language, &Result);
+        VariantClear(&Result);
+        SysFreeString(Text);
+        SysFreeString(Language);
+        Window->Release();
+    }
+    Target = ClientCommandTarget();
+    if (Target)
+    {
+        VARIANT Progress;
+
+        V_VT(&Progress) = VT_I4;
+        V_I4(&Progress) = 0;
+        Target->Exec(nullptr, OLECMDID_SETPROGRESSPOS, OLECMDEXECOPT_DONTPROMPTUSER, &Progress, nullptr);
+        Target->Release();
+    }
+    SetDownloadState(0);
+    Release();
+}
+
+HRESULT
+Document::HostNavigate(const std::string &Target, BSTR Url, bool Replace)
+{
+    IServiceProvider *Services = nullptr;
+    IHlinkFrame *Frame = nullptr;
+    ScriptValue Resolved, Ignored;
+    bool Browser = m_WebBrowser && m_DocObjectService;
+    BOOL Cancel = FALSE;
+    HRESULT hr = S_OK;
+
+    if (!Url || !m_Site)
+        return S_FALSE;
+    if (!Browser)
+    {
+        if (FAILED(m_Site->QueryInterface(IID_IServiceProvider, (void **)&Services)) || !Services)
+            return S_FALSE;
+        if (FAILED(Services->QueryService(IID_IHlinkFrame, IID_IHlinkFrame, (void **)&Frame)))
+            Frame = nullptr;
+        Services->Release();
+        if (!Frame)
+            return S_FALSE;
+        Frame->Release();
+    }
+    if (!Evaluate("__lntHostTarget(" + Target + ", " + Quote(WideToUtf8(Url)) + ")", Resolved) ||
+        Resolved.Type != ScriptValue::Kind::String || Resolved.Text.empty())
+        return S_FALSE;
+    bool Fragment = Resolved.Text[0] == '#';
+    if (Fragment && !Browser)
+        return S_FALSE;
+    std::wstring Wide = Utf8ToWide(Resolved.Text.substr(1));
+    if (Fragment)
+    {
+        size_t Hash = Wide.find(L'#');
+        std::wstring Base = Wide.substr(0, Hash);
+
+        TranslateHostUrl(Base);
+        Wide = Base + Wide.substr(Hash);
+    }
+    else
+        TranslateHostUrl(Wide);
+    if (!Browser)
+    {
+        Navigate(WideToUtf8(Wide), std::string(), std::string(), false);
+        return S_OK;
+    }
+    AddRef();
+    m_DocObjectService->FireBeforeNavigate2(nullptr, Wide.c_str(), 0x40, nullptr, nullptr, 0, nullptr, TRUE, &Cancel);
+    if (!Cancel && Fragment)
+    {
+        IHTMLWindow2 *Window = nullptr;
+
+        Evaluate(Target + ".href = " + Quote(WideToUtf8(Wide)), Ignored);
+        m_Url = WideToUtf8(Wide);
+        if (m_DocObjectService && SUCCEEDED(get_parentWindow(&Window)) && Window)
+        {
+            m_DocObjectService->FireNavigateComplete2(Window, 0);
+            if (m_DocObjectService)
+                m_DocObjectService->FireDocumentComplete(Window, 0);
+            Window->Release();
+        }
+    }
+    else if (!Cancel)
+        hr = NavigateUrl(Wide, false, std::string(), std::string(), Replace);
     Release();
     return hr;
 }
@@ -8895,7 +9356,11 @@ Document::Reload()
 
         Moniker->AddRef();
         m_NextNavigationType = 1;
+        m_AddressUrl = m_Url;
+        assert(m_BindMode == BindMode::Load);
+        m_BindMode = BindMode::Refresh;
         LoadMoniker(Moniker, nullptr);
+        m_BindMode = BindMode::Load;
         Moniker->Release();
         return;
     }

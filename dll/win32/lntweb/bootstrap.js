@@ -29,7 +29,7 @@
         return typeof fn === "function" ? fn.apply(g, args) : undefined;
     };
 
-    const OP = { call: 0, get: 1, put: 2, describe: 3, enumerate: 4, next: 5, release: 6 };
+    const OP = { call: 0, get: 1, put: 2, describe: 3, enumerate: 4, next: 5, release: 6, object: 7 };
     const hostProxies = new Map();
     const hostIds = new WeakMap();
     const deferredValues = new WeakMap();
@@ -97,7 +97,7 @@
         return proxy;
     };
     g.__lntHostId = value => hostIds.get(plain(value));
-    g.external = g.__lntHost(0);
+    Object.defineProperty(g, "external", { configurable: true, enumerable: true, get: () => N.external(OP.object, 0, ""), set: () => {} });
 
     g.Enumerator = class Enumerator {
         constructor(collection) {
@@ -382,6 +382,11 @@
             return;
         }
         N.navigate(target, method, body, type);
+    };
+
+    g.__lntHostTarget = (o, href) => {
+        const target = o === g.location ? resolve(String(href)) : null;
+        return target ? (target.includes("#") && sameDocument(target) ? "#" : "N") + target : null;
     };
 
     g.__lntLoad = (html, url, info) => {

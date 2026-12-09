@@ -53,6 +53,7 @@ static const CHAR FramePage[] =
     "<iframe id=second src=\"about:blank\"></iframe></body></html>";
 static const CHAR HttpPageA[] = "<html><head><title>a</title></head><body>a</body></html>";
 static const CHAR HttpPageB[] = "<html><head><title>b</title></head><body>b</body></html>";
+static const CHAR HttpText[] = "plain text";
 static const CHAR FilePage[] = "<html><head><title>file</title></head><body>file</body></html>";
 
 static DWORD WINAPI WatchdogThread(LPVOID Parameter)
@@ -420,10 +421,10 @@ static HRESULT WINAPI ProtocolStart(IInternetProtocol *iface, LPCWSTR Url, IInte
 
     RecordRequest(BindInfo);
 
-    This->Data = wcsstr(Url, L"b.html") ? HttpPageB : HttpPageA;
+    This->Data = wcsstr(Url, L".txt") ? HttpText : wcsstr(Url, L"b.html") ? HttpPageB : HttpPageA;
     This->Size = (ULONG)strlen(This->Data);
     This->Offset = 0;
-    IInternetProtocolSink_ReportProgress(Sink, BINDSTATUS_MIMETYPEAVAILABLE, L"text/html");
+    IInternetProtocolSink_ReportProgress(Sink, BINDSTATUS_MIMETYPEAVAILABLE, wcsstr(Url, L".txt") ? L"text/plain" : L"text/html");
     IInternetProtocolSink_ReportData(Sink, BSCF_FIRSTDATANOTIFICATION | BSCF_LASTDATANOTIFICATION | BSCF_DATAFULLYAVAILABLE,
                                      This->Size, This->Size);
     IInternetProtocolSink_ReportResult(Sink, S_OK, 0, NULL);
@@ -1341,6 +1342,8 @@ static VOID TestHttp(VOID)
 {
     IInternetSession *Session = RegisterFakeHttp();
     IHTMLDocument2 *Document, *Second;
+    WCHAR Friendly[MAX_PATH];
+    DWORD Length;
     BSTR Value = NULL, Text;
     HRESULT hr;
 
@@ -1424,6 +1427,21 @@ static VOID TestHttp(VOID)
     }
     ok(g_LastVerb == BINDVERB_POST, "a form posted with no hyperlink frame was sent with verb %lu\n", g_LastVerb);
     ok(!strcmp(g_LastBody, "q=1"), "a form posted with no hyperlink frame sent the body \"%s\"\n", g_LastBody);
+    IHTMLDocument2_Release(Second);
+
+    Second = CreateDocument();
+    if (!Second)
+        goto Done;
+    LoadUrl(Second, L"http://www.lntweb.test/a.txt");
+    Length = ARRAYSIZE(Friendly);
+    if (FAILED(AssocQueryStringW(ASSOCF_NOTRUNCATE, ASSOCSTR_FRIENDLYDOCNAME, L".txt", NULL, Friendly, &Length)))
+        Friendly[0] = 0;
+    Value = NULL;
+    hr = IHTMLDocument2_get_mimeType(Second, &Value);
+    /* Not confirmed on Windows 11: Wine htmldoc.c:HTMLDocument_get_mimeType names the content type the binding reported */
+    ok(hr == S_OK && Value && Friendly[0] && !wcscmp(Value, Friendly), "mimeType of a text/plain binding %08lx \"%ls\", expected \"%ls\"\n",
+       hr, Value ? Value : L"(null)", Friendly);
+    SysFreeString(Value);
     IHTMLDocument2_Release(Second);
 Done:
     UnregisterFakeHttp(Session);
