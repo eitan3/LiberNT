@@ -303,12 +303,14 @@ struct DocumentInfo
     std::string MimeName;
     bool Dialog = false;
     ScriptValue DialogArguments;
+    int ParentMode = 0;
 };
 
 struct FrameRequest
 {
     std::string Id;
     std::string Url;
+    bool Reload = false;
     double Handle = -1;
 };
 
@@ -361,14 +363,25 @@ enum class ExternalOperation
     XmlDocument,
     WindowClosing,
     Sink,
-    CallEx
+    CallEx,
+    Plugin,
+    PluginEvents,
+    PluginActivate,
+    PluginAmbient,
+    PluginObject,
+    ForeignScript,
+    ForeignGlobal,
+    StorageEvent
 };
+
+#define LNTWEB_EXTERNAL_DISCARDED 0x100
 
 struct ExternalCall
 {
     ExternalOperation Operation = ExternalOperation::Call;
     double Target = 0;
     bool End = false;
+    bool Discarded = false;
     std::string Name;
     std::vector<ScriptValue> Arguments;
     ScriptValue Result;
@@ -382,6 +395,11 @@ public:
     virtual void ScriptFailed(const ScriptError &Error) = 0;
     virtual bool ShowMessage(HWND, const std::wstring &, const std::wstring &, UINT, LRESULT &) { return false; }
     virtual double HostObject(IUnknown *) { return -1; }
+    virtual void FrameState(const std::string &, const std::string &) {}
+    virtual IUnknown *FrameOwner() { return nullptr; }
+    virtual bool FrameNavigating(IUnknown *, std::string &, bool) { return true; }
+    virtual void FrameNavigated(IUnknown *) {}
+    virtual void FrameLoaded(IUnknown *, const std::string &) {}
 };
 
 struct ScriptTask
@@ -421,6 +439,7 @@ BOOL LoadView(HWND Window, const std::string &Html, const std::string &Url, bool
               const DocumentInfo &Info = DocumentInfo());
 void SetViewSink(HWND Window, ViewSink *Sink);
 std::shared_ptr<Script> ViewScript(HWND Window);
+void BeforeUnloadViewFrames(HWND Window);
 LONG NextRenderStamp();
 int GetViewScroll(HWND Window);
 void SetViewScroll(HWND Window, int Y);
@@ -448,18 +467,22 @@ struct NavigateRequest
 #define WM_LNTWEB_CLOSE (WM_APP + 0x11A)
 #define WM_LNTWEB_WAKE (WM_APP + 0x11B)
 #define WM_LNTWEB_TIMER (WM_APP + 0x11C)
+#define WM_LNTWEB_VISIBILITY (WM_APP + 0x130)
 
 extern HINSTANCE Module;
 
 std::wstring Utf8ToWide(const std::string &Text);
 HWND CreateViewWindow(HWND Parent, INT Id, const LNTWEB_HOST *Host, PCWSTR ClassName, DWORD Style);
 std::string WideToUtf8(const std::wstring &Text);
+void NotifyRequestStarted();
 std::string ClipboardHtml(const std::string &Fragment);
 
 class ChildFrames;
 ChildFrames *CreateChildFrames();
 void DestroyChildFrames(ChildFrames *Frames);
+void BeforeUnloadChildFrames(ChildFrames *Frames);
 void AttachChildFrame(ChildFrames *Frames, HWND View, ViewSink *Sink, FrameRequest &Request);
+HRESULT CreateFrameDocument(IUnknown *Parent, REFIID Iid, void **Object);
 void PlaceChildFrames(ChildFrames *Frames, const std::shared_ptr<litehtml::document> &Document, int ScrollY);
 void ShowModalDialog(HWND View, const LNTWEB_HOST &Host, ModalRequest &Request);
 
