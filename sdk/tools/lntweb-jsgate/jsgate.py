@@ -2,16 +2,18 @@
 # PROJECT:     LiberNT HTML document
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     JS gate of lntweb: Wine's documentmode, es5, jstest and events pages run against the tree's
-#              bootstrap.js and linkedom with native stubs, plus every JS pin of jspins/
+#              bootstrap.js and linkedom with native stubs, the engine pins of jspins/ and the page pins of
+#              pagepins/<modes>-<name>.js (run once in each listed document mode)
 # COPYRIGHT:   Copyright 2026 Eitan Hadar
 #
 # Usage: jsgate.py [--accept]
 #   LNT_SRC names the source tree (default: the tree holding this script). The working directory holds qrun
 #   (built from qrun.c and sdk/lib/3rdparty/quickjs: quickjs.c libregexp.c libunicode.c dtoa.c, -lm -lpthread)
 #   and is JSGATE_HOME, or ~/lntqrun. Without --accept the run is compared with gate.base next to this script:
-#   PASS when no check fails that does not fail in the baseline (the fixed ones are counted). With --accept
-#   the current result becomes gate.base; accept it only when the previous run showed 0 new failures and
-#   renamed failures pair 1:1 (pairmap.py).
+#   PASS when no check fails that does not fail in the baseline (the fixed ones are counted; a failing check of
+#   a test that stopped with an exception in the baseline, or of a page that gave no result, is surfaced, not
+#   new). With --accept the current result becomes gate.base; accept it only when the previous run showed
+#   0 new failures and renamed failures pair 1:1 (pairmap.py).
 
 import atexit, collections, json, os, re, shutil, subprocess, sys, tempfile
 
@@ -153,18 +155,27 @@ def main():
     open(q + "gate_es5_11.out", "w").write(out)
     results.append(summarize("es5_11", out, r"^RESULT oks=(\d+) fails=(\d+)"))
 
-    for mode in ["5", "9", "11"]:
-        files = {"winetest.js": open(tdir + "winetest.js", encoding="utf-8").read(),
-                 "rendercheck.js": open(scratch + "/rendercheck.js", encoding="utf-8").read()}
-        html = "<!DOCTYPE html>\n<html>\n  <head>\n    <meta http-equiv=\"x-ua-compatible\" content=\"Ie=" + mode + "\">\n    <script src=\"winetest.js\" type=\"text/javascript\"></script>\n    <script src=\"rendercheck.js\" type=\"text/javascript\"></script>\n  </head>\n  <body onload=\"run_tests();\">\n  </body>\n</html>\n"
-        tail = ('__lntLoad(__HTML, "http://winetest.example.org/index.html", {});\n__lntRunScripts();\n'
-                'try { __lntReady(); } catch (e) { __print("READY EXC " + e + e.stack); }\n'
-                '__print("RESULT oks=" + __oks + " fails=" + __fails);\n')
-        name = "render_" + mode
-        open(q + "gate_" + name + ".js", "w", encoding="utf-8").write(stub + "\nvar __FILES = " + json.dumps(files) + ";\nvar __HTML = " + json.dumps(html) + ";\n" + bs + ld + tail)
-        out = run([q + "gate_" + name + ".js"])
-        open(q + "gate_" + name + ".out", "w").write(out)
-        results.append(summarize(name, out, r"^RESULT oks=(\d+) fails=(\d+)"))
+    # page pins: pagepins/<modes>-<name>.js is a winetest page script run once in each of the comma separated
+    # document modes, as check <name>_<mode>
+    pages = scratch + "/pagepins"
+    for pin in sorted(os.listdir(pages)) if os.path.isdir(pages) else []:
+        if not pin.endswith(".js"):
+            continue
+        modes, name = pin[:-3].split("-", 1)
+        for mode in modes.split(","):
+            files = {"winetest.js": open(tdir + "winetest.js", encoding="utf-8").read(),
+                     name + ".js": open(pages + "/" + pin, encoding="utf-8").read()}
+            html = ("<!DOCTYPE html>\n<html>\n  <head>\n    <meta http-equiv=\"x-ua-compatible\" content=\"Ie=" + mode + "\">"
+                    "\n    <script src=\"winetest.js\" type=\"text/javascript\"></script>\n    <script src=\"" + name + ".js\" type=\"text/javascript\"></script>"
+                    "\n  </head>\n  <body onload=\"run_tests();\">\n  </body>\n</html>\n")
+            tail = ('__lntLoad(__HTML, "http://winetest.example.org/index.html", {});\n__lntRunScripts();\n'
+                    'try { __lntReady(); } catch (e) { __print("READY EXC " + e + e.stack); }\n'
+                    '__print("RESULT oks=" + __oks + " fails=" + __fails);\n')
+            test = name + "_" + mode
+            open(q + "gate_" + test + ".js", "w", encoding="utf-8").write(stub + "\nvar __FILES = " + json.dumps(files) + ";\nvar __HTML = " + json.dumps(html) + ";\n" + bs + ld + tail)
+            out = run([q + "gate_" + test + ".js"])
+            open(q + "gate_" + test + ".out", "w").write(out)
+            results.append(summarize(test, out, r"^RESULT oks=(\d+) fails=(\d+)"))
 
     stream = r"""
 var __now = 0, __tq = [], __seq = 0, __streams = {}, __written = {}, __events = [], __reported = false;
@@ -231,6 +242,27 @@ __external.reportSuccess = () => { __reported = true; };
     cur = collections.Counter(l for l in lines if l.startswith("FAIL "))
     new = cur - base
     fixed = base - cur
+
+    def test_of(line):
+        m = re.search(r":\s*([\w .\-()]+?):\s", line[5:])
+        return line[5:].split("\t", 1)[0], (m.group(1) if m else "")
+
+    # a test that stopped with an exception, or a page that gave no result, hid its own checks: failing
+    # checks it reaches now are progress and not regressions
+    masked, dead = set(), set()
+    for l in fixed.elements():
+        cfg, test = test_of(l)
+        if "Got exception" in l:
+            masked.add((cfg, test))
+        if "NO RESULT" in l:
+            dead.add(cfg)
+    surfaced = [l for l in new.elements() if test_of(l)[0] in dead or test_of(l) in masked]
+    for l in surfaced:
+        new[l] -= 1
+        if not new[l]:
+            del new[l]
+    if surfaced:
+        print("surfaced (their test stopped with an exception before): %d" % len(surfaced))
     print("fixed since baseline: %d" % sum(fixed.values()))
     if new:
         print("GATE FAIL: %d new failing checks" % sum(new.values()))
