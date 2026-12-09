@@ -35,6 +35,10 @@ static const CHAR FramePage[] =
     "<html><head><title>frames</title></head><body>"
     "<iframe name=first src=\"http://www.lntweb.test/child.html\"></iframe>"
     "<iframe id=second src=\"about:blank\" width=120 height=60></iframe></body></html>";
+static const CHAR IndexPage[] =
+    "<html><head><title>index</title></head><body><iframe src=\"about:blank\"></iframe><iframe src=\"about:blank\"></iframe>"
+    "<script>document.title = [frames.length === 2, window.length === 2, frames[2] === undefined, window[2] === undefined,"
+    "typeof frames[1], frames[0] === frames[0], window[0] === frames[0]].join();</script></body></html>";
 static const CHAR ChildPage[] = "<html><head><title>child</title></head><body>child</body></html>";
 static const CHAR CachedPage[] = "<html><head><title>cached</title></head><body>cached</body></html>";
 static const CHAR SecurePage[] = "<html><head><title>secure</title></head><body>secure</body></html>";
@@ -837,11 +841,23 @@ static VOID TestLocationOutlivesDocument(VOID)
     IHTMLLocation_Release(Location);
 }
 
+static VOID TestFrameIndexes(VOID)
+{
+    IHTMLDocument2 *Document = CreateDocument();
+
+    if (!Document)
+        return;
+    LoadText(Document, IndexPage);
+    ok(TitleIs(Document, L"true,true,true,true,object,true,true"), "indexing the window did not reach its frames\n");
+    IHTMLDocument2_Release(Document);
+}
+
 START_TEST(DocumentWindowExtras)
 {
     OleInitialize(NULL);
     TestModalDialog();
     TestFrames();
+    TestFrameIndexes();
     TestCacheDate();
     TestSecurity();
     TestDocumentNode();
