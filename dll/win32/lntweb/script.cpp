@@ -283,6 +283,23 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
 }
 
 static JSValue
+NativeStylesheet(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    std::string Base = Self->Url, Data;
+    bool Fetched;
+
+    if (Count < 2)
+        return JS_FALSE;
+    std::string Href = ToString(Context, Arguments[0]), BaseHref = ToString(Context, Arguments[1]);
+    if (!BaseHref.empty())
+        Base = ResolveUrl(BaseHref, Base);
+    Fetched = Self->Cache->Fetch(ResolveUrl(Href, Base), Data);
+    Restart(Self);
+    return JS_NewBool(Context, Fetched);
+}
+
+static JSValue
 NativeFetch(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
     Script *Self = Owner(Context);
@@ -973,7 +990,7 @@ Script::Install()
         int Length;
     } Functions[] = {
         { "report", NativeReport, 1 },     { "setTimer", NativeSetTimer, 2 },  { "clearTimer", NativeClearTimer, 1 },
-        { "navigate", NativeNavigate, 4 }, { "request", NativeRequest, 4 },    { "fetch", NativeFetch, 1 },
+        { "navigate", NativeNavigate, 4 }, { "request", NativeRequest, 4 },    { "fetch", NativeFetch, 1 }, { "stylesheet", NativeStylesheet, 2 },
         { "evalScript", NativeEvalScript, 2 }, { "external", NativeExternal, 1 },  { "state", NativeState, 1 },
         { "scroll", NativeScroll, 2 },
         { "measure", NativeMeasure, 0 },   { "box", NativeBox, 1 },            { "boxes", NativeBoxes, 0 },
