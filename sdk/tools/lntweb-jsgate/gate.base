@@ -1,15 +1,15 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
 TEST events oks=140 fails=0
-TEST dm_0_q oks=2782 fails=76
-TEST dm_5_5 oks=2782 fails=76
-TEST dm_5_6 oks=2782 fails=76
-TEST dm_7_7 oks=2782 fails=76
-TEST dm_8_8 oks=3988 fails=105
-TEST dm_9_9 oks=6169 fails=150
-TEST dm_10_10_abc oks=6385 fails=151
-TEST dm_11_11 oks=6637 fails=184
-TEST dm_11_edge_123 oks=6637 fails=184
+TEST dm_0_q oks=2814 fails=51
+TEST dm_5_5 oks=2814 fails=51
+TEST dm_5_6 oks=2814 fails=51
+TEST dm_7_7 oks=2814 fails=51
+TEST dm_8_8 oks=4167 fails=49
+TEST dm_9_9 oks=6173 fails=146
+TEST dm_10_10_abc oks=6389 fails=147
+TEST dm_11_11 oks=6640 fails=181
+TEST dm_11_edge_123 oks=6640 fails=181
 TEST es5_11 oks=1774 fails=46
 TEST render_5 oks=12 fails=0
 TEST render_9 oks=12 fails=0
@@ -42,10 +42,6 @@ FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with elem without length]
 FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_0_q	/index.html?0:elem_props: atomic not found in element.
-FAIL dm_0_q	/index.html?0:attr_props: attributes.length = 1
-FAIL dm_0_q	/index.html?0:attr_props: localName found in attribute.
-FAIL dm_0_q	/index.html?0:attr_props: ownerElement found in attribute.
-FAIL dm_0_q	/index.html?0:attr_props: Got exception 'innerText' is read-only
 FAIL dm_0_q	/index.html?0:frame_props: contentDocument found in element.
 FAIL dm_0_q	/index.html?0:frame_props: contentDocument found in element.
 FAIL dm_0_q	/index.html?0:stylesheet_props: addImport not found in style sheet.
@@ -58,27 +54,6 @@ FAIL dm_0_q	/index.html?0:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_0_q	/index.html?0:elem_by_id: document.testid2 = 2
 FAIL dm_0_q	/index.html?0:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_0_q	/index.html?0:func_scope: f() = function func_scope_val() {
-FAIL dm_0_q	/index.html?0:elem_attr: className attr = null
-FAIL dm_0_q	/index.html?0:elem_attr: class attr = cls
-FAIL dm_0_q	/index.html?0:elem_attr: className attr = null
-FAIL dm_0_q	/index.html?0:elem_attr: elem.className = cls2
-FAIL dm_0_q	/index.html?0:elem_attr: className attr = null
-FAIL dm_0_q	/index.html?0:elem_attr: elem.className = cls2
-FAIL dm_0_q	/index.html?0:elem_attr: class is not exposed from elem
-FAIL dm_0_q	/index.html?0:elem_attr: for is not exposed from elem
-FAIL dm_0_q	/index.html?0:elem_attr: testattr is not exposed from elem
-FAIL dm_0_q	/index.html?0:elem_attr: did not expect exception setting testattr via func
-FAIL dm_0_q	/index.html?0:elem_attr: onclick attr after setAttribute = function() { }
-FAIL dm_0_q	/index.html?0:elem_attr: removed onclick after setAttribute = function() { }
-FAIL dm_0_q	/index.html?0:elem_attr: removed onclick after setAttribute Object.toString returned [object Function]
-FAIL dm_0_q	/index.html?0:elem_attr: onclick attr after setAttribute = function() { }
-FAIL dm_0_q	/index.html?0:elem_attr: onclick attr = string
-FAIL dm_0_q	/index.html?0:elem_attr: removed onclick = test
-FAIL dm_0_q	/index.html?0:elem_attr: ondblclick = 3
-FAIL dm_0_q	/index.html?0:elem_attr: ondblclick removeAttribute returned true
-FAIL dm_0_q	/index.html?0:elem_attr: removed ondblclick Object.toString returned [object Null]
-FAIL dm_0_q	/index.html?0:elem_attr: expected exception setting elem.style
-FAIL dm_0_q	/index.html?0:event attr: elem.onclick = null
 FAIL dm_0_q	/index.html?0:builtins_diffs: Object.getPrototypeOf with non-object: exception = -2146823286
 FAIL dm_0_q	/index.html?0:nullDisp: did not expect exception calling valueOf on null
 FAIL dm_0_q	/index.html?0:nullDisp: did not expect exception calling valueOf on nullDisp
@@ -118,10 +93,6 @@ FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with elem without length]
 FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_5_5	/index.html?5:elem_props: atomic not found in element.
-FAIL dm_5_5	/index.html?5:attr_props: attributes.length = 1
-FAIL dm_5_5	/index.html?5:attr_props: localName found in attribute.
-FAIL dm_5_5	/index.html?5:attr_props: ownerElement found in attribute.
-FAIL dm_5_5	/index.html?5:attr_props: Got exception 'innerText' is read-only
 FAIL dm_5_5	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_5	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_5	/index.html?5:stylesheet_props: addImport not found in style sheet.
@@ -134,27 +105,6 @@ FAIL dm_5_5	/index.html?5:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_5_5	/index.html?5:elem_by_id: document.testid2 = 2
 FAIL dm_5_5	/index.html?5:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_5_5	/index.html?5:func_scope: f() = function func_scope_val() {
-FAIL dm_5_5	/index.html?5:elem_attr: className attr = null
-FAIL dm_5_5	/index.html?5:elem_attr: class attr = cls
-FAIL dm_5_5	/index.html?5:elem_attr: className attr = null
-FAIL dm_5_5	/index.html?5:elem_attr: elem.className = cls2
-FAIL dm_5_5	/index.html?5:elem_attr: className attr = null
-FAIL dm_5_5	/index.html?5:elem_attr: elem.className = cls2
-FAIL dm_5_5	/index.html?5:elem_attr: class is not exposed from elem
-FAIL dm_5_5	/index.html?5:elem_attr: for is not exposed from elem
-FAIL dm_5_5	/index.html?5:elem_attr: testattr is not exposed from elem
-FAIL dm_5_5	/index.html?5:elem_attr: did not expect exception setting testattr via func
-FAIL dm_5_5	/index.html?5:elem_attr: onclick attr after setAttribute = function() { }
-FAIL dm_5_5	/index.html?5:elem_attr: removed onclick after setAttribute = function() { }
-FAIL dm_5_5	/index.html?5:elem_attr: removed onclick after setAttribute Object.toString returned [object Function]
-FAIL dm_5_5	/index.html?5:elem_attr: onclick attr after setAttribute = function() { }
-FAIL dm_5_5	/index.html?5:elem_attr: onclick attr = string
-FAIL dm_5_5	/index.html?5:elem_attr: removed onclick = test
-FAIL dm_5_5	/index.html?5:elem_attr: ondblclick = 3
-FAIL dm_5_5	/index.html?5:elem_attr: ondblclick removeAttribute returned true
-FAIL dm_5_5	/index.html?5:elem_attr: removed ondblclick Object.toString returned [object Null]
-FAIL dm_5_5	/index.html?5:elem_attr: expected exception setting elem.style
-FAIL dm_5_5	/index.html?5:event attr: elem.onclick = null
 FAIL dm_5_5	/index.html?5:builtins_diffs: Object.getPrototypeOf with non-object: exception = -2146823286
 FAIL dm_5_5	/index.html?5:nullDisp: did not expect exception calling valueOf on null
 FAIL dm_5_5	/index.html?5:nullDisp: did not expect exception calling valueOf on nullDisp
@@ -194,10 +144,6 @@ FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with elem without length]
 FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_5_6	/index.html?5:elem_props: atomic not found in element.
-FAIL dm_5_6	/index.html?5:attr_props: attributes.length = 1
-FAIL dm_5_6	/index.html?5:attr_props: localName found in attribute.
-FAIL dm_5_6	/index.html?5:attr_props: ownerElement found in attribute.
-FAIL dm_5_6	/index.html?5:attr_props: Got exception 'innerText' is read-only
 FAIL dm_5_6	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_6	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_6	/index.html?5:stylesheet_props: addImport not found in style sheet.
@@ -210,27 +156,6 @@ FAIL dm_5_6	/index.html?5:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_5_6	/index.html?5:elem_by_id: document.testid2 = 2
 FAIL dm_5_6	/index.html?5:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_5_6	/index.html?5:func_scope: f() = function func_scope_val() {
-FAIL dm_5_6	/index.html?5:elem_attr: className attr = null
-FAIL dm_5_6	/index.html?5:elem_attr: class attr = cls
-FAIL dm_5_6	/index.html?5:elem_attr: className attr = null
-FAIL dm_5_6	/index.html?5:elem_attr: elem.className = cls2
-FAIL dm_5_6	/index.html?5:elem_attr: className attr = null
-FAIL dm_5_6	/index.html?5:elem_attr: elem.className = cls2
-FAIL dm_5_6	/index.html?5:elem_attr: class is not exposed from elem
-FAIL dm_5_6	/index.html?5:elem_attr: for is not exposed from elem
-FAIL dm_5_6	/index.html?5:elem_attr: testattr is not exposed from elem
-FAIL dm_5_6	/index.html?5:elem_attr: did not expect exception setting testattr via func
-FAIL dm_5_6	/index.html?5:elem_attr: onclick attr after setAttribute = function() { }
-FAIL dm_5_6	/index.html?5:elem_attr: removed onclick after setAttribute = function() { }
-FAIL dm_5_6	/index.html?5:elem_attr: removed onclick after setAttribute Object.toString returned [object Function]
-FAIL dm_5_6	/index.html?5:elem_attr: onclick attr after setAttribute = function() { }
-FAIL dm_5_6	/index.html?5:elem_attr: onclick attr = string
-FAIL dm_5_6	/index.html?5:elem_attr: removed onclick = test
-FAIL dm_5_6	/index.html?5:elem_attr: ondblclick = 3
-FAIL dm_5_6	/index.html?5:elem_attr: ondblclick removeAttribute returned true
-FAIL dm_5_6	/index.html?5:elem_attr: removed ondblclick Object.toString returned [object Null]
-FAIL dm_5_6	/index.html?5:elem_attr: expected exception setting elem.style
-FAIL dm_5_6	/index.html?5:event attr: elem.onclick = null
 FAIL dm_5_6	/index.html?5:builtins_diffs: Object.getPrototypeOf with non-object: exception = -2146823286
 FAIL dm_5_6	/index.html?5:nullDisp: did not expect exception calling valueOf on null
 FAIL dm_5_6	/index.html?5:nullDisp: did not expect exception calling valueOf on nullDisp
@@ -270,10 +195,6 @@ FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with elem without length]
 FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_7_7	/index.html?7:elem_props: atomic not found in element.
-FAIL dm_7_7	/index.html?7:attr_props: attributes.length = 1
-FAIL dm_7_7	/index.html?7:attr_props: localName found in attribute.
-FAIL dm_7_7	/index.html?7:attr_props: ownerElement found in attribute.
-FAIL dm_7_7	/index.html?7:attr_props: Got exception 'innerText' is read-only
 FAIL dm_7_7	/index.html?7:frame_props: contentDocument found in element.
 FAIL dm_7_7	/index.html?7:frame_props: contentDocument found in element.
 FAIL dm_7_7	/index.html?7:stylesheet_props: addImport not found in style sheet.
@@ -286,27 +207,6 @@ FAIL dm_7_7	/index.html?7:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_7_7	/index.html?7:elem_by_id: document.testid2 = 2
 FAIL dm_7_7	/index.html?7:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_7_7	/index.html?7:func_scope: f() = function func_scope_val() {
-FAIL dm_7_7	/index.html?7:elem_attr: className attr = null
-FAIL dm_7_7	/index.html?7:elem_attr: class attr = cls
-FAIL dm_7_7	/index.html?7:elem_attr: className attr = null
-FAIL dm_7_7	/index.html?7:elem_attr: elem.className = cls2
-FAIL dm_7_7	/index.html?7:elem_attr: className attr = null
-FAIL dm_7_7	/index.html?7:elem_attr: elem.className = cls2
-FAIL dm_7_7	/index.html?7:elem_attr: class is not exposed from elem
-FAIL dm_7_7	/index.html?7:elem_attr: for is not exposed from elem
-FAIL dm_7_7	/index.html?7:elem_attr: testattr is not exposed from elem
-FAIL dm_7_7	/index.html?7:elem_attr: did not expect exception setting testattr via func
-FAIL dm_7_7	/index.html?7:elem_attr: onclick attr after setAttribute = function() { }
-FAIL dm_7_7	/index.html?7:elem_attr: removed onclick after setAttribute = function() { }
-FAIL dm_7_7	/index.html?7:elem_attr: removed onclick after setAttribute Object.toString returned [object Function]
-FAIL dm_7_7	/index.html?7:elem_attr: onclick attr after setAttribute = function() { }
-FAIL dm_7_7	/index.html?7:elem_attr: onclick attr = string
-FAIL dm_7_7	/index.html?7:elem_attr: removed onclick = test
-FAIL dm_7_7	/index.html?7:elem_attr: ondblclick = 3
-FAIL dm_7_7	/index.html?7:elem_attr: ondblclick removeAttribute returned true
-FAIL dm_7_7	/index.html?7:elem_attr: removed ondblclick Object.toString returned [object Null]
-FAIL dm_7_7	/index.html?7:elem_attr: expected exception setting elem.style
-FAIL dm_7_7	/index.html?7:event attr: elem.onclick = null
 FAIL dm_7_7	/index.html?7:builtins_diffs: Object.getPrototypeOf with non-object: exception = -2146823286
 FAIL dm_7_7	/index.html?7:nullDisp: did not expect exception calling valueOf on null
 FAIL dm_7_7	/index.html?7:nullDisp: did not expect exception calling valueOf on nullDisp
@@ -347,7 +247,6 @@ FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with Object without lengt
 FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_8_8	/index.html?8:elem_props: atomic not found in element.
 FAIL dm_8_8	/index.html?8:elem_props: querySelectorAll not found in element.
-FAIL dm_8_8	/index.html?8:attr_props: localName found in attribute.
 FAIL dm_8_8	/index.html?8:stylesheet_props: addImport not found in style sheet.
 FAIL dm_8_8	/index.html?8:stylesheet_props: removeImport not found in style sheet.
 FAIL dm_8_8	/index.html?8:xhr open: expected exception
@@ -357,25 +256,6 @@ FAIL dm_8_8	/index.html?8:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_8_8	/index.html?8:elem_by_id: document.testid2 = 2
 FAIL dm_8_8	/index.html?8:navigator: appVersion = 4.0 (compatible; MSIE 8.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_8_8	/index.html?8:func_scope: f() = function func_scope_val() {
-FAIL dm_8_8	/index.html?8:elem_attr: htmlFor attr = null
-FAIL dm_8_8	/index.html?8:elem_attr: htmlFor attr = null
-FAIL dm_8_8	/index.html?8:elem_attr: elem.htmlFor = for
-FAIL dm_8_8	/index.html?8:elem_attr: for is not exposed from elem
-FAIL dm_8_8	/index.html?8:elem_attr: testattr is not exposed from elem
-FAIL dm_8_8	/index.html?8:elem_attr: elem.testattr = undefined
-FAIL dm_8_8	/index.html?8:elem_attr: testattr = string
-FAIL dm_8_8	/index.html?8:elem_attr: testattr = string
-FAIL dm_8_8	/index.html?8:elem_attr: testattr with custom toString = null
-FAIL dm_8_8	/index.html?8:elem_attr: testattr with custom valueOf = null
-FAIL dm_8_8	/index.html?8:elem_attr: did not expect exception setting testattr via func
-FAIL dm_8_8	/index.html?8:elem_attr: onclick_test attr = null
-FAIL dm_8_8	/index.html?8:elem_attr: removed onclick after setAttribute = function() { }
-FAIL dm_8_8	/index.html?8:elem_attr: removed onclick after setAttribute Object.toString returned [object Function]
-FAIL dm_8_8	/index.html?8:elem_attr: onclick attr = string
-FAIL dm_8_8	/index.html?8:elem_attr: removed onclick = test
-FAIL dm_8_8	/index.html?8:elem_attr: removed ondblclick Object.toString returned [object Null]
-FAIL dm_8_8	/index.html?8:elem_attr: expected exception setting elem.style
-FAIL dm_8_8	/index.html?8:elem_attr: removeAttribute('style') returned false
 FAIL dm_8_8	/index.html?8:builtins_diffs: Object.getPrototypeOf with non-object: exception = -2146823286
 FAIL dm_8_8	/index.html?8:nullDisp: did not expect exception calling valueOf on null
 FAIL dm_8_8	/index.html?8:nullDisp: did not expect exception calling valueOf on nullDisp
@@ -385,42 +265,6 @@ FAIL dm_8_8	/index.html?8:__defineGetter__: x.__defineGetter__ = function __defi
 FAIL dm_8_8	/index.html?8:__defineGetter__: Object.__defineGetter__ = function __defineGetter__() {
 FAIL dm_8_8	/index.html?8:__defineSetter__: x.__defineSetter__ = function __defineSetter__() {
 FAIL dm_8_8	/index.html?8:__defineSetter__: Object.__defineSetter__ = function __defineSetter__() {
-FAIL dm_8_8	/index.html?8:element attribute storage: div.accessKey put(K) attribute = null expected K
-FAIL dm_8_8	/index.html?8:element attribute storage: div.accessKey put(K) removeAttribute returned false
-FAIL dm_8_8	/index.html?8:element attribute storage: div.tabIndex put(3) attribute = null expected 3
-FAIL dm_8_8	/index.html?8:element attribute storage: div.tabIndex put(3) removeAttribute returned false
-FAIL dm_8_8	/index.html?8:element attribute storage: div.onclick put(a()) attribute = null expected a()
-FAIL dm_8_8	/index.html?8:element attribute storage: div.onclick put(a()) removeAttribute returned false
-FAIL dm_8_8	/index.html?8:element attribute storage: div.setAttribute(tabIndex, x) property = -1
-FAIL dm_8_8	/index.html?8:element attribute storage: onclick after removeAttribute = function() {}
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: td attributes.length = 0
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: td getAttributeNode(rowspan) != attributes[0]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: td getAttributeNode(colspan) != attributes[1]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: input attributes.length = 0
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: input getAttributeNode(type) != attributes[0]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: area attributes.length = 0
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: area getAttributeNode(shape) != attributes[0]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: form attributes.length = 0
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: form getAttributeNode(enctype) != attributes[0]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: form getAttributeNode(method) != attributes[1]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: button attributes.length = 0
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: button getAttributeNode(type) != attributes[0]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: iframe attributes.length = 0
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: iframe getAttributeNode(frameborder) != attributes[0]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: iframe getAttributeNode(scrolling) != attributes[1]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: frame attributes.length = 0
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: frame getAttributeNode(frameborder) != attributes[0]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: frame getAttributeNode(scrolling) != attributes[1]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: col attributes.length = 0
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: col getAttributeNode(span) != attributes[0]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: parsed foo: attribute = null
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: item("id") != attributes[0]
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: attributes is not the same object
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: attributes.length after setAttribute = 3
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: removed id value = t3
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: getAttributeNode(id) after removeAttribute != removed node
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: attributes.length after expando put = 0
-FAIL dm_8_8	/index.html?8:IE8 attribute collection: Got exception cannot read property 'value' of undefined
 FAIL dm_8_8	/index.html?8:databinding props: typeof option.dataFld = string
 FAIL dm_8_8	/index.html?8:databinding props: typeof option.dataFormatAs = string
 FAIL dm_8_8	/index.html?8:databinding props: typeof option.dataSrc = string
@@ -440,7 +284,6 @@ FAIL dm_9_9	/index.html?9:builtin_toString: computedStyle Object.toString return
 FAIL dm_9_9	/index.html?9:builtin_obj: [style Enumerator] e = -2147418113
 FAIL dm_9_9	/index.html?9:builtin_obj: isArray(childNodes) returned true
 FAIL dm_9_9	/index.html?9:elem_props: spellcheck found in element.
-FAIL dm_9_9	/index.html?9:elem_props: attachEvent found in element.
 FAIL dm_9_9	/index.html?9:elem_props: classList found in element.
 FAIL dm_9_9	/index.html?9:window_props: getSelection not found in window.
 FAIL dm_9_9	/index.html?9:domimpl_props: createDocument not found in DOMImplementation.
@@ -474,9 +317,6 @@ FAIL dm_9_9	/index.html?9:prototypes: unexpected elem collection prototype objec
 FAIL dm_9_9	/index.html?9:prototypes: unexpected node list prototype prototype object [object Array]
 FAIL dm_9_9	/index.html?9:prototypes: unexpected fragment prototype prototype object [object Node]
 FAIL dm_9_9	/index.html?9:prototypes: Area element's toString on Anchor element didn't fail
-FAIL dm_9_9	/index.html?9:element attribute storage: div.accessKey put(K) attribute = null expected K
-FAIL dm_9_9	/index.html?9:element attribute storage: div.tabIndex put(3) attribute = null expected 3
-FAIL dm_9_9	/index.html?9:element attribute storage: div.setAttribute(tabIndex, x) property = -1
 FAIL dm_9_9	/index.html?9:prototype props: isDefaultNamespace is a prop of Attr.prototype
 FAIL dm_9_9	/index.html?9:prototype props: lookupNamespaceURI is a prop of Attr.prototype
 FAIL dm_9_9	/index.html?9:prototype props: lookupPrefix is a prop of Attr.prototype
@@ -590,7 +430,6 @@ FAIL dm_10_10_abc	/index.html?10:builtin_toString: classList Object.toString ret
 FAIL dm_10_10_abc	/index.html?10:builtin_obj: [style Enumerator] e = -2147418113
 FAIL dm_10_10_abc	/index.html?10:builtin_obj: isArray(childNodes) returned true
 FAIL dm_10_10_abc	/index.html?10:elem_props: msSetPointerCapture not found in element.
-FAIL dm_10_10_abc	/index.html?10:elem_props: attachEvent found in element.
 FAIL dm_10_10_abc	/index.html?10:window_props: getSelection not found in window.
 FAIL dm_10_10_abc	/index.html?10:domimpl_props: createDocument not found in DOMImplementation.
 FAIL dm_10_10_abc	/index.html?10:domimpl_props: createDocumentType not found in DOMImplementation.
@@ -620,9 +459,6 @@ FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected elem collection prototyp
 FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected node list prototype prototype object [object Array]
 FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected fragment prototype prototype object [object Node]
 FAIL dm_10_10_abc	/index.html?10:prototypes: Area element's toString on Anchor element didn't fail
-FAIL dm_10_10_abc	/index.html?10:element attribute storage: div.accessKey put(K) attribute = null expected K
-FAIL dm_10_10_abc	/index.html?10:element attribute storage: div.tabIndex put(3) attribute = null expected 3
-FAIL dm_10_10_abc	/index.html?10:element attribute storage: div.setAttribute(tabIndex, x) property = -1
 FAIL dm_10_10_abc	/index.html?10:prototype props: isDefaultNamespace is a prop of Attr.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: lookupNamespaceURI is a prop of Attr.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: lookupPrefix is a prop of Attr.prototype
@@ -784,9 +620,6 @@ FAIL dm_11_11	/index.html?11:prototypes: unexpected elem collection prototype ob
 FAIL dm_11_11	/index.html?11:prototypes: unexpected node list prototype prototype object [object Array]
 FAIL dm_11_11	/index.html?11:prototypes: unexpected fragment prototype prototype object [object Node]
 FAIL dm_11_11	/index.html?11:prototypes: Area element's toString on Anchor element didn't fail
-FAIL dm_11_11	/index.html?11:element attribute storage: div.accessKey put(K) attribute = null expected K
-FAIL dm_11_11	/index.html?11:element attribute storage: div.tabIndex put(3) attribute = null expected 3
-FAIL dm_11_11	/index.html?11:element attribute storage: div.setAttribute(tabIndex, x) property = -1
 FAIL dm_11_11	/index.html?11:prototype props: isDefaultNamespace is a prop of Attr.prototype
 FAIL dm_11_11	/index.html?11:prototype props: lookupNamespaceURI is a prop of Attr.prototype
 FAIL dm_11_11	/index.html?11:prototype props: lookupPrefix is a prop of Attr.prototype
@@ -968,9 +801,6 @@ FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected elem collection protot
 FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected node list prototype prototype object [object Array]
 FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected fragment prototype prototype object [object Node]
 FAIL dm_11_edge_123	/index.html?11:prototypes: Area element's toString on Anchor element didn't fail
-FAIL dm_11_edge_123	/index.html?11:element attribute storage: div.accessKey put(K) attribute = null expected K
-FAIL dm_11_edge_123	/index.html?11:element attribute storage: div.tabIndex put(3) attribute = null expected 3
-FAIL dm_11_edge_123	/index.html?11:element attribute storage: div.setAttribute(tabIndex, x) property = -1
 FAIL dm_11_edge_123	/index.html?11:prototype props: isDefaultNamespace is a prop of Attr.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: lookupNamespaceURI is a prop of Attr.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: lookupPrefix is a prop of Attr.prototype
