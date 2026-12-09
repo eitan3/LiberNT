@@ -12,6 +12,7 @@ list(APPEND SOURCE
     DocumentSite.c
     DocumentWindowExtras.c
     Embed.cpp
+    HTMLAttributeCollection.c
     HTMLDocument.c
     testlist.c)
 
