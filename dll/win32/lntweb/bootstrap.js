@@ -6414,6 +6414,11 @@
                 set: (t, k, v, r) => {
                     if (r === document && !(k in t) && named(k) && documentMode(document) < 9 && documentNamed(document, k))
                         reflectFail(0x800a01b6);
+                    if (r === document && !(k in t) && named(k) && documentMode(document) < 9 && !Object.prototype.hasOwnProperty.call(document, k)) {
+                        let stored = v;
+                        return Reflect.defineProperty(document, k, { configurable: true, enumerable: true,
+                            get: () => documentNamed(document, k) ?? stored, set: value => { stored = value; } });
+                    }
                     return Reflect.set(t, k, v, r);
                 },
                 ownKeys: t => [...new Set([...Reflect.ownKeys(t), ...documentNames(document).filter(named)])],
@@ -6422,6 +6427,10 @@
             }));
             const windowNamed = k => {
                 const d = g.document;
+                if (typeof k === "string" && /^(0|[1-9][0-9]*)$/.test(k)) {
+                    const el = frameList()[+k];
+                    return el ? frameWindow(el) ?? null : null;
+                }
                 if (!named(k) || !d || typeof d.querySelectorAll !== "function")
                     return null;
                 const el = byId.call(d, k) ?? documentNamed(d, k);
@@ -6446,10 +6455,11 @@
         for (const tag of ["iframe", "frame"]) {
             const frameProto = Object.getPrototypeOf(document.createElement(tag));
             if (frameProto && !("contentWindow" in frameProto))
-                Object.defineProperties(frameProto, {
+                Object.defineProperties(frameProto, Object.assign({
                     contentWindow: { configurable: true, enumerable: false, get() { return frameWindow(this); } },
+                }, documentMode(document) < 8 ? {} : {
                     contentDocument: { configurable: true, enumerable: false, get() { const w = frameWindow(this); return w ? w.document : null; } },
-                });
+                }));
             const src = frameProto && Object.getOwnPropertyDescriptor(frameProto, "src");
             if (frameProto && !(src && src.set && src.set.__lntFrameSrc)) {
                 const set = function (v) { this.setAttribute("src", String(v)); reloadFrame(this); };
