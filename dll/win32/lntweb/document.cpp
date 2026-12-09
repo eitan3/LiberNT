@@ -1037,6 +1037,27 @@ ScriptObject::BridgeNames(REFIID, LPOLESTR *Names, UINT Count, DISPID *Ids)
 }
 
 HRESULT
+ScriptObject::RawMessageData(REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result)
+{
+    ScriptValue Mode;
+    DISPID Dynamic;
+    HRESULT hr;
+
+    if (Id != DISPID_IDOMMESSAGEEVENT_DATA || !IsEqualIID(Iid, IID_IDOMMessageEvent) || Flags != DISPATCH_PROPERTYGET ||
+        !Result || !m_Owner->Evaluate("__lntDocumentMode()", Mode) || Mode.Type != ScriptValue::Kind::Number ||
+        Mode.Number < 10)
+    {
+        return S_FALSE;
+    }
+    hr = m_Owner->DynamicId(Target(), "data", true, &Dynamic);
+    if (FAILED(hr))
+        return hr;
+    hr = m_Owner->DynamicInvoke(Target(), Dynamic, Flags, Params, Result);
+    assert(hr != S_FALSE);
+    return hr;
+}
+
+HRESULT
 ScriptObject::BridgeDispatch(void *Object, REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
                              EXCEPINFO *Exception, UINT *ArgError)
 {
@@ -1044,6 +1065,9 @@ ScriptObject::BridgeDispatch(void *Object, REFIID Iid, DISPID Id, WORD Flags, DI
 
     HRESULT hr;
 
+    hr = RawMessageData(Iid, Id, Flags, Params, Result);
+    if (hr != S_FALSE)
+        return hr;
     if (Entry && !IsEqualIID(*Entry->Iid, Iid))
         return Invoke(Id, IID_NULL, 0, Flags, Params, Result, Exception, ArgError);
     hr = BridgeInvoke(Object, Iid, Id, Flags, Params, Result, Exception, ArgError);
@@ -1085,6 +1109,10 @@ ScriptObject::InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *R
             SysFreeString(Method);
             return FAILED(hr) ? hr : m_Owner->DynamicInvoke(Target(), Dynamic, Flags, Params, Result);
         }
+        HRESULT Raw = RawMessageData(*Entry->Iid, Id, Flags, Params, Result);
+
+        if (Raw != S_FALSE)
+            return Raw;
         IUnknown *Typed = m_Bridges.Find(Entry, this);
 
         if (!Typed)

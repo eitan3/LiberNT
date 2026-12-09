@@ -438,6 +438,7 @@ public:
 private:
     std::string Target() const;
     bool DispName(std::string &Name);
+    HRESULT RawMessageData(REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result);
     ITypeInfo *TypeInfo();
     HRESULT InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
                          UINT *ArgError, IServiceProvider *Caller);
