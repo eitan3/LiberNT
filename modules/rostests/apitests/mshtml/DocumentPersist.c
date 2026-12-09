@@ -516,3 +516,73 @@ Done:
 Uninit:
     OleUninitialize();
 }
+
+START_TEST(DocumentLoadWake)
+{
+    IConnectionPointContainer *Container = NULL;
+    IPersistStreamInit *Persist = NULL;
+    IConnectionPoint *Point = NULL;
+    BOOL Stranded = FALSE;
+    DWORD Cookie = 0;
+    MSG Message;
+    HRESULT hr;
+
+    hr = OleInitialize(NULL);
+    ok(hr == S_OK, "OleInitialize returned %08lx\n", hr);
+    hr = CoCreateInstance(&CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, &IID_IHTMLDocument2, (VOID **)&EventDocument);
+    ok(hr == S_OK, "CoCreateInstance(CLSID_HTMLDocument) returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Uninit;
+    IHTMLDocument2_QueryInterface(EventDocument, &IID_IConnectionPointContainer, (VOID **)&Container);
+    ok(Container != NULL, "no IConnectionPointContainer\n");
+    if (Container)
+    {
+        hr = IConnectionPointContainer_FindConnectionPoint(Container, &DIID_HTMLDocumentEvents2, &Point);
+        ok(hr == S_OK, "FindConnectionPoint(HTMLDocumentEvents2) returned %08lx\n", hr);
+        IConnectionPointContainer_Release(Container);
+    }
+    if (Point)
+    {
+        hr = IConnectionPoint_Advise(Point, (IUnknown *)&EventSink, &Cookie);
+        ok(hr == S_OK, "Advise returned %08lx\n", hr);
+    }
+    hr = IHTMLDocument2_QueryInterface(EventDocument, &IID_IPersistStreamInit, (VOID **)&Persist);
+    ok(hr == S_OK, "QueryInterface(IPersistStreamInit) returned %08lx\n", hr);
+    if (Persist && Cookie)
+    {
+        StreamReads = 0;
+        CompleteEvents = 0;
+        hr = IPersistStreamInit_Load(Persist, &EndStream);
+        ok(hr == S_OK, "Load returned %08lx\n", hr);
+        while (!CompleteEvents)
+        {
+            if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&Message);
+                DispatchMessageW(&Message);
+                continue;
+            }
+            if (CompleteEvents)
+            {
+                Stranded = TRUE;
+                break;
+            }
+            MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+        /* A host GetMessage loop waiting for the load, as Wine htmldoc.c test_download does, must return once it completes */
+        ok(!Stranded, "the document completed while the host retrieved messages and left none to return\n");
+        ok(CompleteEvents == 1, "%lu complete readystatechange events\n", CompleteEvents);
+    }
+    if (Persist)
+        IPersistStreamInit_Release(Persist);
+    if (Point)
+    {
+        if (Cookie)
+            IConnectionPoint_Unadvise(Point, Cookie);
+        IConnectionPoint_Release(Point);
+    }
+    IHTMLDocument2_Release(EventDocument);
+    EventDocument = NULL;
+Uninit:
+    OleUninitialize();
+}

@@ -63,6 +63,7 @@ struct View
     std::shared_ptr<LayoutSnapshot> Snapshot;
     std::string Html;
     ViewSink *Sink = nullptr;
+    bool WakePosted = false;
     std::map<std::string, std::deque<std::string>> Sent;
     std::string FocusText;
     std::string HoverUrl;
@@ -1210,6 +1211,14 @@ ShowDialog(View *Self, DialogRequest &Request)
         DialogBoxParamW(Module, MAKEINTRESOURCEW(IDD_PROMPT), Self->Hwnd, PromptProc, (LPARAM)&State) == IDOK;
 }
 
+static void
+WakeHost(View *Self)
+{
+    /* Host calls arrive as sent messages, which never make a GetMessage loop of the host return */
+    if (!Self->WakePosted && InSendMessage())
+        Self->WakePosted = PostMessageW(Self->Hwnd, WM_LNTWEB_WAKE, 0, 0) != FALSE;
+}
+
 static LRESULT CALLBACK
 ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 {
@@ -1279,12 +1288,23 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 
         case WM_LNTWEB_EXTERNAL:
             if (Self && Self->Sink && (LONG)WParam == Self->Sequence)
+            {
+                WakeHost(Self);
                 Self->Sink->External(*(ExternalCall *)LParam);
+            }
             return 0;
 
         case WM_LNTWEB_STATE:
             if (Self && Self->Sink && (LONG)WParam == Self->Sequence)
+            {
+                WakeHost(Self);
                 Self->Sink->StateChanged(*(const std::string *)LParam);
+            }
+            return 0;
+
+        case WM_LNTWEB_WAKE:
+            if (Self)
+                Self->WakePosted = false;
             return 0;
 
         case WM_LNTWEB_SCROLL:
