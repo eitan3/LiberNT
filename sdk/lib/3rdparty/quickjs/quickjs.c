@@ -572,6 +572,8 @@ struct JSContext {
        - the prototype of Object.prototype is null (always true as it is immutable)
     */
     uint8_t std_array_prototype : 1;
+    uint8_t typed_array_callable : 1;
+    uint8_t keyword_property_names_forbidden : 1;
 
     JSShape *array_shape;   /* initial shape for Array objects */
     JSShape *arguments_shape;  /* shape for arguments objects */
@@ -1137,6 +1139,7 @@ struct JSObject {
     uint8_t is_uncatchable_error : 1; /* if true, error is not catchable */
     uint8_t tmp_mark : 1; /* used in JS_WriteObjectRec() */
     uint8_t is_HTMLDDA : 1; /* specific annex B IsHtmlDDA behavior */
+    uint8_t is_host_object : 1;
     uint16_t class_id; /* see JS_CLASS_x */
     /* byte offsets: 16/24 */
     JSShape *shape; /* prototype and property names + flag */
@@ -6154,6 +6157,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
     p->is_uncatchable_error = 0;
     p->tmp_mark = 0;
     p->is_HTMLDDA = 0;
+    p->is_host_object = 0;
     p->is_prototype = 0;
     p->first_weak_ref = NULL;
     p->u.opaque = NULL;
@@ -12246,6 +12250,36 @@ void JS_SetIsHTMLDDA(JSContext *ctx, JSValueConst obj)
     p->is_HTMLDDA = true;
 }
 
+void JS_SetDatePrototypeDate(JSContext *ctx)
+{
+    JSObject *p;
+
+    if (JS_VALUE_GET_TAG(ctx->class_proto[JS_CLASS_DATE]) != JS_TAG_OBJECT)
+        return;
+    p = JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_DATE]);
+    if (p->class_id != JS_CLASS_OBJECT)
+        return;
+    p->class_id = JS_CLASS_DATE;
+    p->u.object_data = js_float64(NAN);
+}
+
+void JS_SetKeywordPropertyNamesForbidden(JSContext *ctx, bool forbidden)
+{
+    ctx->keyword_property_names_forbidden = forbidden;
+}
+
+void JS_SetTypedArrayCallable(JSContext *ctx, bool callable)
+{
+    ctx->typed_array_callable = callable;
+}
+
+void JS_SetIsHostObject(JSContext *ctx, JSValueConst obj)
+{
+    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+        return;
+    JS_VALUE_GET_OBJ(obj)->is_host_object = true;
+}
+
 static inline bool JS_IsHTMLDDA(JSContext *ctx, JSValueConst obj)
 {
     JSObject *p;
@@ -16533,6 +16567,8 @@ static __exception int js_operator_typeof(JSContext *ctx, JSValue op1)
             p = JS_VALUE_GET_OBJ(op1);
             if (unlikely(p->is_HTMLDDA))
                 atom = JS_ATOM_undefined;
+            else if (unlikely(p->is_host_object))
+                goto obj_type;
             else if (JS_IsFunction(ctx, op1))
                 atom = JS_ATOM_function;
             else
@@ -17923,7 +17959,9 @@ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
     case JS_CFUNC_constructor_magic:
     case JS_CFUNC_constructor_or_func_magic:
         if (!(flags & JS_CALL_FLAG_CONSTRUCTOR)) {
-            if (cproto == JS_CFUNC_constructor_magic) {
+            if (ctx->typed_array_callable && func.generic_magic == js_typed_array_constructor) {
+                this_obj = func_obj;
+            } else if (cproto == JS_CFUNC_constructor_magic) {
                 goto not_a_constructor;
             } else {
                 this_obj = JS_UNDEFINED;
@@ -22445,6 +22483,7 @@ typedef struct JSParseState {
     JSFunctionDef *cur_func;
     bool is_module; /* parsing a module */
     bool allow_html_comments;
+    bool discard_result;
 } JSParseState;
 
 typedef struct JSOpCode {
@@ -24964,6 +25003,11 @@ static int __exception js_parse_property_name(JSParseState *s,
         }
     }
 
+    if (s->ctx->keyword_property_names_forbidden &&
+        s->token.val >= TOK_NULL && s->token.val <= TOK_WITH) {
+        js_parse_error(s, "invalid property name");
+        goto fail;
+    }
     if (token_is_ident(s->token.val)) {
         /* variable can only be a non-reserved identifier */
         is_non_reserved_ident =
@@ -27684,7 +27728,9 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                 emit_atom(s, s->token.u.ident.atom);
                 emit_u16(s, s->cur_func->scope_level);
             } else {
-                if (!token_is_ident(s->token.val)) {
+                if (!token_is_ident(s->token.val) ||
+                    (s->ctx->keyword_property_names_forbidden &&
+                     s->token.val >= TOK_NULL && s->token.val <= TOK_WITH)) {
                     return js_parse_error(s, "expecting field name");
                 }
                 if (get_prev_opcode(fd) == OP_get_super) {
@@ -30153,6 +30199,14 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
             if (js_parse_expr_paren(s))
                 goto fail;
 
+            if (s->token.val == TOK_FUNCTION && peek_token(s, false) != '*') {
+                emit_op(s, OP_to_object);
+                emit_op(s, OP_drop);
+                if (js_parse_statement_or_decl(s, DECL_MASK_FUNC))
+                    goto fail;
+                break;
+            }
+
             push_scope(s);
             with_idx = define_var(s, s->cur_func, JS_ATOM__with_,
                                   JS_VAR_DEF_WITH);
@@ -31754,6 +31808,55 @@ JSAtom JS_GetScriptOrModuleName(JSContext *ctx, int n_stack_levels)
         return JS_ATOM_NULL;
     b = p->u.func.function_bytecode;
     return JS_DupAtom(ctx, b->filename);
+}
+
+bool JS_IsCallResultDiscarded(JSContext *ctx, int n_stack_levels)
+{
+    JSStackFrame *sf;
+    JSFunctionBytecode *b;
+    JSObject *p;
+    const uint8_t *pc, *end;
+    int op;
+
+    sf = ctx->rt->current_stack_frame;
+    if (!sf || n_stack_levels < 0)
+        return false;
+    while (n_stack_levels-- > 0) {
+        sf = sf->prev_frame;
+        if (!sf)
+            return false;
+    }
+    sf = sf->prev_frame;
+    if (!sf || JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
+        return false;
+    p = JS_VALUE_GET_OBJ(sf->cur_func);
+    if (!js_class_has_bytecode(p->class_id))
+        return false;
+    b = p->u.func.function_bytecode;
+    pc = b->byte_code_buf;
+    end = sf->cur_pc;
+    if (!end || end <= pc || end >= pc + b->byte_code_len)
+        return false;
+    op = OP_invalid;
+    while (pc < end) {
+        op = *pc;
+        pc += short_opcode_info(op).size;
+    }
+    if (pc != end)
+        return false;
+    switch (op) {
+    case OP_call0:
+    case OP_call1:
+    case OP_call2:
+    case OP_call3:
+    case OP_call:
+    case OP_call_method:
+    case OP_call_constructor:
+    case OP_apply:
+        return *end == OP_drop || *end == OP_return_undef;
+    default:
+        return false;
+    }
 }
 
 JSAtom JS_GetModuleName(JSContext *ctx, JSModuleDef *m)
@@ -38070,7 +38173,7 @@ static __exception int js_parse_program(JSParseState *s)
         (fd->eval_type == JS_EVAL_TYPE_MODULE) ||
         !fd->is_strict_mode;
 
-    if (!s->is_module) {
+    if (!s->is_module && !s->discard_result) {
         /* hidden variable for the return value */
         fd->eval_ret_idx = idx = add_var(s->ctx, fd, JS_ATOM__ret_);
         if (idx < 0)
@@ -38104,7 +38207,7 @@ static __exception int js_parse_program(JSParseState *s)
             emit_op(s, OP_using_dispose_end);
         }
 
-        if (!s->is_module) {
+        if (fd->eval_ret_idx >= 0) {
             if (fd->func_kind == JS_FUNC_ASYNC) {
                 emit_op(s, OP_object);
                 emit_op(s, OP_dup);
@@ -38129,7 +38232,7 @@ static __exception int js_parse_program(JSParseState *s)
 
         emit_label(s, label_end);
     } else {
-        if (!s->is_module) {
+        if (fd->eval_ret_idx >= 0) {
             if (fd->func_kind == JS_FUNC_ASYNC) {
                 emit_op(s, OP_object);
                 emit_op(s, OP_dup);
@@ -38287,6 +38390,8 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
     }
     s->is_module = (m != NULL);
     s->allow_html_comments = !s->is_module;
+    s->discard_result = eval_type == JS_EVAL_TYPE_GLOBAL &&
+        (flags & JS_EVAL_FLAG_DISCARD_RESULT) != 0;
 
     push_scope(s); /* body scope */
     fd->body_scope = fd->scope_level;
@@ -52590,6 +52695,9 @@ static int js_proxy_get_own_property(JSContext *ctx, JSPropertyDescriptor *pdesc
         JS_FreeValue(ctx, trap_result_obj);
         if (res < 0)
             return -1;
+        if (result_desc.flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET))
+            result_desc.flags |= JS_PROP_GETSET;
+        result_desc.flags &= JS_PROP_C_W_E | JS_PROP_GETSET;
 
         if (target_desc_ret) {
             /* convert result_desc.flags to defineProperty flags */
