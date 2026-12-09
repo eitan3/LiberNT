@@ -13,6 +13,7 @@
 #include <mshtml.h>
 #include <mshtmdid.h>
 #include <strsafe.h>
+#include <urlmon.h>
 
 static const CHAR QuirksPropPage[] = "<html>\n<script type=\"text/javascript\">document.prop = 137;</script>\n</html>\n";
 static const CHAR Ie9PropPage[] =
@@ -293,11 +294,15 @@ static VOID Watch(IHTMLWindow2 *Window, TAG_SINK *Sinks)
     IEventTarget_Release(Target);
 }
 
-static VOID TestUnloadOrder(VOID)
+static VOID TestUnloadOrder(BOOL Moniker)
 {
     IHTMLDocument2 *Document = LoadPage(Ie11FramePage), *ChildDocument = NULL;
     IHTMLWindow2 *Window = NULL, *Child = NULL;
     IHTMLLocation *Location = NULL;
+    IPersistMoniker *Persist = NULL;
+    IBindCtx *Context = NULL;
+    IMoniker *Target = NULL;
+    const CHAR *How = Moniker ? "IPersistMoniker::Load" : "location.replace";
     VARIANT Index, Item;
     BSTR Url;
     HRESULT hr;
@@ -326,23 +331,99 @@ static VOID TestUnloadOrder(VOID)
     Watch(Child, &g_Sinks[3]);
     g_Order[0] = 0;
 
-    hr = IHTMLDocument2_get_location(Document, &Location);
-    ok(hr == S_OK && Location, "get_location returned %08lx\n", hr);
-    if (!Location)
-        goto Done;
-    Url = SysAllocString(L"about:blank");
-    hr = IHTMLLocation_replace(Location, Url);
-    ok(hr == S_OK, "replace returned %08lx\n", hr);
-    SysFreeString(Url);
-    IHTMLLocation_Release(Location);
+    if (!Moniker)
+    {
+        hr = IHTMLDocument2_get_location(Document, &Location);
+        ok(hr == S_OK && Location, "get_location returned %08lx\n", hr);
+        if (!Location)
+            goto Done;
+        Url = SysAllocString(L"about:blank");
+        hr = IHTMLLocation_replace(Location, Url);
+        SysFreeString(Url);
+        IHTMLLocation_Release(Location);
+    }
+    else
+    {
+        /* the way a host navigates its document: IPersistMoniker::Load with a bind context */
+        Url = SysAllocString(L"about:blank");
+        hr = CreateURLMoniker(NULL, Url, &Target);
+        SysFreeString(Url);
+        ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+        if (SUCCEEDED(hr))
+            hr = CreateBindCtx(0, &Context);
+        if (SUCCEEDED(hr))
+            hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+        if (SUCCEEDED(hr))
+            hr = IPersistMoniker_Load(Persist, TRUE, Target, Context, STGM_READ);
+        if (Persist)
+            IPersistMoniker_Release(Persist);
+        if (Context)
+            IBindCtx_Release(Context);
+        if (Target)
+            IMoniker_Release(Target);
+    }
+    ok(hr == S_OK, "%s returned %08lx\n", How, hr);
     WaitComplete((IUnknown *)Document);
-    ok(!wcscmp(g_Order, L"BbPUpu"), "unload events fired in the order \"%ls\"\n", g_Order);
+    /* a navigation of the page asks beforeunload on the page, then on the frame, before the page is left;
+     * a load by the host just replaces the page: pagehide and unload of the page, then of the frame
+     * (Windows 11 answers the same) */
+    ok(!wcscmp(g_Order, Moniker ? L"PUpu" : L"BbPUpu"), "%s: unload events fired in the order \"%ls\"\n", How, g_Order);
 
 Done:
     if (ChildDocument)
         IHTMLDocument2_Release(ChildDocument);
     if (Child)
         IHTMLWindow2_Release(Child);
+    if (Window)
+        IHTMLWindow2_Release(Window);
+    IHTMLDocument2_Release(Document);
+}
+
+/* Sinks advised on a page do not outlive it: once the page was replaced they are not called again. */
+static VOID TestSinksDropped(VOID)
+{
+    IHTMLDocument2 *Document = LoadPage(Ie11Page);
+    IHTMLWindow2 *Window = NULL;
+    IPersistMoniker *Persist = NULL;
+    IBindCtx *Context = NULL;
+    IMoniker *Target = NULL;
+    BSTR Url;
+    HRESULT hr;
+
+    if (!Document)
+        return;
+    IHTMLDocument2_get_parentWindow(Document, &Window);
+    ok(Window != NULL, "no window\n");
+    if (!Window)
+        goto Done;
+    g_Order[0] = 0;
+    Watch(Window, &g_Sinks[0]);
+    Url = SysAllocString(L"about:blank");
+    hr = CreateURLMoniker(NULL, Url, &Target);
+    SysFreeString(Url);
+    if (SUCCEEDED(hr))
+        hr = CreateBindCtx(0, &Context);
+    if (SUCCEEDED(hr))
+        hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    if (SUCCEEDED(hr))
+        hr = IPersistMoniker_Load(Persist, TRUE, Target, Context, STGM_READ);
+    ok(hr == S_OK, "Load returned %08lx\n", hr);
+    WaitComplete((IUnknown *)Document);
+    ok(!wcscmp(g_Order, L"PU"), "the replaced page fired \"%ls\"\n", g_Order);
+    g_Order[0] = 0;
+    if (Persist)
+        hr = IPersistMoniker_Load(Persist, TRUE, Target, Context, STGM_READ);
+    ok(hr == S_OK, "second Load returned %08lx\n", hr);
+    WaitComplete((IUnknown *)Document);
+    ok(!g_Order[0], "sinks of the replaced page were called again: \"%ls\"\n", g_Order);
+
+Done:
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    if (Context)
+        IBindCtx_Release(Context);
+    if (Target)
+        IMoniker_Release(Target);
     if (Window)
         IHTMLWindow2_Release(Window);
     IHTMLDocument2_Release(Document);
@@ -355,8 +436,10 @@ START_TEST(DocumentEventsTail)
     TestScriptExpando(Ie9PropPage, TRUE);
     TestMessageEvent(Ie9Page, 9);
     TestMessageEvent(Ie11Page, 11);
-    /* only LiberNT: a document without a host cannot navigate itself on Windows (replace answers E_FAIL) */
+    /* replace only on LiberNT: a document without a host cannot navigate itself on Windows (E_FAIL) */
     if (GetModuleHandleW(L"lntweb.dll"))
-        TestUnloadOrder();
+        TestUnloadOrder(FALSE);
+    TestUnloadOrder(TRUE);
+    TestSinksDropped();
     OleUninitialize();
 }
