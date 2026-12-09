@@ -629,6 +629,8 @@ Document::Show(BOOL Visible)
     }
     UpdateDoc(LNTWEB_UPDATE_UI);
     ShowWindow(m_View, SW_SHOW);
+    /* from now on closing the view ends the page */
+    m_ViewShown = true;
     return S_OK;
 }
 
@@ -662,7 +664,10 @@ Document::CloseView(DWORD)
 {
     ScriptValue Ignored;
 
-    RunHook("__lntUnload()", Ignored);
+    /* closing a view that showed the page ends it like leaving it: pagehide, then unload; a view that never
+     * showed it ends nothing (as on Windows 11) */
+    if (m_ViewShown)
+        RunHook("__lntUnload()", Ignored);
     CloseFrame();
     return InPlaceDeactivate();
 }
@@ -2407,6 +2412,7 @@ Document::Open()
     MoveWindow(m_View, 0, 0, Client.right, Client.bottom, FALSE);
     ShowWindow(m_View, SW_SHOW);
     ShowWindow(m_OpenFrame, SW_SHOWNORMAL);
+    m_ViewShown = true;
     if (m_Site)
         m_Site->OnShowWindow(TRUE);
     return S_OK;

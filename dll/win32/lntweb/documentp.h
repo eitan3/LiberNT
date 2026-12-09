@@ -1768,6 +1768,7 @@ private:
     RECT m_Rect = {};
     bool m_InPlaceActive = false;
     bool m_UIActive = false;
+    bool m_ViewShown = false;
     bool m_Pending = false;
     bool m_Started = false;
     bool m_HasPopup = false;
