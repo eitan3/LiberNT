@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     DocumentCaller.c
     DocumentCommands.c
+    DocumentEventsTail.c
     DocumentFactoryNavigate.c
     DocumentHandlers.c
     DocumentIndirectEval.c

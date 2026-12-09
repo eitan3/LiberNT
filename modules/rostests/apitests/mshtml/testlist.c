@@ -7,6 +7,7 @@ extern void func_DocumentBeforeUnload(void);
 extern void func_DocumentBindCallback(void);
 extern void func_DocumentCaller(void);
 extern void func_DocumentCommands(void);
+extern void func_DocumentEventsTail(void);
 extern void func_DocumentContainerLock(void);
 extern void func_DocumentCreate(void);
 extern void func_DocumentControl(void);
@@ -57,6 +58,7 @@ const struct test winetest_testlist[] =
     { "DocumentBindCallback", func_DocumentBindCallback },
     { "DocumentCaller", func_DocumentCaller },
     { "DocumentCommands", func_DocumentCommands },
+    { "DocumentEventsTail", func_DocumentEventsTail },
     { "DocumentContainerLock", func_DocumentContainerLock },
     { "DocumentCreate", func_DocumentCreate },
     { "DocumentControl", func_DocumentControl },
