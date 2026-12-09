@@ -2,16 +2,23 @@
 list(APPEND SOURCE
     DocumentCaller.c
     DocumentCommands.c
+    DocumentEventsTail.c
     DocumentFactoryNavigate.c
     DocumentHandlers.c
+    DocumentHostObject.c
     DocumentIndirectEval.c
     DocumentMembers.c
     DocumentOle.c
     DocumentPersist.c
+    DocumentScriptState.c
     DocumentSite.c
     DocumentWindowExtras.c
+    DocumentXmlMime.c
     Embed.cpp
+    HTMLAttributeCollection.c
     HTMLDocument.c
+    HTMLStyleSheetImports.c
+    HTMLTableElement.c
     testlist.c)
 
 add_executable(mshtml_apitest ${SOURCE})

@@ -35,6 +35,18 @@ static const CHAR FramePage[] =
     "<html><head><title>frames</title></head><body>"
     "<iframe name=first src=\"http://www.lntweb.test/child.html\"></iframe>"
     "<iframe id=second src=\"about:blank\" width=120 height=60></iframe></body></html>";
+static const CHAR RenamePage[] =
+    "<html><head><title>rename</title></head><body><iframe src=\"about:blank\"></iframe><script>"
+    "var hook = document.getElementsByTagName(\"iframe\")[0].contentWindow, busy = false, failed = false, named = false;"
+    "var real = document.querySelectorAll;"
+    "document.querySelectorAll = function () {"
+    "if (!busy) { busy = true; try { hook.name = \"renamed\"; named = true; } catch (e) { failed = true; } busy = false; }"
+    "return real.apply(this, arguments); };</script></body></html>";
+static const CHAR IndexPage[] =
+    "<html><head><title>index</title></head><body><iframe src=\"about:blank\"></iframe><iframe src=\"about:blank\"></iframe>"
+    "<script>var f = document.getElementsByTagName(\"iframe\");"
+    "document.title = [frames[0] === f[0].contentWindow, window[0] === f[0].contentWindow, window[1] === f[1].contentWindow,"
+    "frames.length === 2, frames[2] === undefined, window[2] === undefined, typeof frames[1]].join();</script></body></html>";
 static const CHAR ChildPage[] = "<html><head><title>child</title></head><body>child</body></html>";
 static const CHAR CachedPage[] = "<html><head><title>cached</title></head><body>cached</body></html>";
 static const CHAR SecurePage[] = "<html><head><title>secure</title></head><body>secure</body></html>";
@@ -837,6 +849,134 @@ static VOID TestLocationOutlivesDocument(VOID)
     IHTMLLocation_Release(Location);
 }
 
+static VOID TestFrameNamedWhileStarting(VOID)
+{
+    IHTMLDocument2 *Document = CreateDocument();
+    HRESULT hr;
+
+    if (!Document)
+        return;
+    LoadText(Document, RenamePage);
+    hr = Exec(Document, L"document.title = failed ? \"failed\" : frames[0] !== hook ? \"unindexed\" : named ? \"named\" : \"unused\"");
+    ok(hr == S_OK, "execScript returned %08lx\n", hr);
+    ok(TitleIs(Document, L"named"), "naming the frame window failed while its document started\n");
+    IHTMLDocument2_Release(Document);
+}
+
+static VOID TestFrameIndexes(VOID)
+{
+    IHTMLDocument2 *Document = CreateDocument();
+
+    if (!Document)
+        return;
+    LoadText(Document, IndexPage);
+    ok(TitleIs(Document, L"true,true,true,true,true,true,object"), "indexing the window did not reach its frames\n");
+    IHTMLDocument2_Release(Document);
+}
+
+static HRESULT GetLocationPart(IHTMLLocation *Location, UINT Index, BSTR *Value)
+{
+    *Value = NULL;
+    switch (Index)
+    {
+        case 0: return IHTMLLocation_get_href(Location, Value);
+        case 1: return IHTMLLocation_get_protocol(Location, Value);
+        case 2: return IHTMLLocation_get_host(Location, Value);
+        case 3: return IHTMLLocation_get_hostname(Location, Value);
+        case 4: return IHTMLLocation_get_port(Location, Value);
+        case 5: return IHTMLLocation_get_pathname(Location, Value);
+        case 6: return IHTMLLocation_get_search(Location, Value);
+        case 7: return IHTMLLocation_get_hash(Location, Value);
+        default: return IHTMLLocation_toString(Location, Value);
+    }
+}
+
+static BOOL SameText(BSTR Left, BSTR Right)
+{
+    return Left && Right ? !wcscmp(Left, Right) : Left == Right;
+}
+
+static VOID CheckLocationOutlivesDocument(LPCWSTR Url)
+{
+    static const LPCWSTR Names[] = { L"href", L"protocol", L"host", L"hostname", L"port", L"pathname", L"search", L"hash",
+                                     L"toString" };
+    IInternetSession *Session = Url ? RegisterFakeProtocols() : NULL;
+    IHTMLDocument2 *Document = CreateDocument();
+    IHTMLLocation *Location = NULL;
+    IDispatchEx *DispatchEx = NULL;
+    BSTR Live[ARRAYSIZE(Names)] = { 0 }, Released, Name;
+    DISPPARAMS NoArgs = { NULL, NULL, 0, 0 };
+    VARIANT Value;
+    DISPID Id;
+    HRESULT hr;
+    UINT Index;
+
+    if (!Document)
+        goto Done;
+    if (Url)
+        LoadUrl(Document, Url);
+    hr = IHTMLDocument2_get_location(Document, &Location);
+    ok(hr == S_OK && Location, "get_location returned %08lx %p\n", hr, Location);
+    for (Index = 0; Location && Index < ARRAYSIZE(Names); Index++)
+    {
+        hr = GetLocationPart(Location, Index, &Live[Index]);
+        ok(hr == S_OK, "%ls: location %ls returned %08lx\n", Url ? Url : L"(none)", Names[Index], hr);
+    }
+    IHTMLDocument2_Release(Document);
+    for (Index = 0; Location && Index < ARRAYSIZE(Names); Index++)
+    {
+        hr = GetLocationPart(Location, Index, &Released);
+        ok(hr == S_OK && SameText(Released, Live[Index]), "%ls: released document location %ls %08lx \"%ls\", was \"%ls\"\n",
+           Url ? Url : L"(none)", Names[Index], hr, Released ? Released : L"(null)", Live[Index] ? Live[Index] : L"(null)");
+        SysFreeString(Released);
+    }
+    if (Location)
+        IHTMLLocation_QueryInterface(Location, &IID_IDispatchEx, (VOID **)&DispatchEx);
+    ok(Location == NULL || DispatchEx != NULL, "the released document location has no IDispatchEx\n");
+    for (Index = 0; DispatchEx && Index + 1 < ARRAYSIZE(Names); Index++)
+    {
+        Name = SysAllocString(Names[Index]);
+        hr = IDispatchEx_GetIDsOfNames(DispatchEx, &IID_NULL, &Name, 1, LOCALE_SYSTEM_DEFAULT, &Id);
+        ok(hr == S_OK, "%ls: GetIDsOfNames(%ls) returned %08lx\n", Url ? Url : L"(none)", Names[Index], hr);
+        VariantInit(&Value);
+        if (hr == S_OK)
+            hr = IDispatchEx_Invoke(DispatchEx, Id, &IID_NULL, LOCALE_SYSTEM_DEFAULT, DISPATCH_PROPERTYGET, &NoArgs, &Value,
+                                    NULL, NULL);
+        ok(hr == S_OK && ((V_VT(&Value) == VT_BSTR && SameText(V_BSTR(&Value), Live[Index])) ||
+                          (V_VT(&Value) == VT_NULL && !Live[Index])),
+           "%ls: released document location Invoke(%ls) %08lx vt %d\n", Url ? Url : L"(none)", Names[Index], hr,
+           V_VT(&Value));
+        VariantClear(&Value);
+        if (hr == S_OK)
+            hr = IDispatchEx_GetDispID(DispatchEx, Name, fdexNameCaseSensitive, &Id);
+        ok(hr == S_OK, "%ls: GetDispID(%ls) returned %08lx\n", Url ? Url : L"(none)", Names[Index], hr);
+        VariantInit(&Value);
+        if (hr == S_OK)
+            hr = IDispatchEx_InvokeEx(DispatchEx, Id, LOCALE_SYSTEM_DEFAULT, DISPATCH_PROPERTYGET, &NoArgs, &Value, NULL, NULL);
+        ok(hr == S_OK && ((V_VT(&Value) == VT_BSTR && SameText(V_BSTR(&Value), Live[Index])) ||
+                          (V_VT(&Value) == VT_NULL && !Live[Index])),
+           "%ls: released document location InvokeEx(%ls) %08lx vt %d\n", Url ? Url : L"(none)", Names[Index], hr,
+           V_VT(&Value));
+        VariantClear(&Value);
+        SysFreeString(Name);
+    }
+    if (DispatchEx)
+        IDispatchEx_Release(DispatchEx);
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+        SysFreeString(Live[Index]);
+    if (Location)
+        IHTMLLocation_Release(Location);
+Done:
+    UnregisterFakeProtocols(Session);
+}
+
+static VOID TestLocationPartsOutliveDocument(VOID)
+{
+    CheckLocationOutlivesDocument(NULL);
+    CheckLocationOutlivesDocument(L"http://www.lntweb.test:8080/dir/page.html?q=1#frag");
+    CheckLocationOutlivesDocument(L"https://www.lntweb.test/secure.html");
+}
+
 START_TEST(DocumentWindowExtras)
 {
     OleInitialize(NULL);
@@ -846,5 +986,8 @@ START_TEST(DocumentWindowExtras)
     TestSecurity();
     TestDocumentNode();
     TestLocationOutlivesDocument();
+    TestLocationPartsOutliveDocument();
+    TestFrameNamedWhileStarting();
+    TestFrameIndexes();
     OleUninitialize();
 }

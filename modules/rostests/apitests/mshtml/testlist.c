@@ -24,10 +24,14 @@ extern void func_DocumentMhtml(void);
 extern void func_DocumentStreamRead(void);
 extern void func_DocumentUnloaded(void);
 extern void func_DocumentElements(void);
+extern void func_DocumentEventsTail(void);
 extern void func_DocumentExternal(void);
 extern void func_DocumentFactoryNavigate(void);
+extern void func_DocumentScriptState(void);
 extern void func_DocumentHandlers(void);
+extern void func_DocumentHostObject(void);
 extern void func_DocumentIndirectEval(void);
+extern void func_DocumentXmlMime(void);
 extern void func_DocumentImageLoad(void);
 extern void func_DocumentLoad(void);
 extern void func_DocumentMembers(void);
@@ -36,6 +40,7 @@ extern void func_DocumentScriptError(void);
 extern void func_DocumentTimers(void);
 extern void func_DocumentWindowExtras(void);
 extern void func_DocumentWrite(void);
+extern void func_HTMLAttributeCollection(void);
 extern void func_HTMLDocumentControlHost(void);
 extern void func_HTMLDocumentDom(void);
 extern void func_HTMLDocumentEmbed(void);
@@ -43,6 +48,8 @@ extern void func_HTMLDocumentEvents(void);
 extern void func_HTMLDocumentExternalObjects(void);
 extern void func_HTMLDocumentInterfaces(void);
 extern void func_HTMLDocumentReentry(void);
+extern void func_HTMLStyleSheetImports(void);
+extern void func_HTMLTableElement(void);
 extern void func_WebBrowserEmbed(void);
 
 const struct test winetest_testlist[] =
@@ -70,10 +77,14 @@ const struct test winetest_testlist[] =
     { "DocumentStreamRead", func_DocumentStreamRead },
     { "DocumentUnloaded", func_DocumentUnloaded },
     { "DocumentElements", func_DocumentElements },
+    { "DocumentEventsTail", func_DocumentEventsTail },
     { "DocumentExternal", func_DocumentExternal },
     { "DocumentFactoryNavigate", func_DocumentFactoryNavigate },
+    { "DocumentScriptState", func_DocumentScriptState },
     { "DocumentHandlers", func_DocumentHandlers },
+    { "DocumentHostObject", func_DocumentHostObject },
     { "DocumentIndirectEval", func_DocumentIndirectEval },
+    { "DocumentXmlMime", func_DocumentXmlMime },
     { "DocumentImageLoad", func_DocumentImageLoad },
     { "DocumentLoad", func_DocumentLoad },
     { "DocumentMembers", func_DocumentMembers },
@@ -82,9 +93,12 @@ const struct test winetest_testlist[] =
     { "DocumentTimers", func_DocumentTimers },
     { "DocumentWindowExtras", func_DocumentWindowExtras },
     { "DocumentWrite", func_DocumentWrite },
+    { "HTMLAttributeCollection", func_HTMLAttributeCollection },
     { "HTMLDocumentControlHost", func_HTMLDocumentControlHost },
     { "HTMLDocumentDom", func_HTMLDocumentDom },
     { "HTMLDocumentEmbed", func_HTMLDocumentEmbed },
+    { "HTMLStyleSheetImports", func_HTMLStyleSheetImports },
+    { "HTMLTableElement", func_HTMLTableElement },
     { "HTMLDocumentEvents", func_HTMLDocumentEvents },
     { "HTMLDocumentExternalObjects", func_HTMLDocumentExternalObjects },
     { "HTMLDocumentInterfaces", func_HTMLDocumentInterfaces },

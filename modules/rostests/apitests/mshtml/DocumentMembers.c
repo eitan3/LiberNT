@@ -16,6 +16,7 @@
 #include <dispex.h>
 #include <hlink.h>
 #include <shlwapi.h>
+#include <shobjidl.h>
 #include <mshtml.h>
 #include <mshtmdid.h>
 #include <mshtmhst.h>
@@ -519,6 +520,16 @@ typedef struct
     IServiceProvider IServiceProvider;
     IHlinkFrame IHlinkFrame;
     IDocHostShowUI IDocHostShowUI;
+    INewWindowManager INewWindowManager;
+    HRESULT NewWindowAnswer;
+    LONG Evaluations;
+    WCHAR EvaluatedUrl[512];
+    WCHAR EvaluatedName[64];
+    WCHAR EvaluatedContext[512];
+    BOOL EvaluatedFeatures;
+    BOOL EvaluatedReplace;
+    DWORD EvaluatedFlags;
+    DWORD EvaluatedTime;
     LONG Navigations;
     WCHAR NavigatedTo[512];
     LONG Messages;
@@ -567,6 +578,11 @@ static HRESULT WINAPI ServiceQueryService(IServiceProvider *iface, REFGUID Servi
     if (IsEqualGUID(Service, &IID_IHlinkFrame) && IsEqualIID(Iid, &IID_IHlinkFrame))
     {
         *Object = &g_Host.IHlinkFrame;
+        return S_OK;
+    }
+    if (IsEqualGUID(Service, &SID_SNewWindowManager) && IsEqualIID(Iid, &IID_INewWindowManager))
+    {
+        *Object = &g_Host.INewWindowManager;
         return S_OK;
     }
     *Object = NULL;
@@ -635,6 +651,34 @@ static HRESULT WINAPI ShowUIShowHelp(IDocHostShowUI *iface, HWND Window, LPOLEST
 
 static const IDocHostShowUIVtbl ShowUIVtbl = { ShowUIQI, ShowUIAddRef, ShowUIRelease, ShowUIShowMessage, ShowUIShowHelp };
 
+static HRESULT WINAPI ManagerQI(INewWindowManager *iface, REFIID Iid, VOID **Object)
+{
+    if (IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_INewWindowManager))
+    {
+        *Object = iface;
+        return S_OK;
+    }
+    *Object = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG WINAPI ManagerAddRef(INewWindowManager *iface) { return 2; }
+static ULONG WINAPI ManagerRelease(INewWindowManager *iface) { return 1; }
+static HRESULT WINAPI ManagerEvaluateNewWindow(INewWindowManager *iface, LPCWSTR Url, LPCWSTR Name, LPCWSTR Context,
+                                               LPCWSTR Features, BOOL Replace, DWORD Flags, DWORD UserActionTime)
+{
+    g_Host.Evaluations++;
+    StringCchCopyW(g_Host.EvaluatedUrl, ARRAYSIZE(g_Host.EvaluatedUrl), Url ? Url : L"(null)");
+    StringCchCopyW(g_Host.EvaluatedName, ARRAYSIZE(g_Host.EvaluatedName), Name ? Name : L"(null)");
+    StringCchCopyW(g_Host.EvaluatedContext, ARRAYSIZE(g_Host.EvaluatedContext), Context ? Context : L"(null)");
+    g_Host.EvaluatedFeatures = Features != NULL;
+    g_Host.EvaluatedReplace = Replace;
+    g_Host.EvaluatedFlags = Flags;
+    g_Host.EvaluatedTime = UserActionTime;
+    return g_Host.NewWindowAnswer;
+}
+
+static const INewWindowManagerVtbl ManagerVtbl = { ManagerQI, ManagerAddRef, ManagerRelease, ManagerEvaluateNewWindow };
+
 static VOID InitHost(VOID)
 {
     ZeroMemory(&g_Host, sizeof(g_Host));
@@ -642,6 +686,7 @@ static VOID InitHost(VOID)
     g_Host.IServiceProvider.lpVtbl = &ServiceVtbl;
     g_Host.IHlinkFrame.lpVtbl = &FrameVtbl;
     g_Host.IDocHostShowUI.lpVtbl = &ShowUIVtbl;
+    g_Host.INewWindowManager.lpVtbl = &ManagerVtbl;
 }
 
 static VOID SetSite(IHTMLDocument2 *Document)
@@ -704,6 +749,61 @@ static LRESULT CALLBACK DialogHook(INT Code, WPARAM WParam, LPARAM LParam)
 }
 
 /* ---------------- document state ---------------- */
+
+static const CHAR ScriptedInputPage[] =
+    "<html><body><input id=in><input id=box type=checkbox>"
+    "<script>document.getElementById('in').value = 'typed'; document.getElementById('box').checked = true;</script></body></html>";
+
+static VOID TestRenderKeepsAttributes(VOID)
+{
+    IHTMLDocument2 *Document = CreateDocument();
+    IHTMLInputElement *Input = NULL;
+    IHTMLElement *Element;
+    VARIANT_BOOL Checked = VARIANT_FALSE;
+    BSTR Value = NULL;
+    HRESULT hr;
+
+    if (!Document)
+        return;
+    LoadText(Document, ScriptedInputPage);
+
+    Element = ElementById(Document, L"in");
+    if (Element)
+    {
+        IHTMLElement_QueryInterface(Element, &IID_IHTMLInputElement, (VOID **)&Input);
+        ok(Input != NULL, "no IHTMLInputElement\n");
+        if (Input)
+        {
+            hr = IHTMLInputElement_get_value(Input, &Value);
+            ok(hr == S_OK && Value && !wcscmp(Value, L"typed"), "value %08lx \"%ls\"\n", hr, Value ? Value : L"(null)");
+            SysFreeString(Value);
+            Value = (BSTR)(ULONG_PTR)1;
+            hr = IHTMLInputElement_get_defaultValue(Input, &Value);
+            ok(hr == S_OK && !Value, "defaultValue %08lx \"%ls\"\n", hr, Value ? Value : L"(null)");
+            SysFreeString(Value);
+            IHTMLInputElement_Release(Input);
+            Input = NULL;
+        }
+        IHTMLElement_Release(Element);
+    }
+
+    Element = ElementById(Document, L"box");
+    if (Element)
+    {
+        IHTMLElement_QueryInterface(Element, &IID_IHTMLInputElement, (VOID **)&Input);
+        if (Input)
+        {
+            hr = IHTMLInputElement_get_checked(Input, &Checked);
+            ok(hr == S_OK && Checked == VARIANT_TRUE, "checked %08lx %d\n", hr, Checked);
+            Checked = VARIANT_TRUE;
+            hr = IHTMLInputElement_get_defaultChecked(Input, &Checked);
+            ok(hr == S_OK && Checked == VARIANT_FALSE, "defaultChecked %08lx %d\n", hr, Checked);
+            IHTMLInputElement_Release(Input);
+        }
+        IHTMLElement_Release(Element);
+    }
+    IHTMLDocument2_Release(Document);
+}
 
 static VOID TestDocumentState(VOID)
 {
@@ -1283,6 +1383,50 @@ Done:
     IHTMLDocument2_Release(Document);
 }
 
+static VOID TestOpenWindow(VOID)
+{
+    IHTMLDocument2 *Document = CreateDocument();
+    IHTMLWindow2 *Window = NULL, *Opened = (IHTMLWindow2 *)(ULONG_PTR)0xdeadbeef;
+    BSTR Url, Name;
+    HRESULT hr;
+
+    if (!Document)
+        return;
+    LoadText(Document, PlainPage);
+    InitHost();
+    SetSite(Document);
+    g_Host.NewWindowAnswer = E_FAIL;
+    IHTMLDocument2_get_parentWindow(Document, &Window);
+    ok(Window != NULL, "no window\n");
+    if (!Window)
+        goto Done;
+    Url = SysAllocString(L"about:blank");
+    Name = SysAllocString(L"test");
+    hr = IHTMLWindow2_open(Window, Url, Name, NULL, VARIANT_FALSE, &Opened);
+    SysFreeString(Url);
+    SysFreeString(Name);
+    ok(hr == S_OK, "open returned %08lx\n", hr);
+    ok(Opened == NULL, "a blocked open returned window %p\n", Opened);
+    if (SUCCEEDED(hr) && Opened && Opened != (IHTMLWindow2 *)(ULONG_PTR)0xdeadbeef)
+        IHTMLWindow2_Release(Opened);
+    ok(g_Host.Evaluations == 1, "EvaluateNewWindow called %ld times\n", g_Host.Evaluations);
+    ok(!wcscmp(g_Host.EvaluatedUrl, L"about:blank"), "EvaluateNewWindow url \"%ls\"\n", g_Host.EvaluatedUrl);
+    ok(!wcscmp(g_Host.EvaluatedName, L"test"), "EvaluateNewWindow name \"%ls\"\n", g_Host.EvaluatedName);
+    ok(!wcscmp(g_Host.EvaluatedContext, L"about:blank"), "EvaluateNewWindow context \"%ls\"\n", g_Host.EvaluatedContext);
+    ok(!g_Host.EvaluatedFeatures, "EvaluateNewWindow got features\n");
+    ok(!g_Host.EvaluatedReplace, "EvaluateNewWindow replace %d\n", g_Host.EvaluatedReplace);
+    ok(g_Host.EvaluatedFlags == NWMF_FIRST, "EvaluateNewWindow flags %08lx\n", g_Host.EvaluatedFlags);
+    ok(g_Host.EvaluatedTime == 0, "EvaluateNewWindow user action time %lu\n", g_Host.EvaluatedTime);
+    hr = Exec(Document, L"document.title = 'after'");
+    ok(hr == S_OK, "execScript returned %08lx\n", hr);
+    Pump();
+    ok(g_Host.Navigations == 0, "a blocked open navigated %ld times, last to \"%ls\"\n", g_Host.Navigations, g_Host.NavigatedTo);
+    IHTMLWindow2_Release(Window);
+Done:
+    ClearSite(Document);
+    IHTMLDocument2_Release(Document);
+}
+
 /* ---------------- http documents: cookies, domain, referrer, location parts ---------------- */
 
 static BOOL CookieHas(IHTMLDocument2 *Document, LPCWSTR Part)
@@ -1628,10 +1772,12 @@ START_TEST(DocumentMembers)
 {
     OleInitialize(NULL);
     TestDocumentState();
+    TestRenderKeepsAttributes();
     TestCommands();
     TestClipboard();
     TestLayout();
     TestWindow();
+    TestOpenWindow();
     TestHttp();
     TestFile();
     TestMarkupServices();

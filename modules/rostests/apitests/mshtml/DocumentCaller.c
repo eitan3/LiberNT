@@ -21,6 +21,24 @@ static const GUID CallerService = { 0x4717cc40, 0xbcb9, 0x11d0, { 0x93, 0x36, 0x
 static const CHAR CallerPage[] =
     "<html><head><title>caller</title></head><body onload=\"external.check()\"><p>x</p></body></html>";
 
+static const CHAR MessageOrderPage[] =
+    "<!DOCTYPE html><html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=edge\"><title>order</title><script>"
+    "var log = [];"
+    "window.onmessage = function(e) { log.push(e.data); if(e.data === 'a') window.postMessage('b', '*'); };"
+    "window.postMessage('a', '*');"
+    "window.setTimeout(function() { log.push('t'); external.check(log.join(',')); }, 0);"
+    "</script></head><body></body></html>";
+
+static const CHAR BudgetLoadPage[] =
+    "<!DOCTYPE html><html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=edge\"><title>budget</title></head>"
+    "<body onload=\"external.check('load')\"></body></html>";
+
+static const CHAR BudgetLoopPage[] =
+    "<!DOCTYPE html><html><head><meta http-equiv=\"x-ua-compatible\" content=\"IE=edge\"><title>budget</title>"
+    "<script>external.check('a'); for(;;) {}</script><script>external.check('b');</script></head><body></body></html>";
+
+static LONG WantCalls = 1;
+
 static const CHAR VbCallerPage[] =
     "<html><head><title>caller</title><script type=\"text/vbscript\">Dim x</script></head>"
     "<body onload=\"If true then external.check()\"><p>x</p></body></html>";
@@ -33,6 +51,7 @@ typedef struct
     BOOL HadCaller;
     HRESULT GetCallerStatus;
     BOOL CallerWasNull;
+    WCHAR Text[64];
 } CALLER_EXTERNAL;
 
 typedef struct
@@ -118,6 +137,8 @@ static HRESULT WINAPI ExInvokeEx(IDispatchEx *iface, DISPID Id, LCID Lcid, WORD 
         if (Parent && Parent != (IServiceProvider *)0x1)
             IServiceProvider_Release(Parent);
     }
+    if (Parameters && Parameters->cArgs >= 1 && V_VT(&Parameters->rgvarg[0]) == VT_BSTR && V_BSTR(&Parameters->rgvarg[0]))
+        lstrcpynW(This->Text, V_BSTR(&Parameters->rgvarg[0]), ARRAYSIZE(This->Text));
     InterlockedIncrement(&This->Calls);
     return S_OK;
 }
@@ -282,7 +303,7 @@ static CALLER_EXTERNAL *RunCallerPage(const CHAR *Page)
         ok(hr == S_OK, "IOleObject::SetClientSite returned %08lx\n", hr);
     }
     LoadCallerPage(Document, Page);
-    while (!External->Calls)
+    while (External->Calls < WantCalls)
     {
         MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
@@ -311,6 +332,28 @@ START_TEST(DocumentCaller)
     if (Thread)
         CloseHandle(Thread);
 
+    SetEnvironmentVariableA("LNTWEB_SCRIPT_TICK_LIMIT", "100");
+    External = RunCallerPage(BudgetLoadPage);
+    if (External)
+    {
+        ok(External->Calls == 1, "onload under a small script budget was called %ld times, expected 1\n", External->Calls);
+        ok(!wcscmp(External->Text, L"load"), "onload under a small script budget reported %ls\n", External->Text);
+        IDispatchEx_Release(&External->IDispatchEx);
+    }
+    if (GetModuleHandleW(L"lntweb.dll"))
+    {
+        WantCalls = 2;
+        External = RunCallerPage(BudgetLoopPage);
+        WantCalls = 1;
+        if (External)
+        {
+            ok(External->Calls == 2, "an endless script was not interrupted: %ld calls, expected 2\n", External->Calls);
+            ok(!wcscmp(External->Text, L"b"), "the script after an interrupted one reported %ls\n", External->Text);
+            IDispatchEx_Release(&External->IDispatchEx);
+        }
+    }
+    SetEnvironmentVariableA("LNTWEB_SCRIPT_TICK_LIMIT", NULL);
+
     External = RunCallerPage(CallerPage);
     if (External)
     {
@@ -318,6 +361,14 @@ START_TEST(DocumentCaller)
         ok(External->HadCaller, "InvokeEx got no caller service provider\n");
         ok(External->GetCallerStatus == S_OK, "QueryService(SID_GetCaller) returned %08lx\n", External->GetCallerStatus);
         ok(External->CallerWasNull, "QueryService(SID_GetCaller) returned a caller for a call from the page itself\n");
+        IDispatchEx_Release(&External->IDispatchEx);
+    }
+
+    External = RunCallerPage(MessageOrderPage);
+    if (External)
+    {
+        ok(External->Calls == 1, "external.check from the timer was called %ld times, expected 1\n", External->Calls);
+        ok(!wcscmp(External->Text, L"a,b,t"), "message and timer order was %ls, expected a,b,t\n", External->Text);
         IDispatchEx_Release(&External->IDispatchEx);
     }
 
