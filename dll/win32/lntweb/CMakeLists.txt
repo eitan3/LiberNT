@@ -14,7 +14,7 @@ set(LNTWEB_DELEGATES
     IDocumentEvent IDocumentSelector IDocumentRange IEventTarget IDispatchEx IOleObject IOleDocument
     IOleInPlaceActiveObject IOleInPlaceObjectWindowless IOleControl IObjectWithSite IOleContainer IObjectSafety
     IConnectionPointContainer IPersistStreamInit IPersistMoniker IPersistFile IPersistHistory IMonikerProp
-    IHlinkTarget IOleCommandTarget ISupportErrorInfo IProvideMultipleClassInfo)
+    IHlinkTarget IOleCommandTarget ISupportErrorInfo IProvideMultipleClassInfo IHTMLDOMNode IHTMLDOMNode2 IHTMLDOMNode3)
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/bridges.inc
     COMMAND ${LNTWEB_PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genbridges.py ${LNTWEB_PSDK}/mshtml.idl ${CMAKE_CURRENT_BINARY_DIR}/bridges.inc

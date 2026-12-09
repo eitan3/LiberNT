@@ -10,6 +10,7 @@
 #include <ole2.h>
 #include <ocidl.h>
 #include <mshtml.h>
+#include <cassert>
 #include <type_traits>
 
 #include "bridges.h"
@@ -115,6 +116,55 @@ BridgeTypeInfo(REFIID Iid, UINT Index, ITypeInfo **Info)
 }
 
 HRESULT
+BridgeEventId(REFIID Events, const std::string &Type, DISPID *Id)
+{
+    ITypeInfo *Info = nullptr;
+    std::wstring Name = L"on";
+    LPOLESTR Names[1];
+    HRESULT Status;
+
+    assert(Id);
+    for (char Character : Type)
+        Name += (WCHAR)(unsigned char)Character;
+    Names[0] = &Name[0];
+    Status = InterfaceTypeInfo(Events, &Info, false);
+    if (FAILED(Status))
+        return Status;
+    Status = Info->GetIDsOfNames(Names, 1, Id);
+    Info->Release();
+    return Status;
+}
+
+HRESULT
+BridgeNamedTypeInfo(const std::wstring &Name, ITypeInfo **Info)
+{
+    ITypeLib *Library = MshtmlTypeLib();
+    ITypeInfo *Found[8] = {};
+    MEMBERID Members[8];
+    USHORT Count = ARRAYSIZE(Found);
+    std::wstring Buffer = Name;
+    HRESULT Status;
+
+    assert(Info);
+    *Info = nullptr;
+    if (!Library)
+        return TYPE_E_LIBNOTREGISTERED;
+    if (Name.empty())
+        return TYPE_E_ELEMENTNOTFOUND;
+    Status = Library->FindName(&Buffer[0], 0, Found, Members, &Count);
+    if (FAILED(Status))
+        return Status;
+    for (USHORT Index = 0; Index < Count; Index++)
+    {
+        if (!*Info && Members[Index] == MEMBERID_NIL)
+            *Info = Found[Index];
+        else if (Found[Index])
+            Found[Index]->Release();
+    }
+    return *Info ? S_OK : TYPE_E_ELEMENTNOTFOUND;
+}
+
+HRESULT
 BridgeIds(REFIID Iid, LPOLESTR *Names, UINT Count, DISPID *Ids)
 {
     ITypeInfo *Info;
@@ -122,10 +172,12 @@ BridgeIds(REFIID Iid, LPOLESTR *Names, UINT Count, DISPID *Ids)
 
     if (!Names || !Ids)
         return E_INVALIDARG;
+    if (!Count)
+        return S_OK;
     Status = InterfaceTypeInfo(Iid, &Info, false);
     if (FAILED(Status))
         return Status;
-    Status = DispGetIDsOfNames(Info, Names, Count, Ids);
+    Status = DispGetIDsOfNames(Info, Names, 1, Ids);
     Info->Release();
     return Status;
 }

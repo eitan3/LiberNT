@@ -1307,6 +1307,15 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 Self->WakePosted = false;
             return 0;
 
+        case WM_LNTWEB_TIMER:
+            if (Self && (LONG)WParam == Self->Sequence)
+            {
+                ScriptValue Ignored;
+
+                EvaluateScript(ViewScript(Hwnd), "__lntFire(" + std::to_string((int32_t)LParam) + ")", Ignored, true);
+            }
+            return 0;
+
         case WM_LNTWEB_SCROLL:
             if (Self && (LONG)WParam == Self->Sequence)
             {

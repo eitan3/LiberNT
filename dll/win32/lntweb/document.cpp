@@ -32,6 +32,8 @@
 #include <docobjectservice.h>
 #include <htiframe.h>
 #include <mimeole.h>
+#include <msxml2.h>
+#include <exdispid.h>
 #include <algorithm>
 #include <cassert>
 #include <cfloat>
@@ -87,6 +89,7 @@ namespace lntweb
 
 static const GUID IID_LntWebObject = { 0x7d3c5a8e, 0x4b2f, 0x4e61, { 0x9a, 0x1d, 0x3e, 0x5b, 0x7c, 0x20, 0x91, 0x4f } };
 static const GUID IID_LntWebCallback = { 0x2f6b8c41, 0x9e07, 0x4d5a, { 0xb3, 0x6e, 0x51, 0x0c, 0x8d, 0x27, 0xa4, 0x93 } };
+static const CLSID CLSID_XmlDocument = { 0xf6d90f11, 0x9c73, 0x11d3, { 0xb3, 0x2e, 0x00, 0xc0, 0x4f, 0x99, 0x0b, 0xb4 } };
 static const GUID CGID_DocHostCmdPriv = { 0x000214d4, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
 
 static HRESULT GetAmbient(IOleClientSite *Site, DISPID Id, VARIANT *Value);
@@ -309,6 +312,89 @@ static VOID CALLBACK
 FreeData(PVOID, PSTR Data)
 {
     HeapFree(GetProcessHeap(), 0, Data);
+}
+
+static PSTR
+HeapCopy(const std::string &Text)
+{
+    PSTR Copy = (PSTR)HeapAlloc(GetProcessHeap(), 0, Text.size() + 1);
+
+    if (Copy)
+    {
+        memcpy(Copy, Text.data(), Text.size());
+        Copy[Text.size()] = 0;
+    }
+    return Copy;
+}
+
+static BOOL CALLBACK
+RequestUrl(PVOID, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, SIZE_T BodyLength, ULONG *Status,
+           PSTR *ResponseHeaders, PSTR *Data, SIZE_T *Length)
+{
+    URL_COMPONENTSA Parts = { sizeof(Parts) };
+    char Host[INTERNET_MAX_HOST_NAME_LENGTH + 1], Path[INTERNET_MAX_URL_LENGTH + 1];
+    HINTERNET Session = nullptr, Connection = nullptr, Request = nullptr;
+    std::string Raw, Content;
+    DWORD Code = 0, Size, Flags;
+    char Buffer[16384];
+    BOOL Done = FALSE;
+
+    assert(Method && Url && Status && ResponseHeaders && Data && Length);
+    *Status = 0;
+    *ResponseHeaders = *Data = nullptr;
+    *Length = 0;
+    Parts.lpszHostName = Host;
+    Parts.dwHostNameLength = sizeof(Host);
+    Parts.lpszUrlPath = Path;
+    Parts.dwUrlPathLength = sizeof(Path);
+    Parts.dwExtraInfoLength = 1;
+    if (!InternetCrackUrlA(Url, 0, 0, &Parts) || (Parts.nScheme != INTERNET_SCHEME_HTTP && Parts.nScheme != INTERNET_SCHEME_HTTPS))
+        return FALSE;
+    std::string Object = std::string(Path) + (Parts.lpszExtraInfo ? std::string(Parts.lpszExtraInfo, Parts.dwExtraInfoLength) : "");
+    Flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_UI | INTERNET_FLAG_KEEP_CONNECTION;
+    if (Parts.nScheme == INTERNET_SCHEME_HTTPS)
+        Flags |= INTERNET_FLAG_SECURE;
+    Session = InternetOpenA("Mozilla/4.0 (compatible; MSIE 7.0)", INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0);
+    if (Session)
+        Connection = InternetConnectA(Session, Host, Parts.nPort, nullptr, nullptr, INTERNET_SERVICE_HTTP, 0, 0);
+    if (Connection)
+        Request = HttpOpenRequestA(Connection, Method, Object.c_str(), nullptr, nullptr, nullptr, Flags, 0);
+    if (Request && HttpSendRequestA(Request, Headers && *Headers ? Headers : nullptr, (DWORD)-1L, (LPVOID)Body, (DWORD)BodyLength))
+    {
+        Size = sizeof(Code);
+        HttpQueryInfoA(Request, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &Code, &Size, nullptr);
+        Size = 0;
+        HttpQueryInfoA(Request, HTTP_QUERY_RAW_HEADERS_CRLF, nullptr, &Size, nullptr);
+        if (Size)
+        {
+            Raw.resize(Size);
+            if (HttpQueryInfoA(Request, HTTP_QUERY_RAW_HEADERS_CRLF, &Raw[0], &Size, nullptr))
+                Raw.resize(Size);
+            else
+                Raw.clear();
+        }
+        while (InternetReadFile(Request, Buffer, sizeof(Buffer), &Size) && Size)
+            Content.append(Buffer, Size);
+        *Status = Code;
+        *ResponseHeaders = HeapCopy(Raw);
+        *Data = HeapCopy(Content);
+        *Length = Content.size();
+        Done = *ResponseHeaders && *Data;
+        if (!Done)
+        {
+            FreeData(nullptr, *ResponseHeaders);
+            FreeData(nullptr, *Data);
+            *ResponseHeaders = *Data = nullptr;
+            *Length = 0;
+        }
+    }
+    if (Request)
+        InternetCloseHandle(Request);
+    if (Connection)
+        InternetCloseHandle(Connection);
+    if (Session)
+        InternetCloseHandle(Session);
+    return Done;
 }
 
 static std::string
@@ -605,6 +691,10 @@ static const std::vector<std::string> DocumentBridges = {
     "IHTMLDocument8", "IDocumentEvent", "IDocumentSelector", "IDocumentRange", "IEventTarget",
 };
 
+static const std::vector<std::string> DocumentNodeBridges = {
+    "IHTMLDOMNode", "IHTMLDOMNode2", "IHTMLDOMNode3",
+};
+
 static const std::vector<std::string> WindowBridges = {
     "IHTMLWindow2", "IHTMLWindow3", "IHTMLWindow4", "IHTMLWindow5", "IHTMLWindow6", "IHTMLWindow7", "IEventTarget",
 };
@@ -655,7 +745,9 @@ private:
     std::map<DISPID, const BridgeEntry *> m_Ids;
 };
 
-class ScriptObject : public IDispatchEx, public IMarkupContainer, public BridgeOwner
+class ConnectionPoint;
+
+class ScriptObject : public IDispatchEx, public IMarkupContainer, public IConnectionPointContainer, public BridgeOwner
 {
 public:
     ScriptObject(Document *Owner, double Handle, std::vector<std::string> &&Interfaces);
@@ -679,12 +771,18 @@ public:
     STDMETHODIMP GetNextDispID(DWORD Flags, DISPID Id, DISPID *Next) override;
     STDMETHODIMP GetNameSpaceParent(IUnknown **Parent) override;
     STDMETHODIMP OwningDoc(IHTMLDocument2 **Document) override;
+    STDMETHODIMP EnumConnectionPoints(IEnumConnectionPoints **Points) override;
+    STDMETHODIMP FindConnectionPoint(REFIID Iid, IConnectionPoint **Point) override;
 
     HRESULT BridgeQueryInterface(REFIID Iid, void **Object) override { return QueryInterface(Iid, Object); }
     ULONG BridgeAddRef() override { return AddRef(); }
     ULONG BridgeRelease() override { return Release(); }
     HRESULT Bridge(const char *Interface, const char *Name, BridgeKind Kind, VARIANT *Args, UINT Count,
                    VARIANT *Result) override;
+    void FireSinks(const std::string &Type, IDispatch *Event);
+    HRESULT BridgeNames(REFIID Iid, LPOLESTR *Names, UINT Count, DISPID *Ids) override;
+    HRESULT BridgeDispatch(void *Object, REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
+                           EXCEPINFO *Exception, UINT *ArgError) override;
 
     double Handle() const { return m_Handle; }
     bool TryAddRef();
@@ -701,6 +799,8 @@ private:
     TypedNames m_Typed;
     std::vector<DISPID> m_Builtins;
     bool m_Listed = false;
+    ConnectionPoint *m_EventsPoint = nullptr;
+    ConnectionPoint *m_Events2Point = nullptr;
 };
 
 class ScriptEnum : public IEnumVARIANT
@@ -726,7 +826,7 @@ private:
     ULONG m_Index;
 };
 
-class ConnectionPoint : public IConnectionPoint
+class ConnectionPoint final : public IConnectionPoint
 {
 public:
     ConnectionPoint(IUnknown *Owner, REFIID Iid) : m_Owner(Owner), m_Iid(Iid) {}
@@ -1036,6 +1136,23 @@ public:
     ULONG BridgeRelease() override { return Release(); }
     HRESULT Bridge(const char *Interface, const char *Name, BridgeKind Kind, VARIANT *Args, UINT Count,
                    VARIANT *Result) override;
+    HRESULT BridgeNames(REFIID, LPOLESTR *Names, UINT Count, DISPID *Ids) override
+    {
+        return GetIDsOfNames(IID_NULL, Names, Count, 0, Ids);
+    }
+    HRESULT BridgeDispatch(void *Object, REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
+                           EXCEPINFO *Exception, UINT *ArgError) override
+    {
+        const BridgeEntry *Entry = m_Typed.Owner(Id);
+        HRESULT hr;
+
+        if (Entry && !IsEqualIID(*Entry->Iid, Iid))
+            return Invoke(Id, IID_NULL, 0, Flags, Params, Result, Exception, ArgError);
+        hr = BridgeInvoke(Object, Iid, Id, Flags, Params, Result, Exception, ArgError);
+        if (hr == DISP_E_MEMBERNOTFOUND && !Entry)
+            hr = Invoke(Id, IID_NULL, 0, Flags, Params, Result, Exception, ArgError);
+        return hr;
+    }
 
     void FireLoad();
     void FireError(const std::string &Message, const std::wstring &Url, int Line);
@@ -1696,6 +1813,23 @@ public:
     HRESULT BridgeQueryInterface(REFIID Iid, void **Object) override { return QueryInterface(Iid, Object); }
     ULONG BridgeAddRef() override { return AddRef(); }
     ULONG BridgeRelease() override { return Release(); }
+    HRESULT BridgeNames(REFIID, LPOLESTR *Names, UINT Count, DISPID *Ids) override
+    {
+        return GetIDsOfNames(IID_NULL, Names, Count, 0, Ids);
+    }
+    HRESULT BridgeDispatch(void *Object, REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
+                           EXCEPINFO *Exception, UINT *ArgError) override
+    {
+        const BridgeEntry *Entry = m_Typed.Owner(Id);
+        HRESULT hr;
+
+        if (Entry && !IsEqualIID(*Entry->Iid, Iid))
+            return Invoke(Id, IID_NULL, 0, Flags, Params, Result, Exception, ArgError);
+        hr = BridgeInvoke(Object, Iid, Id, Flags, Params, Result, Exception, ArgError);
+        if (hr == DISP_E_MEMBERNOTFOUND && !Entry)
+            hr = Invoke(Id, IID_NULL, 0, Flags, Params, Result, Exception, ArgError);
+        return hr;
+    }
     HRESULT Bridge(const char *Interface, const char *Name, BridgeKind Kind, VARIANT *Args, UINT Count,
                    VARIANT *Result) override
     {
@@ -1731,6 +1865,13 @@ public:
     void LoadData(const std::string &Html);
     void ReadHeaders(IBinding *Binding);
     void SetContentType(PCWSTR ContentType);
+    HRESULT NodeInterface(REFIID Iid, void **Object);
+    HRESULT XmlDocument(const std::string &Text, IDispatch **Result);
+    bool NotifyWindowClosing();
+    void SendHeadCommands(IOleCommandTarget *Target);
+    bool NavigateExternal(LoadCallback *Callback, PCWSTR ContentType, const std::string &Url);
+    void CommitNavigation(LoadCallback *Callback);
+    void DropNavigation();
     bool ConfirmLeave(const std::wstring &Message);
     void ApplyScroll(int Y);
     void Reload();
@@ -1798,6 +1939,7 @@ private:
 
     int DescribeMember(IDispatch *Target, DISPID Id);
     void InvokeMember(IDispatch *Target, DISPID Id, ExternalCall &Call);
+    void InvokeThis(IDispatch *Target, DISPID Id, ExternalCall &Call);
     void Enumerate(IDispatch *Target, ExternalCall &Call);
     void NextItem(IUnknown *Object, ExternalCall &Call);
     double RegisterHost(IUnknown *Object);
@@ -1914,6 +2056,8 @@ private:
     std::wstring m_ScriptUrl;
     bool m_Mhtml = false;
     IMoniker *m_Moniker = nullptr;
+    IMoniker *m_CommitMoniker = nullptr;
+    std::string m_CommitUrl;
     bool m_ContainerLocked = false;
     std::string m_Html;
     std::string m_Url = "about:blank";
@@ -2121,6 +2265,8 @@ ScriptObject::ScriptObject(Document *Owner, double Handle, std::vector<std::stri
 
 ScriptObject::~ScriptObject()
 {
+    delete m_EventsPoint;
+    delete m_Events2Point;
     m_Owner->ObjectGone(m_Handle, this);
     m_Owner->Release();
 }
@@ -2149,6 +2295,9 @@ ScriptObject::QueryInterface(REFIID Iid, void **Object)
     else if (IsEqualIID(Iid, IID_IMarkupContainer) &&
              std::find(m_Interfaces.begin(), m_Interfaces.end(), "IHTMLDocument2") != m_Interfaces.end())
         *Object = static_cast<IMarkupContainer *>(this);
+    else if (IsEqualIID(Iid, IID_IConnectionPointContainer) &&
+             std::find(m_Interfaces.begin(), m_Interfaces.end(), "IHTMLElement") != m_Interfaces.end())
+        *Object = static_cast<IConnectionPointContainer *>(this);
     else
         *Object = m_Bridges.Find(Iid, this, m_Interfaces);
     if (!*Object)
@@ -2158,6 +2307,64 @@ ScriptObject::QueryInterface(REFIID Iid, void **Object)
     }
     AddRef();
     return S_OK;
+}
+
+STDMETHODIMP
+ScriptObject::EnumConnectionPoints(IEnumConnectionPoints **Points)
+{
+    IConnectionPoint *Ignored = nullptr;
+
+    if (!Points)
+        return E_POINTER;
+    *Points = nullptr;
+    if (SUCCEEDED(FindConnectionPoint(DIID_HTMLElementEvents, &Ignored)))
+        Ignored->Release();
+    if (!m_EventsPoint || !m_Events2Point)
+        return E_OUTOFMEMORY;
+    *Points = new (std::nothrow) lntweb::EnumConnectionPoints({ m_EventsPoint, m_Events2Point });
+    return *Points ? S_OK : E_OUTOFMEMORY;
+}
+
+STDMETHODIMP
+ScriptObject::FindConnectionPoint(REFIID Iid, IConnectionPoint **Point)
+{
+    ScriptValue Ignored;
+
+    if (!Point)
+        return E_POINTER;
+    *Point = nullptr;
+    if (!m_EventsPoint)
+        m_EventsPoint = new (std::nothrow) ConnectionPoint(static_cast<IDispatch *>(this), DIID_HTMLElementEvents);
+    if (!m_Events2Point)
+        m_Events2Point = new (std::nothrow) ConnectionPoint(static_cast<IDispatch *>(this), DIID_HTMLElementEvents2);
+    if (!m_EventsPoint || !m_Events2Point)
+        return E_OUTOFMEMORY;
+    for (ConnectionPoint *Candidate : { m_EventsPoint, m_Events2Point })
+    {
+        if (IsEqualIID(Iid, Candidate->Iid()))
+        {
+            m_Owner->Evaluate("__lntSinkListen(" + NumberLiteral(m_Handle) + ")", Ignored);
+            *Point = Candidate;
+            AddRef();
+            return S_OK;
+        }
+    }
+    return CONNECT_E_NOCONNECTION;
+}
+
+void
+ScriptObject::FireSinks(const std::string &Type, IDispatch *Event)
+{
+    DISPID Id;
+
+    if (!m_EventsPoint || !m_Events2Point)
+        return;
+    AddRef();
+    if (SUCCEEDED(BridgeEventId(DIID_HTMLElementEvents, Type, &Id)))
+        m_EventsPoint->Fire(Id, nullptr);
+    if (Event && SUCCEEDED(BridgeEventId(DIID_HTMLElementEvents2, Type, &Id)))
+        m_Events2Point->Fire(Id, Event);
+    Release();
 }
 
 STDMETHODIMP_(ULONG)
@@ -2184,21 +2391,55 @@ STDMETHODIMP
 ScriptObject::GetTypeInfo(UINT Index, LCID, ITypeInfo **Info)
 {
     const BridgeEntry *Entry = m_Interfaces.empty() ? nullptr : FindBridge(m_Interfaces[0]);
+    ScriptValue Name;
 
     if (!Info)
         return E_INVALIDARG;
     *Info = nullptr;
     if (!Entry)
         return DISP_E_BADINDEX;
+    if (Index)
+        return DISP_E_BADINDEX;
+    if (m_Owner->Evaluate("__lntDispName(" + Target() + ")", Name) && Name.Type == ScriptValue::Kind::String &&
+        SUCCEEDED(BridgeNamedTypeInfo(Utf8ToWide(Name.Text), Info)))
+    {
+        return S_OK;
+    }
     return BridgeTypeInfo(*Entry->Iid, Index, Info);
 }
 
 STDMETHODIMP
 ScriptObject::GetIDsOfNames(REFIID, LPOLESTR *Names, UINT Count, LCID, DISPID *Ids)
 {
-    if (SUCCEEDED(m_Typed.Lookup(m_Interfaces, Names, Count, Ids)))
+    if (!Names || !Ids)
+        return E_INVALIDARG;
+    if (!Count)
         return S_OK;
-    return m_Owner->DynamicIds(Target(), Names, Count, Ids);
+    if (SUCCEEDED(m_Typed.Lookup(m_Interfaces, Names, 1, Ids)))
+        return S_OK;
+    return m_Owner->DynamicIds(Target(), Names, 1, Ids);
+}
+
+HRESULT
+ScriptObject::BridgeNames(REFIID, LPOLESTR *Names, UINT Count, DISPID *Ids)
+{
+    return GetIDsOfNames(IID_NULL, Names, Count, 0, Ids);
+}
+
+HRESULT
+ScriptObject::BridgeDispatch(void *Object, REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
+                             EXCEPINFO *Exception, UINT *ArgError)
+{
+    const BridgeEntry *Entry = m_Typed.Owner(Id);
+
+    HRESULT hr;
+
+    if (Entry && !IsEqualIID(*Entry->Iid, Iid))
+        return Invoke(Id, IID_NULL, 0, Flags, Params, Result, Exception, ArgError);
+    hr = BridgeInvoke(Object, Iid, Id, Flags, Params, Result, Exception, ArgError);
+    if (hr == DISP_E_MEMBERNOTFOUND && !Entry)
+        hr = Invoke(Id, IID_NULL, 0, Flags, Params, Result, Exception, ArgError);
+    return hr;
 }
 
 STDMETHODIMP
@@ -2214,6 +2455,18 @@ ScriptObject::Invoke(DISPID Id, REFIID, LCID, WORD Flags, DISPPARAMS *Params, VA
         if (!Typed)
             return E_OUTOFMEMORY;
         return BridgeInvoke(Typed, *Entry->Iid, Id, Flags, Params, Result, Exception, ArgError);
+    }
+    if (Id == DISPID_VALUE && (Flags & DISPATCH_PROPERTYGET) && (!Params || !Params->cArgs))
+    {
+        ScriptValue Value;
+
+        if (!Result)
+            return S_OK;
+        if (!m_Owner->Evaluate("__lntValue(" + Target() + ")", Value) || Value.Type != ScriptValue::Kind::String)
+            return DISP_E_MEMBERNOTFOUND;
+        V_VT(Result) = VT_BSTR;
+        V_BSTR(Result) = ToBstr(Value.Text);
+        return V_BSTR(Result) ? S_OK : E_OUTOFMEMORY;
     }
     return m_Owner->DynamicInvoke(Target(), Id, Flags, Params, Result);
 }
@@ -3406,7 +3659,20 @@ DocumentNode::DelegateTarget(REFIID Iid, void **Object)
     *Object = nullptr;
     if (!m_Owner)
         return E_ACCESSDENIED;
+    if (IsEqualIID(Iid, IID_IHTMLDOMNode) || IsEqualIID(Iid, IID_IHTMLDOMNode2) || IsEqualIID(Iid, IID_IHTMLDOMNode3))
+        return m_Owner->NodeInterface(Iid, Object);
     return static_cast<IHTMLDocument2 *>(m_Owner)->QueryInterface(Iid, Object);
+}
+
+HRESULT
+Document::NodeInterface(REFIID Iid, void **Object)
+{
+    assert(Object);
+    *Object = m_Bridges.Find(Iid, static_cast<BridgeOwner *>(this), DocumentNodeBridges);
+    if (!*Object)
+        return E_NOINTERFACE;
+    AddRef();
+    return S_OK;
 }
 
 HRESULT
@@ -3542,6 +3808,8 @@ Document::~Document()
         m_Site->Release();
     if (m_Moniker)
         m_Moniker->Release();
+    if (m_CommitMoniker)
+        m_CommitMoniker->Release();
 }
 
 bool
@@ -3565,6 +3833,7 @@ Document::Initialize()
         return false;
     SetWindowLongPtrW(m_Parking, GWLP_USERDATA, (LONG_PTR)this);
     Host.Fetch = FetchUrl;
+    Host.Request = RequestUrl;
     Host.Free = FreeData;
     Host.Context = this;
     Host.Navigate = NavigateThunk;
@@ -3834,7 +4103,7 @@ Document::ProgressTask()
         SetProgress(Target);
         Target->Release();
     }
-    if ((m_UserMode == UserMode::Edit || m_NavigatedLoad) && m_UIHandler)
+    if ((m_UserMode == UserMode::Edit || (m_NavigatedLoad && !m_CommitMoniker)) && m_UIHandler)
     {
         DOCHOSTUIINFO Info = {};
 
@@ -4010,10 +4279,54 @@ Document::DocObjLoad()
     }
     if (Target)
     {
+        SendHeadCommands(Target);
         Target->Exec(&CGID_ShellDocView, 103, 0, nullptr, nullptr);
         Target->Exec(&CGID_MSHTML, IDM_PARSECOMPLETE, 0, nullptr, nullptr);
         Target->Exec(nullptr, OLECMDID_HTTPEQUIV_DONE, 0, nullptr, nullptr);
         Target->Release();
+    }
+}
+
+void
+Document::SendHeadCommands(IOleCommandTarget *Target)
+{
+    ScriptValue Head;
+    size_t Start = 0, End;
+
+    assert(Target);
+    if (!Evaluate("(() => { const d = document; if (!d || !d.querySelectorAll) return ''; "
+                  "const items = [...d.querySelectorAll('meta[http-equiv]')].map(m => m.getAttribute('http-equiv') + ': ' + "
+                  "(m.getAttribute('content') || '')); const t = d.querySelector('title'); "
+                  "return (t ? t.textContent : '') + '\\n' + items.join('\\n'); })()", Head) ||
+        Head.Type != ScriptValue::Kind::String)
+        return;
+    End = Head.Text.find('\n');
+    std::string Title = Head.Text.substr(0, End);
+    if (End == std::string::npos)
+        return;
+    for (Start = End + 1; Start < Head.Text.size(); Start = End + 1)
+    {
+        VARIANT Header;
+
+        End = Head.Text.find('\n', Start);
+        if (End == std::string::npos)
+            End = Head.Text.size();
+        V_VT(&Header) = VT_BSTR;
+        /* FIXME: the text Windows passes with OLECMDID_HTTPEQUIV is not known; this sends "name: content" */
+        V_BSTR(&Header) = ToBstr(Head.Text.substr(Start, End - Start));
+        if (V_BSTR(&Header))
+            Target->Exec(nullptr, OLECMDID_HTTPEQUIV, 0, &Header, nullptr);
+        VariantClear(&Header);
+    }
+    if (!Title.empty())
+    {
+        VARIANT Value;
+
+        V_VT(&Value) = VT_BSTR;
+        V_BSTR(&Value) = ToBstr(Title);
+        if (V_BSTR(&Value))
+            Target->Exec(nullptr, OLECMDID_SETTITLE, OLECMDEXECOPT_DONTPROMPTUSER, &Value, nullptr);
+        VariantClear(&Value);
     }
 }
 
@@ -4922,10 +5235,25 @@ Document::Show(BOOL Visible)
 STDMETHODIMP
 Document::UIActivate(BOOL Activate)
 {
+    if (!m_ViewSite)
+    {
+        static const IID *const Sites[] = { &IID_IOleInPlaceSiteWindowless, &IID_IOleInPlaceSiteEx, &IID_IOleInPlaceSite };
+
+        if (!m_Site)
+            return E_UNEXPECTED;
+        for (const IID *Site : Sites)
+        {
+            if (SUCCEEDED(m_Site->QueryInterface(*Site, (void **)&m_ViewSite)) && m_ViewSite)
+                break;
+            m_ViewSite = nullptr;
+        }
+        if (!m_ViewSite)
+            return E_NOINTERFACE;
+        m_RequestUIActivate = false;
+        LockContainer(true);
+    }
     if (!Activate)
         return UIDeactivate();
-    if (!m_ViewSite)
-        return E_UNEXPECTED;
     return this->Activate(m_ViewSite, IsRectEmpty(&m_Rect) ? nullptr : &m_Rect, true);
 }
 
@@ -5228,12 +5556,10 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
     {
         m_Update &= ~LNTWEB_UPDATE_UI;
         m_StreamLoad = false;
-        if (m_Moniker && !m_PendingReplace)
-            UpdateHistory();
-        m_PendingReplace = false;
-        SetMoniker(Moniker);
-        m_Url = Url;
-        ExecDocView37();
+        DropNavigation();
+        Moniker->AddRef();
+        m_CommitMoniker = Moniker;
+        m_CommitUrl = Url;
         m_State = READYSTATE_UNINITIALIZED;
     }
     else
@@ -5255,7 +5581,13 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
         m_HistoryLoad = false;
     m_RefreshLoad = m_BindMode == BindMode::Refresh;
     if (m_BindMode != BindMode::Load && !m_AddressUrl.empty())
-        m_Url = Url = m_AddressUrl;
+    {
+        Url = m_AddressUrl;
+        if (m_CommitMoniker)
+            m_CommitUrl = Url;
+        else
+            m_Url = Url;
+    }
     m_AddressUrl.clear();
     SetState(READYSTATE_LOADING);
     LockContainer(true);
@@ -5358,6 +5690,12 @@ Document::FindConnectionPoint(REFIID Iid, IConnectionPoint **Point)
         if (IsEqualIID(Iid, Candidate->Iid()))
         {
             Trace("FindConnectionPoint " + GuidText(Iid));
+            if (Candidate == &m_EventsPoint || Candidate == &m_Events2Point || Candidate == &m_DispatchPoint)
+            {
+                ScriptValue Ignored;
+
+                Evaluate("__lntSinkListen(0)", Ignored);
+            }
             *Point = Candidate;
             AddRef();
             return S_OK;
@@ -6247,6 +6585,86 @@ Document::External()
     return Found;
 }
 
+bool
+Document::NotifyWindowClosing()
+{
+    IConnectionPointContainer *Container = nullptr;
+    IConnectionPoint *Point = nullptr;
+    IEnumConnections *Connections = nullptr;
+    VARIANT_BOOL Cancel = VARIANT_FALSE;
+
+    if (!m_WebBrowser || FAILED(m_WebBrowser->QueryInterface(IID_IConnectionPointContainer, (void **)&Container)))
+        return false;
+    if (SUCCEEDED(Container->FindConnectionPoint(DIID_DWebBrowserEvents2, &Point)))
+    {
+        if (SUCCEEDED(Point->EnumConnections(&Connections)))
+        {
+            while (!Cancel)
+            {
+                CONNECTDATA Data = {};
+                ULONG Fetched = 0;
+                IDispatch *Sink = nullptr;
+                VARIANT Arguments[2];
+                DISPPARAMS Params = { Arguments, nullptr, 2, 0 };
+
+                if (Connections->Next(1, &Data, &Fetched) != S_OK || !Fetched)
+                    break;
+                if (!Data.pUnk)
+                    continue;
+                if (SUCCEEDED(Data.pUnk->QueryInterface(IID_IDispatch, (void **)&Sink)))
+                {
+                    V_VT(&Arguments[0]) = VT_BYREF | VT_BOOL;
+                    V_BOOLREF(&Arguments[0]) = &Cancel;
+                    V_VT(&Arguments[1]) = VT_BOOL;
+                    V_BOOL(&Arguments[1]) = VARIANT_FALSE;
+                    Sink->Invoke(DISPID_WINDOWCLOSING, IID_NULL, 0, DISPATCH_METHOD, &Params, nullptr, nullptr, nullptr);
+                    Sink->Release();
+                }
+                Data.pUnk->Release();
+            }
+            Connections->Release();
+        }
+        Point->Release();
+    }
+    Container->Release();
+    return Cancel != VARIANT_FALSE;
+}
+
+HRESULT
+Document::XmlDocument(const std::string &Text, IDispatch **Result)
+{
+    const DWORD Safety = INTERFACESAFE_FOR_UNTRUSTED_CALLER | INTERFACESAFE_FOR_UNTRUSTED_DATA |
+                         INTERFACE_USES_SECURITY_MANAGER;
+    IXMLDOMDocument *Xml = nullptr;
+    IObjectSafety *Options = nullptr;
+    VARIANT_BOOL Loaded = VARIANT_FALSE;
+    BSTR Source;
+    HRESULT hr;
+
+    assert(Result);
+    *Result = nullptr;
+    hr = CoCreateInstance(CLSID_XmlDocument, nullptr, CLSCTX_INPROC_SERVER, IID_IXMLDOMDocument, (void **)&Xml);
+    if (FAILED(hr))
+    {
+        Trace("responseXML: no DOMDocument " + std::to_string(hr));
+        return hr;
+    }
+    Source = ToBstr(Text);
+    if (Source)
+    {
+        if (FAILED(Xml->loadXML(Source, &Loaded)) || Loaded != VARIANT_TRUE)
+            Trace("responseXML: response is not XML");
+        SysFreeString(Source);
+    }
+    if (SUCCEEDED(Xml->QueryInterface(IID_IObjectSafety, (void **)&Options)))
+    {
+        Options->SetInterfaceSafetyOptions(IID_NULL, Safety, Safety);
+        Options->Release();
+    }
+    *Result = Xml;
+    return S_OK;
+}
+
 void
 Document::External(ExternalCall &Call)
 {
@@ -6260,6 +6678,62 @@ Document::External(ExternalCall &Call)
     {
         ReleaseHost(Call.Target);
         Call.Result = ScriptValue();
+        goto Done;
+    }
+    if (Call.Operation == ExternalOperation::Sink)
+    {
+        VARIANT Event;
+        DISPID Id;
+
+        VariantInit(&Event);
+        Call.Result = ScriptValue();
+        if (!Call.Arguments.empty())
+            ToVariant(Call.Arguments[0], &Event);
+        if (Call.Target == 0)
+        {
+            if (SUCCEEDED(BridgeEventId(DIID_HTMLDocumentEvents, Call.Name, &Id)))
+            {
+                m_EventsPoint.Fire(Id, nullptr);
+                if (Call.Name != "readystatechange")
+                    m_DispatchPoint.Fire(Id, nullptr);
+            }
+            if (V_VT(&Event) == VT_DISPATCH && SUCCEEDED(BridgeEventId(DIID_HTMLDocumentEvents2, Call.Name, &Id)))
+                m_Events2Point.Fire(Id, V_DISPATCH(&Event));
+        }
+        else
+        {
+            ScriptObject *Found = nullptr;
+
+            AcquireSRWLockExclusive(&m_HostLock);
+            auto It = m_Objects.find(Call.Target);
+            if (It != m_Objects.end() && It->second->TryAddRef())
+                Found = It->second;
+            ReleaseSRWLockExclusive(&m_HostLock);
+            if (Found)
+            {
+                Found->FireSinks(Call.Name, V_VT(&Event) == VT_DISPATCH ? V_DISPATCH(&Event) : nullptr);
+                Found->Release();
+            }
+        }
+        VariantClear(&Event);
+        goto Done;
+    }
+    if (Call.Operation == ExternalOperation::WindowClosing)
+    {
+        Call.Result = ScriptValue();
+        Call.Result.Type = ScriptValue::Kind::Boolean;
+        Call.Result.Boolean = NotifyWindowClosing();
+        goto Done;
+    }
+    if (Call.Operation == ExternalOperation::XmlDocument)
+    {
+        Call.Result = ScriptValue();
+        Call.Result.Type = ScriptValue::Kind::Null;
+        if (SUCCEEDED(XmlDocument(Call.Name, &Target)))
+        {
+            Call.Result.Type = ScriptValue::Kind::Number;
+            Call.Result.Number = RegisterHost(Target);
+        }
         goto Done;
     }
     if (Call.Operation == ExternalOperation::Object)
@@ -6329,7 +6803,10 @@ Document::External(ExternalCall &Call)
         Call.Result.Text = "Object doesn't support property or method '" + Call.Name + "'";
         goto Done;
     }
-    InvokeMember(Target, Id, Call);
+    if (Call.Operation == ExternalOperation::CallThis || Call.Operation == ExternalOperation::CallEx)
+        InvokeThis(Target, Id, Call);
+    else
+        InvokeMember(Target, Id, Call);
 
 Done:
     if (Target)
@@ -6440,7 +6917,6 @@ Document::InvokeMember(IDispatch *Target, DISPID Id, ExternalCall &Call)
     DISPID Named = DISPID_PROPERTYPUT;
     DISPPARAMS Params = { nullptr, nullptr, (UINT)Arguments.size(), 0 };
     EXCEPINFO Exception = {};
-    UINT ArgumentError = 0;
     VARIANT Result;
     WORD Flags;
     HRESULT hr;
@@ -6466,18 +6942,18 @@ Document::InvokeMember(IDispatch *Target, DISPID Id, ExternalCall &Call)
             break;
     }
     VariantInit(&Result);
-    hr = Target->Invoke(Id, IID_NULL, LOCALE_USER_DEFAULT, Flags, &Params, Flags == DISPATCH_PROPERTYPUT ? nullptr : &Result,
-                        &Exception, &ArgumentError);
+    hr = Target->Invoke(Id, IID_NULL, 0, Flags, &Params, Flags == DISPATCH_PROPERTYPUT ? nullptr : &Result,
+                        &Exception, nullptr);
     if (hr == DISP_E_MEMBERNOTFOUND && Flags == DISPATCH_METHOD)
     {
         Flags = DISPATCH_METHOD | DISPATCH_PROPERTYGET;
-        hr = Target->Invoke(Id, IID_NULL, LOCALE_USER_DEFAULT, Flags, &Params, &Result, &Exception, &ArgumentError);
+        hr = Target->Invoke(Id, IID_NULL, 0, Flags, &Params, &Result, &Exception, nullptr);
     }
     else if (FAILED(hr) && Flags == DISPATCH_PROPERTYPUT && Arguments.size() == 1 &&
              (V_VT(&Arguments[0]) == VT_DISPATCH || V_VT(&Arguments[0]) == VT_UNKNOWN))
     {
-        hr = Target->Invoke(Id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYPUTREF, &Params, nullptr, &Exception,
-                            &ArgumentError);
+        hr = Target->Invoke(Id, IID_NULL, 0, DISPATCH_PROPERTYPUTREF, &Params, nullptr, &Exception,
+                            nullptr);
     }
     for (VARIANT &Argument : Arguments)
         VariantClear(&Argument);
@@ -6490,6 +6966,67 @@ Document::InvokeMember(IDispatch *Target, DISPID Id, ExternalCall &Call)
         char Text[64];
         snprintf(Text, sizeof(Text), "external call failed: 0x%08lx", (unsigned long)hr);
         Trace("external." + Call.Name + " (flags " + std::to_string(Flags) + "): " + Text);
+        Call.Result.Type = ScriptValue::Kind::Error;
+        Call.Result.Text = Exception.bstrDescription ? WideToUtf8(Exception.bstrDescription) : Text;
+    }
+    SysFreeString(Exception.bstrSource);
+    SysFreeString(Exception.bstrDescription);
+    SysFreeString(Exception.bstrHelpFile);
+    VariantClear(&Result);
+}
+
+void
+Document::InvokeThis(IDispatch *Target, DISPID Id, ExternalCall &Call)
+{
+    const bool WithThis = Call.Operation == ExternalOperation::CallThis;
+    std::vector<VARIANT> Arguments(Call.Arguments.size());
+    DISPID Named = DISPID_THIS;
+    DISPPARAMS Params = { nullptr, WithThis ? &Named : nullptr, (UINT)Arguments.size(), WithThis ? 1u : 0u };
+    IDispatchEx *Extended = nullptr;
+    EXCEPINFO Exception = {};
+    VARIANT Result;
+    HRESULT hr;
+
+    if (WithThis && Arguments.empty())
+    {
+        Call.Result.Type = ScriptValue::Kind::Error;
+        Call.Result.Text = "handler call without this";
+        return;
+    }
+    for (VARIANT &Argument : Arguments)
+        VariantInit(&Argument);
+    if (WithThis)
+    {
+        ToVariant(Call.Arguments[0], &Arguments[0]);
+        for (size_t Index = 1; Index < Arguments.size(); Index++)
+            ToVariant(Call.Arguments[Index], &Arguments[Arguments.size() - Index]);
+    }
+    else
+    {
+        for (size_t Index = 0; Index < Arguments.size(); Index++)
+            ToVariant(Call.Arguments[Index], &Arguments[Arguments.size() - 1 - Index]);
+    }
+    Params.rgvarg = Arguments.data();
+    VariantInit(&Result);
+    if (SUCCEEDED(Target->QueryInterface(IID_IDispatchEx, (void **)&Extended)) && Extended)
+    {
+        hr = Extended->InvokeEx(Id, 0, DISPATCH_METHOD, &Params, &Result, &Exception, nullptr);
+        Extended->Release();
+    }
+    else
+    {
+        hr = Target->Invoke(Id, IID_NULL, 0, DISPATCH_METHOD, &Params, &Result, &Exception, nullptr);
+    }
+    for (VARIANT &Argument : Arguments)
+        VariantClear(&Argument);
+    if (SUCCEEDED(hr))
+    {
+        Call.Result = FromVariant(Result);
+    }
+    else
+    {
+        char Text[64];
+        snprintf(Text, sizeof(Text), "handler call failed: 0x%08lx", (unsigned long)hr);
         Call.Result.Type = ScriptValue::Kind::Error;
         Call.Result.Text = Exception.bstrDescription ? WideToUtf8(Exception.bstrDescription) : Text;
     }
@@ -6875,14 +7412,12 @@ Document::DynamicIds(const std::string &Target, LPOLESTR *Names, UINT Count, DIS
 
     if (!Names || !Ids)
         return E_POINTER;
-    for (UINT Item = 0; Item < Count; Item++)
-        Ids[Item] = DISPID_UNKNOWN;
     if (!Count)
         return S_OK;
     Status = DynamicId(Target, WideToUtf8(Names[0]), false, &Ids[0]);
     if (FAILED(Status))
-        return Status;
-    return Count > 1 ? DISP_E_UNKNOWNNAME : S_OK;
+        Ids[0] = DISPID_UNKNOWN;
+    return Status;
 }
 
 HRESULT
@@ -7138,6 +7673,25 @@ HRESULT
 Document::ToVariant(const ScriptValue &Value, VARIANT *Result)
 {
     VariantInit(Result);
+    if (Value.Vt != VT_EMPTY)
+    {
+        ScriptValue Plain = Value;
+        HRESULT hr;
+
+        Plain.Vt = VT_EMPTY;
+        if (Value.Vt == VT_BSTR && (Value.Type == ScriptValue::Kind::Null || Value.Type == ScriptValue::Kind::Undefined))
+        {
+            V_VT(Result) = VT_BSTR;
+            V_BSTR(Result) = nullptr;
+            return S_OK;
+        }
+        hr = ToVariant(Plain, Result);
+        if (FAILED(hr) || V_VT(Result) == Value.Vt)
+            return hr;
+        hr = VariantChangeType(Result, Result, 0, Value.Vt);
+        assert(SUCCEEDED(hr) || V_VT(Result) != Value.Vt);
+        return hr;
+    }
     switch (Value.Type)
     {
         case ScriptValue::Kind::Null:
@@ -7640,6 +8194,49 @@ WindowForBindingUI::GetWindow(REFGUID, HWND *Window)
     return S_OK;
 }
 
+class EditServices : public IHTMLEditServices
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID Iid, void **Object) override
+    {
+        if (!Object)
+            return E_POINTER;
+        *Object = nullptr;
+        if (!IsEqualIID(Iid, IID_IUnknown) && !IsEqualIID(Iid, IID_IHTMLEditServices))
+            return E_NOINTERFACE;
+        *Object = static_cast<IHTMLEditServices *>(this);
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG Refs = InterlockedDecrement(&m_Refs);
+
+        assert(Refs >= 0);
+        if (!Refs)
+            delete this;
+        return Refs;
+    }
+    /* TODO: edit designers and selection services */
+    STDMETHODIMP AddDesigner(IHTMLEditDesigner *) override { return E_NOTIMPL; }
+    STDMETHODIMP RemoveDesigner(IHTMLEditDesigner *) override { return E_NOTIMPL; }
+    STDMETHODIMP GetSelectionServices(IMarkupContainer *, ISelectionServices **Services) override
+    {
+        if (Services)
+            *Services = nullptr;
+        return E_NOTIMPL;
+    }
+    STDMETHODIMP MoveToSelectionAnchor(IMarkupPointer *) override { return E_NOTIMPL; }
+    STDMETHODIMP MoveToSelectionEnd(IMarkupPointer *) override { return E_NOTIMPL; }
+    STDMETHODIMP SelectRange(IMarkupPointer *, IMarkupPointer *, SELECTION_TYPE) override { return E_NOTIMPL; }
+
+private:
+    virtual ~EditServices() = default;
+
+    LONG m_Refs = 1;
+};
+
 STDMETHODIMP
 ServiceProvider::QueryService(REFGUID Service, REFIID Iid, void **Object)
 {
@@ -7653,6 +8250,16 @@ ServiceProvider::QueryService(REFGUID Service, REFIID Iid, void **Object)
         return static_cast<IHTMLDocument2 *>(m_Owner)->QueryInterface(Iid, Object);
     if (IsEqualGUID(Service, IID_IWindowForBindingUI))
         return m_Owner->m_BindingUI.QueryInterface(Iid, Object);
+    if (IsEqualGUID(Service, SID_SHTMLEditServices))
+    {
+        EditServices *Services = new (std::nothrow) EditServices;
+
+        if (!Services)
+            return E_OUTOFMEMORY;
+        hr = Services->QueryInterface(Iid, Object);
+        Services->Release();
+        return hr;
+    }
     if (m_Owner->m_Site && SUCCEEDED(m_Owner->m_Site->QueryInterface(IID_IServiceProvider, (void **)&Host)) && Host)
     {
         hr = Host->QueryService(Service, Iid, Object);
@@ -8714,7 +9321,15 @@ LoadCallback::OnProgress(ULONG Progress, ULONG Maximum, ULONG Status, LPCWSTR Te
     if (Status == BINDSTATUS_REDIRECTING && Text)
         m_Url = WideToUtf8(Text);
     if (Status == BINDSTATUS_MIMETYPEAVAILABLE && Text && !m_Done)
+    {
+        if (m_Owner->NavigateExternal(this, Text, m_Url))
+        {
+            Abort();
+            return S_OK;
+        }
+        m_Owner->CommitNavigation(this);
         m_Owner->SetContentType(Text);
+    }
     if (m_Previous)
         m_Previous->OnProgress(Progress, Maximum, Status, Text);
     return S_OK;
@@ -8775,6 +9390,7 @@ LoadCallback::OnDataAvailable(DWORD, DWORD, FORMATETC *, STGMEDIUM *Medium)
 {
     if (m_Done)
         return S_OK;
+    m_Owner->CommitNavigation(this);
     if (!m_Headers && m_Binding)
     {
         m_Headers = true;
@@ -8889,6 +9505,145 @@ LoadCallback::Abort()
         m_Binding->Abort();
 }
 
+static bool
+DocumentMime(PCWSTR ContentType)
+{
+    static const PCWSTR Types[] = { L"text/html", L"text/plain", L"application/xhtml+xml", L"text/xml", L"application/xml",
+                                    L"image/svg+xml" };
+
+    if (!*ContentType || !_wcsnicmp(ContentType, L"image/", 6))
+        return true;
+    for (PCWSTR Type : Types)
+    {
+        if (!_wcsicmp(ContentType, Type))
+            return true;
+    }
+    return false;
+}
+
+void
+Document::CommitNavigation(LoadCallback *Callback)
+{
+    IMoniker *Moniker = m_CommitMoniker;
+
+    if (Callback != m_Loading || !Moniker)
+        return;
+    m_CommitMoniker = nullptr;
+    if (m_Moniker && !m_PendingReplace)
+        UpdateHistory();
+    m_PendingReplace = false;
+    SetMoniker(Moniker);
+    Moniker->Release();
+    m_Url = std::move(m_CommitUrl);
+    m_CommitUrl.clear();
+    ExecDocView37();
+    if (m_NavigatedLoad && !m_ProgressQueued && m_UIHandler)
+    {
+        DOCHOSTUIINFO Info = {};
+
+        Info.cbSize = sizeof(Info);
+        if (SUCCEEDED(m_UIHandler->GetHostInfo(&Info)))
+        {
+            CoTaskMemFree(Info.pchHostCss);
+            CoTaskMemFree(Info.pchHostNS);
+        }
+    }
+}
+
+void
+Document::DropNavigation()
+{
+    if (m_CommitMoniker)
+        m_CommitMoniker->Release();
+    m_CommitMoniker = nullptr;
+    m_CommitUrl.clear();
+}
+
+bool
+Document::NavigateExternal(LoadCallback *Callback, PCWSTR ContentType, const std::string &Url)
+{
+    IOleCommandTarget *Target;
+    IUnknown *Private = nullptr;
+    IBindCtx *Context = nullptr;
+    VARIANT Flags;
+    HRESULT hr;
+
+    assert(Callback && ContentType);
+    if (m_Loading != Callback || DocumentMime(ContentType) || !m_DocObjectService)
+        return false;
+    AddRef();
+    Target = ClientCommandTarget();
+    if (Target)
+    {
+        Target->Exec(&CGID_ShellDocView, 62, 0, nullptr, nullptr);
+        Target->Exec(&CGID_DocHostCmdPriv, DOCHOST_DOCCANNAVIGATE, 0, nullptr, nullptr);
+        Target->Release();
+    }
+    V_VT(&Flags) = VT_I4;
+    V_I4(&Flags) = navHyperlink;
+    if (m_WebBrowser && SUCCEEDED(CreateBindCtx(0, &Context)))
+    {
+        std::wstring Wide = Utf8ToWide(Url);
+
+        if (SUCCEEDED(m_WebBrowser->QueryInterface(IID_IWebBrowserPriv2IE8, (void **)&Private)) && Private)
+        {
+            IUri *Uri = nullptr;
+
+            hr = CreateUri(Wide.c_str(), Uri_CREATE_ALLOW_IMPLICIT_FILE_SCHEME, 0, &Uri);
+            if (SUCCEEDED(hr))
+            {
+                ((IWebBrowserPriv2IE9 *)Private)->NavigateWithBindCtx2(Uri, &Flags, nullptr, nullptr, nullptr, Context,
+                                                                      nullptr, 0);
+                Uri->Release();
+            }
+            Private->Release();
+        }
+        else if (SUCCEEDED(m_WebBrowser->QueryInterface(IID_IWebBrowserPriv, (void **)&Private)) && Private)
+        {
+            VARIANT Address;
+
+            V_VT(&Address) = VT_BSTR;
+            V_BSTR(&Address) = SysAllocString(Wide.c_str());
+            if (V_BSTR(&Address))
+                ((IWebBrowserPriv *)Private)->NavigateWithBindCtx(&Address, &Flags, nullptr, nullptr, nullptr, Context,
+                                                                  nullptr);
+            VariantClear(&Address);
+            Private->Release();
+        }
+        Context->Release();
+    }
+    DropNavigation();
+    m_NavigatedLoad = false;
+    m_PendingReplace = false;
+    m_Loading = nullptr;
+    Callback->Release();
+    if (m_State < READYSTATE_INTERACTIVE)
+    {
+        m_State = READYSTATE_INTERACTIVE;
+        NotifyChanged(DISPID_READYSTATE);
+        Raise([this]() {
+            m_DispatchPoint.Fire(DISPID_HTMLDOCUMENTEVENTS_ONREADYSTATECHANGE, nullptr);
+            FireEvent(m_EventsPoint, m_Events2Point, DISPID_HTMLDOCUMENTEVENTS_ONREADYSTATECHANGE, "readystatechange");
+        });
+    }
+    if (m_DownloadState)
+    {
+        Target = ClientCommandTarget();
+        if (Target)
+        {
+            VARIANT Progress;
+
+            V_VT(&Progress) = VT_I4;
+            V_I4(&Progress) = 0;
+            Target->Exec(nullptr, OLECMDID_SETPROGRESSPOS, OLECMDEXECOPT_DONTPROMPTUSER, &Progress, nullptr);
+            Target->Release();
+        }
+        SetDownloadState(0);
+    }
+    Release();
+    return true;
+}
+
 void
 Document::SetContentType(PCWSTR ContentType)
 {
@@ -8985,6 +9740,7 @@ Document::LoadFinished(LoadCallback *Callback, HRESULT Result, const std::string
 {
     if (Callback != m_Loading)
         return;
+    CommitNavigation(Callback);
     m_Loading = nullptr;
     Callback->Release();
     if (FAILED(Result))

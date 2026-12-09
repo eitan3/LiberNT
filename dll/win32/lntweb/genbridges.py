@@ -116,6 +116,10 @@ def method_name(method):
     return prefix + method['name']
 
 
+NULL_OUT_INVALIDARG = {'get_fontVariant', 'get_overflow', 'getAttribute'}
+XDR_NULL_OUT_INVALIDARG = {'get_timeout'}
+
+
 def emit_method(iface, method, known):
     params = method['params']
     decl = ', '.join(cxx_type(p['type']) + ' ' + p['name'] for p in params)
@@ -142,7 +146,9 @@ def emit_method(iface, method, known):
     lines.append('        VariantInit(&Result);')
     if out and out['type'].endswith('*'):
         lines.append('        if (!%s)' % out['name'])
-        lines.append('            return E_POINTER;')
+        style = iface.startswith('IHTMLStyle') or iface.startswith('IHTMLCSSStyleDeclaration')
+        invalid = (style and method_name(method) in NULL_OUT_INVALIDARG) or                   (iface == 'IHTMLXDomainRequest' and method_name(method) in XDR_NULL_OUT_INVALIDARG)
+        lines.append('            return %s;' % ('E_INVALIDARG' if invalid else 'E_POINTER'))
     lines.append('        HRESULT Status = m_BridgeOwner->Bridge("%s", "%s", BridgeKind::%s, Args, %d, &Result);'
                  % (iface, method['name'], method['kind'], len(ins)))
     if out is None:
@@ -255,10 +261,10 @@ def main():
         out.append('    STDMETHODIMP_(ULONG) Release() override { return m_Owner->BridgeRelease(); }')
         out.append('    STDMETHODIMP GetTypeInfoCount(UINT *Count) override { return BridgeTypeInfoCount(Count); }')
         out.append('    STDMETHODIMP GetTypeInfo(UINT Index, LCID, ITypeInfo **Info) override { return BridgeTypeInfo(__uuidof(%s), Index, Info); }' % name)
-        out.append('    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *Names, UINT Count, LCID, DISPID *Ids) override { return BridgeIds(__uuidof(%s), Names, Count, Ids); }' % name)
+        out.append('    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *Names, UINT Count, LCID, DISPID *Ids) override { return m_Owner->BridgeNames(__uuidof(%s), Names, Count, Ids); }' % name)
         out.append('    STDMETHODIMP Invoke(DISPID Id, REFIID, LCID, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception, UINT *ArgError) override')
         out.append('    {')
-        out.append('        return BridgeInvoke(static_cast<%s *>(this), __uuidof(%s), Id, Flags, Params, Result, Exception, ArgError);' % (name, name))
+        out.append('        return m_Owner->BridgeDispatch(static_cast<%s *>(this), __uuidof(%s), Id, Flags, Params, Result, Exception, ArgError);' % (name, name))
         out.append('    }')
         out.append('')
         out.append('private:')

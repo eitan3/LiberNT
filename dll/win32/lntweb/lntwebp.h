@@ -288,6 +288,7 @@ struct ScriptValue
     bool Boolean = false;
     double Number = 0;
     std::string Text;
+    VARTYPE Vt = VT_EMPTY;
 };
 
 struct DocumentInfo
@@ -355,7 +356,12 @@ enum class ExternalOperation
     Enumerate,
     Next,
     Release,
-    Object
+    Object,
+    CallThis,
+    XmlDocument,
+    WindowClosing,
+    Sink,
+    CallEx
 };
 
 struct ExternalCall
@@ -441,6 +447,7 @@ struct NavigateRequest
 #define WM_LNTWEB_MODAL (WM_APP + 0x119)
 #define WM_LNTWEB_CLOSE (WM_APP + 0x11A)
 #define WM_LNTWEB_WAKE (WM_APP + 0x11B)
+#define WM_LNTWEB_TIMER (WM_APP + 0x11C)
 
 extern HINSTANCE Module;
 
