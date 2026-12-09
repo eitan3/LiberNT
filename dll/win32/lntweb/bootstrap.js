@@ -3241,6 +3241,8 @@
                         Object.defineProperty(proto, "prefix", { configurable: true, get() { return null; } });
             bridgeProp(htmlProto, "clientTop", "IHTMLElement2.clientTop", false);
             bridgeProp(commentProto, "text", "IHTMLCommentElement.text", false);
+            if (mode < 9)
+                bridgeProp(commentProto, "atomic", "IHTMLCommentElement.atomic", false);
             bridgeProp(styleProto, "media", "IHTMLStyleElement.media", false);
             bridgeProp(styleProto, "type", "IHTMLStyleElement.type", false);
             if (mode < 11) {
@@ -9981,6 +9983,7 @@
                     root = root.parentNode;
                 return root.nodeType === 9 || root.nodeType === 11 ? allNodes(root).indexOf(this) : -1;
             }),
+            "IHTMLCommentElement.atomic": value(function () { failWith(0x80004001); }), /* FIXME: the value of a comment's atomic flag is not known */
             "IHTMLCommentElement.text": value(function () { return this.nodeType === 10 ? "<!DOCTYPE " + this.name + ">" : "<!--" + this.data + "-->"; }),
             "IHTMLCommentElement2.data": value(function () { return this.nodeType === 10 ? "DOCTYPE " + this.name : this.data; },
                                                function (v) { if (this.nodeType === 8) this.data = String(v); }),
