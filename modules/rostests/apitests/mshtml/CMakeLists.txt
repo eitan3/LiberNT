@@ -8,6 +8,7 @@ list(APPEND SOURCE
     DocumentMembers.c
     DocumentOle.c
     DocumentPersist.c
+    DocumentScriptState.c
     DocumentSite.c
     DocumentWindowExtras.c
     Embed.cpp
