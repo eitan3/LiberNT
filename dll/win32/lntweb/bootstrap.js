@@ -2613,6 +2613,7 @@
                 bridgeProp(docProto, "selection", "IHTMLDocument2.selection", false);
                 bridgeProp(docProto, "createStyleSheet", "IHTMLDocument2.createStyleSheet", true);
                 bridgeProp(docProto, "fileSize", "IHTMLDocument2.fileSize", false);
+                bridgeProp(Object.getPrototypeOf(document.createElement("img")), "fileSize", "IHTMLImgElement.fileSize", false);
             }
             bridgeProp(g.Document && g.Document.prototype || docProto, "parentWindow", "IHTMLDocument2.parentWindow", false);
             if (mode < 9)
@@ -8280,6 +8281,12 @@
         },
                                      function (v) { this.setAttribute("src", String(v ?? "")); }),
         "IHTMLImgElement.complete": value(function () { return g.__lntImageComplete(this); }),
+        "IHTMLImgElement.fileSize": value(function () {
+            const src = this.getAttribute("src");
+            const url = src ? absoluteUrl(src) : "";
+            const file = /^file:/i.test(url) ? N.fileInfo(url) : null;
+            return file ? String(file[0]) : ""; /* FIXME: only file: images report their size */
+        }),
         "IHTMLImgElement.isMap": boolAttr("ismap"),
         "IHTMLImgElement.width": numberAttr("width", 0),
         "IHTMLImgElement.height": numberAttr("height", 0),

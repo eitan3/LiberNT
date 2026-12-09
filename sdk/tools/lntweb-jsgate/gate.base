@@ -1,13 +1,13 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
 TEST events oks=140 fails=0
-TEST dm_0_q oks=2776 fails=80
-TEST dm_5_5 oks=2776 fails=80
-TEST dm_5_6 oks=2776 fails=80
-TEST dm_7_7 oks=2776 fails=80
-TEST dm_8_8 oks=3974 fails=117
-TEST dm_9_9 oks=5688 fails=560
-TEST dm_10_10_abc oks=5855 fails=609
+TEST dm_0_q oks=2777 fails=79
+TEST dm_5_5 oks=2777 fails=79
+TEST dm_5_6 oks=2777 fails=79
+TEST dm_7_7 oks=2777 fails=79
+TEST dm_8_8 oks=3975 fails=116
+TEST dm_9_9 oks=5690 fails=558
+TEST dm_10_10_abc oks=5857 fails=607
 TEST dm_11_11 oks=6123 fails=634
 TEST dm_11_edge_123 oks=6123 fails=634
 TEST es5_11 oks=1160 fails=59
@@ -43,7 +43,6 @@ FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with elem without length]
 FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_0_q	/index.html?0:elem_props: atomic not found in element.
-FAIL dm_0_q	/index.html?0:elem_props: fileSize not found in element.
 FAIL dm_0_q	/index.html?0:attr_props: attributes.length = 1
 FAIL dm_0_q	/index.html?0:attr_props: localName found in attribute.
 FAIL dm_0_q	/index.html?0:attr_props: ownerElement found in attribute.
@@ -123,7 +122,6 @@ FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with elem without length]
 FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_5_5	/index.html?5:elem_props: atomic not found in element.
-FAIL dm_5_5	/index.html?5:elem_props: fileSize not found in element.
 FAIL dm_5_5	/index.html?5:attr_props: attributes.length = 1
 FAIL dm_5_5	/index.html?5:attr_props: localName found in attribute.
 FAIL dm_5_5	/index.html?5:attr_props: ownerElement found in attribute.
@@ -203,7 +201,6 @@ FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with elem without length]
 FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_5_6	/index.html?5:elem_props: atomic not found in element.
-FAIL dm_5_6	/index.html?5:elem_props: fileSize not found in element.
 FAIL dm_5_6	/index.html?5:attr_props: attributes.length = 1
 FAIL dm_5_6	/index.html?5:attr_props: localName found in attribute.
 FAIL dm_5_6	/index.html?5:attr_props: ownerElement found in attribute.
@@ -283,7 +280,6 @@ FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with elem without length]
 FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_7_7	/index.html?7:elem_props: atomic not found in element.
-FAIL dm_7_7	/index.html?7:elem_props: fileSize not found in element.
 FAIL dm_7_7	/index.html?7:attr_props: attributes.length = 1
 FAIL dm_7_7	/index.html?7:attr_props: localName found in attribute.
 FAIL dm_7_7	/index.html?7:attr_props: ownerElement found in attribute.
@@ -364,7 +360,6 @@ FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with Object without lengt
 FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_8_8	/index.html?8:elem_props: atomic not found in element.
 FAIL dm_8_8	/index.html?8:elem_props: querySelectorAll not found in element.
-FAIL dm_8_8	/index.html?8:elem_props: fileSize not found in element.
 FAIL dm_8_8	/index.html?8:attr_props: localName found in attribute.
 FAIL dm_8_8	/index.html?8:stylesheet_props: addImport not found in style sheet.
 FAIL dm_8_8	/index.html?8:stylesheet_props: removeImport not found in style sheet.
@@ -493,7 +488,6 @@ FAIL dm_9_9	/index.html?9:builtin_obj: isArray(childNodes) returned true
 FAIL dm_9_9	/index.html?9:elem_props: spellcheck found in element.
 FAIL dm_9_9	/index.html?9:elem_props: attachEvent found in element.
 FAIL dm_9_9	/index.html?9:elem_props: classList found in element.
-FAIL dm_9_9	/index.html?9:elem_props: fileSize not found in element.
 FAIL dm_9_9	/index.html?9:doc_props: mimeType = undefined
 FAIL dm_9_9	/index.html?9:window_props: getSelection not found in window.
 FAIL dm_9_9	/index.html?9:domimpl_props: createDocument not found in DOMImplementation.
@@ -816,7 +810,6 @@ FAIL dm_9_9	/index.html?9:prototype props: complete not a prop of HTMLImageEleme
 FAIL dm_9_9	/index.html?9:prototype props: dynsrc not a prop of HTMLImageElement.prototype
 FAIL dm_9_9	/index.html?9:prototype props: fileCreatedDate not a prop of HTMLImageElement.prototype
 FAIL dm_9_9	/index.html?9:prototype props: fileModifiedDate not a prop of HTMLImageElement.prototype
-FAIL dm_9_9	/index.html?9:prototype props: fileSize not a prop of HTMLImageElement.prototype
 FAIL dm_9_9	/index.html?9:prototype props: fileUpdatedDate not a prop of HTMLImageElement.prototype
 FAIL dm_9_9	/index.html?9:prototype props: href not a prop of HTMLImageElement.prototype
 FAIL dm_9_9	/index.html?9:prototype props: hspace not a prop of HTMLImageElement.prototype
@@ -1052,7 +1045,6 @@ FAIL dm_10_10_abc	/index.html?10:builtin_obj: [style Enumerator] e = -2147418113
 FAIL dm_10_10_abc	/index.html?10:builtin_obj: isArray(childNodes) returned true
 FAIL dm_10_10_abc	/index.html?10:elem_props: msSetPointerCapture not found in element.
 FAIL dm_10_10_abc	/index.html?10:elem_props: attachEvent found in element.
-FAIL dm_10_10_abc	/index.html?10:elem_props: fileSize not found in element.
 FAIL dm_10_10_abc	/index.html?10:doc_props: mimeType = undefined
 FAIL dm_10_10_abc	/index.html?10:window_props: getSelection not found in window.
 FAIL dm_10_10_abc	/index.html?10:domimpl_props: createDocument not found in DOMImplementation.
@@ -1400,7 +1392,6 @@ FAIL dm_10_10_abc	/index.html?10:prototype props: complete not a prop of HTMLIma
 FAIL dm_10_10_abc	/index.html?10:prototype props: dynsrc not a prop of HTMLImageElement.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: fileCreatedDate not a prop of HTMLImageElement.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: fileModifiedDate not a prop of HTMLImageElement.prototype
-FAIL dm_10_10_abc	/index.html?10:prototype props: fileSize not a prop of HTMLImageElement.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: fileUpdatedDate not a prop of HTMLImageElement.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: href not a prop of HTMLImageElement.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: hspace not a prop of HTMLImageElement.prototype
