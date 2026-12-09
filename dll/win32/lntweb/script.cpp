@@ -105,7 +105,12 @@ public:
     JSContext *Context = nullptr;
     std::map<int32_t, ULONGLONG> Timers;
     ULONGLONG TaskStart = 0;
+    ULONGLONG TimeLimit = LNTWEB_SCRIPT_TIME_LIMIT;
+    ULONGLONG Ticks = 1;
+    bool TickClock = false;
     ULONGLONG LastRender = 0;
+
+    ULONGLONG Clock() const { return TickClock ? Ticks : GetTickCount64(); }
     bool Dirty = false;
     std::string LastHtml;
     std::shared_ptr<LayoutSnapshot> Snapshot;
@@ -185,7 +190,9 @@ Interrupt(JSContext *, void *Opaque)
 
     if (Self->Stopping)
         return 1;
-    return Self->TaskStart && GetTickCount64() - Self->TaskStart > LNTWEB_SCRIPT_TIME_LIMIT;
+    if (Self->TickClock)
+        Self->Ticks++;
+    return Self->TaskStart && Self->Clock() - Self->TaskStart > Self->TimeLimit;
 }
 
 static bool
@@ -234,7 +241,7 @@ static void
 Restart(Script *Self)
 {
     if (Self->TaskStart)
-        Self->TaskStart = GetTickCount64();
+        Self->TaskStart = Self->Clock();
 }
 
 static JSValue
@@ -1583,7 +1590,7 @@ Script::WaitHost(volatile LONG &Finished)
         ReleaseSRWLockExclusive(&Lock);
         for (const auto &Task : Nested)
         {
-            TaskStart = GetTickCount64();
+            TaskStart = Clock();
             Evaluate(*Task.Request);
             SetEvent(Task.Request->Done);
         }
@@ -1728,6 +1735,18 @@ Script::Run()
     Runtime = JS_NewRuntime();
     if (Runtime)
     {
+        CHAR Limit[16];
+
+        if (GetEnvironmentVariableA("LNTWEB_SCRIPT_TICK_LIMIT", Limit, sizeof(Limit)) - 1 < sizeof(Limit) - 1)
+        {
+            ULONGLONG Wanted = strtoull(Limit, nullptr, 10);
+
+            if (Wanted)
+            {
+                TickClock = true;
+                TimeLimit = Wanted;
+            }
+        }
         JS_SetMaxStackSize(Runtime, LNTWEB_SCRIPT_STACK - 512 * 1024);
         JS_SetMemoryLimit(Runtime, LNTWEB_SCRIPT_MEMORY);
         JS_SetInterruptHandler(Runtime, Interrupt, this);
@@ -1805,7 +1824,7 @@ Script::Run()
         AcquireSRWLockExclusive(&Lock);
         Pending.swap(Tasks);
         ReleaseSRWLockExclusive(&Lock);
-        TaskStart = GetTickCount64();
+        TaskStart = Clock();
         for (const auto &Task : Pending)
         {
             if (Stopping)
