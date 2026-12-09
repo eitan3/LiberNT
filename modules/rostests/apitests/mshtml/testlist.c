@@ -5,6 +5,7 @@ extern void func_DocumentActivateMe(void);
 extern void func_DocumentAggregation(void);
 extern void func_DocumentBeforeUnload(void);
 extern void func_DocumentBindCallback(void);
+extern void func_DocumentCaller(void);
 extern void func_DocumentCommands(void);
 extern void func_DocumentContainerLock(void);
 extern void func_DocumentCreate(void);
@@ -25,6 +26,7 @@ extern void func_DocumentUnloaded(void);
 extern void func_DocumentElements(void);
 extern void func_DocumentExternal(void);
 extern void func_DocumentHandlers(void);
+extern void func_DocumentImageLoad(void);
 extern void func_DocumentLoad(void);
 extern void func_DocumentMembers(void);
 extern void func_DocumentScript(void);
@@ -47,6 +49,7 @@ const struct test winetest_testlist[] =
     { "DocumentAggregation", func_DocumentAggregation },
     { "DocumentBeforeUnload", func_DocumentBeforeUnload },
     { "DocumentBindCallback", func_DocumentBindCallback },
+    { "DocumentCaller", func_DocumentCaller },
     { "DocumentCommands", func_DocumentCommands },
     { "DocumentContainerLock", func_DocumentContainerLock },
     { "DocumentCreate", func_DocumentCreate },
@@ -67,6 +70,7 @@ const struct test winetest_testlist[] =
     { "DocumentElements", func_DocumentElements },
     { "DocumentExternal", func_DocumentExternal },
     { "DocumentHandlers", func_DocumentHandlers },
+    { "DocumentImageLoad", func_DocumentImageLoad },
     { "DocumentLoad", func_DocumentLoad },
     { "DocumentMembers", func_DocumentMembers },
     { "DocumentScript", func_DocumentScript },

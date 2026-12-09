@@ -810,6 +810,33 @@ Done:
         IHTMLDocument2_Release(Document);
 }
 
+static VOID TestLocationOutlivesDocument(VOID)
+{
+    IHTMLDocument2 *Document;
+    IHTMLLocation *Location = NULL;
+    BSTR Text = NULL;
+    HRESULT hr;
+
+    Document = CreateDocument();
+    if (!Document)
+        return;
+    hr = IHTMLDocument2_get_location(Document, &Location);
+    ok(hr == S_OK && Location, "get_location returned %08lx %p\n", hr, Location);
+    IHTMLDocument2_Release(Document);
+    if (!Location)
+        return;
+    hr = IHTMLLocation_get_href(Location, &Text);
+    ok(hr == S_OK && Text && !wcscmp(Text, L"about:blank"), "released document location href %08lx \"%ls\"\n", hr,
+       Text ? Text : L"(null)");
+    SysFreeString(Text);
+    Text = NULL;
+    hr = IHTMLLocation_get_protocol(Location, &Text);
+    ok(hr == S_OK && Text && !wcscmp(Text, L"about:"), "released document location protocol %08lx \"%ls\"\n", hr,
+       Text ? Text : L"(null)");
+    SysFreeString(Text);
+    IHTMLLocation_Release(Location);
+}
+
 START_TEST(DocumentWindowExtras)
 {
     OleInitialize(NULL);
@@ -818,5 +845,6 @@ START_TEST(DocumentWindowExtras)
     TestCacheDate();
     TestSecurity();
     TestDocumentNode();
+    TestLocationOutlivesDocument();
     OleUninitialize();
 }
