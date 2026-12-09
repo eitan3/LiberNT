@@ -2693,10 +2693,12 @@
         g.__lntRunScripts = () => {
             const mode = documentMode(document);
             N.legacyScript(mode < 9);
+            N.jscriptFunctions(true);
             g.__lntDomExceptionMode(mode);
             const hide = names => { for (const name of names) delete g[name]; };
             if (mode < 9 && !hiddenDoctypes.has(document)) {
                 hiddenDoctypes.set(document, document.doctype);
+                documentModes = null;
                 try { Object.defineProperty(document, "doctype", { configurable: true, get: () => null }); } catch (e) {}
             }
             if (mode < 9)

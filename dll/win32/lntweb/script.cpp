@@ -684,6 +684,13 @@ NativeLegacyScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Ar
 }
 
 static JSValue
+NativeJScriptFunctions(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    JS_SetJScriptFunctions(Context, Count >= 1 && JS_ToBool(Context, Arguments[0]) > 0);
+    return JS_UNDEFINED;
+}
+
+static JSValue
 NativeDeleteHook(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
     if (Count >= 2)
@@ -1333,6 +1340,7 @@ Script::Install()
         { "navigate", NativeNavigate, 4 }, { "request", NativeRequest, 4 }, { "storage", NativeStorage, 5 },    { "fetch", NativeFetch, 1 }, { "stylesheet", NativeStylesheet, 2 },
         { "evalScript", NativeEvalScript, 2 }, { "external", NativeExternal, 1 },  { "state", NativeState, 1 },
         { "discarded", NativeDiscarded, 0 }, { "hostMethod", NativeHostMethod, 1 }, { "deleteHook", NativeDeleteHook, 2 }, { "legacyScript", NativeLegacyScript, 1 },
+        { "jscriptFunctions", NativeJScriptFunctions, 1 },
         { "scroll", NativeScroll, 2 },
         { "measure", NativeMeasure, 0 },   { "box", NativeBox, 1 },            { "boxes", NativeBoxes, 0 },
         { "clipboard", NativeClipboard, 2 },

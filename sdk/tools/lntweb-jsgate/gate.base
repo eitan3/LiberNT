@@ -1,16 +1,16 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
 TEST events oks=140 fails=0
-TEST dm_0_q oks=2820 fails=45
-TEST dm_5_5 oks=2820 fails=45
-TEST dm_5_6 oks=2820 fails=45
-TEST dm_7_7 oks=2820 fails=45
-TEST dm_8_8 oks=4171 fails=45
+TEST dm_0_q oks=2822 fails=43
+TEST dm_5_5 oks=2822 fails=43
+TEST dm_5_6 oks=2822 fails=43
+TEST dm_7_7 oks=2822 fails=43
+TEST dm_8_8 oks=4173 fails=43
 TEST dm_9_9 oks=6180 fails=139
 TEST dm_10_10_abc oks=6396 fails=140
 TEST dm_11_11 oks=6647 fails=174
 TEST dm_11_edge_123 oks=6647 fails=174
-TEST es5_11 oks=1774 fails=46
+TEST es5_11 oks=1781 fails=39
 TEST render_5 oks=12 fails=0
 TEST render_9 oks=12 fails=0
 TEST render_11 oks=12 fails=0
@@ -28,8 +28,6 @@ FAIL dm_0_q	/index.html?0:builtin_obj: call in f.call
 FAIL dm_0_q	/index.html?0:builtin_obj: apply in f.call
 FAIL dm_0_q	/index.html?0:builtin_obj: call in f.apply
 FAIL dm_0_q	/index.html?0:builtin_obj: apply in f.apply
-FAIL dm_0_q	/index.html?0:builtin_obj: f.call = function call() {
-FAIL dm_0_q	/index.html?0:builtin_obj: f.apply = function apply() {
 FAIL dm_0_q	/index.html?0:builtin_obj: f.apply == f.apply
 FAIL dm_0_q	/index.html?0:builtin_obj: arguments in f.apply
 FAIL dm_0_q	/index.html?0:builtin_obj: length in f.apply
@@ -53,10 +51,10 @@ FAIL dm_0_q	/index.html?0:nullDisp: did not expect exception calling valueOf on 
 FAIL dm_0_q	/index.html?0:nullDisp: did not expect exception calling valueOf on nullDisp
 FAIL dm_0_q	/index.html?0:nullDisp: (new Object()) instanceof nullDisp threw 0
 FAIL dm_0_q	/index.html?0:nullDisp: new nullDisp threw -2146823286
-FAIL dm_0_q	/index.html?0:__defineGetter__: x.__defineGetter__ = function __defineGetter__() {
-FAIL dm_0_q	/index.html?0:__defineGetter__: Object.__defineGetter__ = function __defineGetter__() {
-FAIL dm_0_q	/index.html?0:__defineSetter__: x.__defineSetter__ = function __defineSetter__() {
-FAIL dm_0_q	/index.html?0:__defineSetter__: Object.__defineSetter__ = function __defineSetter__() {
+FAIL dm_0_q	/index.html?0:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_0_q	/index.html?0:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_0_q	/index.html?0:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_0_q	/index.html?0:__defineSetter__: Object.__defineSetter__ = 
 FAIL dm_0_q	/index.html?0:databinding props: typeof option.dataFld = string
 FAIL dm_0_q	/index.html?0:databinding props: typeof option.dataFormatAs = string
 FAIL dm_0_q	/index.html?0:databinding props: typeof option.dataSrc = string
@@ -73,8 +71,6 @@ FAIL dm_5_5	/index.html?5:builtin_obj: call in f.call
 FAIL dm_5_5	/index.html?5:builtin_obj: apply in f.call
 FAIL dm_5_5	/index.html?5:builtin_obj: call in f.apply
 FAIL dm_5_5	/index.html?5:builtin_obj: apply in f.apply
-FAIL dm_5_5	/index.html?5:builtin_obj: f.call = function call() {
-FAIL dm_5_5	/index.html?5:builtin_obj: f.apply = function apply() {
 FAIL dm_5_5	/index.html?5:builtin_obj: f.apply == f.apply
 FAIL dm_5_5	/index.html?5:builtin_obj: arguments in f.apply
 FAIL dm_5_5	/index.html?5:builtin_obj: length in f.apply
@@ -98,10 +94,10 @@ FAIL dm_5_5	/index.html?5:nullDisp: did not expect exception calling valueOf on 
 FAIL dm_5_5	/index.html?5:nullDisp: did not expect exception calling valueOf on nullDisp
 FAIL dm_5_5	/index.html?5:nullDisp: (new Object()) instanceof nullDisp threw 0
 FAIL dm_5_5	/index.html?5:nullDisp: new nullDisp threw -2146823286
-FAIL dm_5_5	/index.html?5:__defineGetter__: x.__defineGetter__ = function __defineGetter__() {
-FAIL dm_5_5	/index.html?5:__defineGetter__: Object.__defineGetter__ = function __defineGetter__() {
-FAIL dm_5_5	/index.html?5:__defineSetter__: x.__defineSetter__ = function __defineSetter__() {
-FAIL dm_5_5	/index.html?5:__defineSetter__: Object.__defineSetter__ = function __defineSetter__() {
+FAIL dm_5_5	/index.html?5:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_5_5	/index.html?5:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_5_5	/index.html?5:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_5_5	/index.html?5:__defineSetter__: Object.__defineSetter__ = 
 FAIL dm_5_5	/index.html?5:databinding props: typeof option.dataFld = string
 FAIL dm_5_5	/index.html?5:databinding props: typeof option.dataFormatAs = string
 FAIL dm_5_5	/index.html?5:databinding props: typeof option.dataSrc = string
@@ -118,8 +114,6 @@ FAIL dm_5_6	/index.html?5:builtin_obj: call in f.call
 FAIL dm_5_6	/index.html?5:builtin_obj: apply in f.call
 FAIL dm_5_6	/index.html?5:builtin_obj: call in f.apply
 FAIL dm_5_6	/index.html?5:builtin_obj: apply in f.apply
-FAIL dm_5_6	/index.html?5:builtin_obj: f.call = function call() {
-FAIL dm_5_6	/index.html?5:builtin_obj: f.apply = function apply() {
 FAIL dm_5_6	/index.html?5:builtin_obj: f.apply == f.apply
 FAIL dm_5_6	/index.html?5:builtin_obj: arguments in f.apply
 FAIL dm_5_6	/index.html?5:builtin_obj: length in f.apply
@@ -143,10 +137,10 @@ FAIL dm_5_6	/index.html?5:nullDisp: did not expect exception calling valueOf on 
 FAIL dm_5_6	/index.html?5:nullDisp: did not expect exception calling valueOf on nullDisp
 FAIL dm_5_6	/index.html?5:nullDisp: (new Object()) instanceof nullDisp threw 0
 FAIL dm_5_6	/index.html?5:nullDisp: new nullDisp threw -2146823286
-FAIL dm_5_6	/index.html?5:__defineGetter__: x.__defineGetter__ = function __defineGetter__() {
-FAIL dm_5_6	/index.html?5:__defineGetter__: Object.__defineGetter__ = function __defineGetter__() {
-FAIL dm_5_6	/index.html?5:__defineSetter__: x.__defineSetter__ = function __defineSetter__() {
-FAIL dm_5_6	/index.html?5:__defineSetter__: Object.__defineSetter__ = function __defineSetter__() {
+FAIL dm_5_6	/index.html?5:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_5_6	/index.html?5:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_5_6	/index.html?5:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_5_6	/index.html?5:__defineSetter__: Object.__defineSetter__ = 
 FAIL dm_5_6	/index.html?5:databinding props: typeof option.dataFld = string
 FAIL dm_5_6	/index.html?5:databinding props: typeof option.dataFormatAs = string
 FAIL dm_5_6	/index.html?5:databinding props: typeof option.dataSrc = string
@@ -163,8 +157,6 @@ FAIL dm_7_7	/index.html?7:builtin_obj: call in f.call
 FAIL dm_7_7	/index.html?7:builtin_obj: apply in f.call
 FAIL dm_7_7	/index.html?7:builtin_obj: call in f.apply
 FAIL dm_7_7	/index.html?7:builtin_obj: apply in f.apply
-FAIL dm_7_7	/index.html?7:builtin_obj: f.call = function call() {
-FAIL dm_7_7	/index.html?7:builtin_obj: f.apply = function apply() {
 FAIL dm_7_7	/index.html?7:builtin_obj: f.apply == f.apply
 FAIL dm_7_7	/index.html?7:builtin_obj: arguments in f.apply
 FAIL dm_7_7	/index.html?7:builtin_obj: length in f.apply
@@ -188,10 +180,10 @@ FAIL dm_7_7	/index.html?7:nullDisp: did not expect exception calling valueOf on 
 FAIL dm_7_7	/index.html?7:nullDisp: did not expect exception calling valueOf on nullDisp
 FAIL dm_7_7	/index.html?7:nullDisp: (new Object()) instanceof nullDisp threw 0
 FAIL dm_7_7	/index.html?7:nullDisp: new nullDisp threw -2146823286
-FAIL dm_7_7	/index.html?7:__defineGetter__: x.__defineGetter__ = function __defineGetter__() {
-FAIL dm_7_7	/index.html?7:__defineGetter__: Object.__defineGetter__ = function __defineGetter__() {
-FAIL dm_7_7	/index.html?7:__defineSetter__: x.__defineSetter__ = function __defineSetter__() {
-FAIL dm_7_7	/index.html?7:__defineSetter__: Object.__defineSetter__ = function __defineSetter__() {
+FAIL dm_7_7	/index.html?7:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_7_7	/index.html?7:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_7_7	/index.html?7:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_7_7	/index.html?7:__defineSetter__: Object.__defineSetter__ = 
 FAIL dm_7_7	/index.html?7:databinding props: typeof option.dataFld = string
 FAIL dm_7_7	/index.html?7:databinding props: typeof option.dataFormatAs = string
 FAIL dm_7_7	/index.html?7:databinding props: typeof option.dataSrc = string
@@ -208,8 +200,6 @@ FAIL dm_8_8	/index.html?8:builtin_obj: call in f.call
 FAIL dm_8_8	/index.html?8:builtin_obj: apply in f.call
 FAIL dm_8_8	/index.html?8:builtin_obj: call in f.apply
 FAIL dm_8_8	/index.html?8:builtin_obj: apply in f.apply
-FAIL dm_8_8	/index.html?8:builtin_obj: f.call = function call() {
-FAIL dm_8_8	/index.html?8:builtin_obj: f.apply = function apply() {
 FAIL dm_8_8	/index.html?8:builtin_obj: f.apply == f.apply
 FAIL dm_8_8	/index.html?8:builtin_obj: arguments in f.apply
 FAIL dm_8_8	/index.html?8:builtin_obj: length in f.apply
@@ -233,10 +223,10 @@ FAIL dm_8_8	/index.html?8:nullDisp: did not expect exception calling valueOf on 
 FAIL dm_8_8	/index.html?8:nullDisp: did not expect exception calling valueOf on nullDisp
 FAIL dm_8_8	/index.html?8:nullDisp: (new Object()) instanceof nullDisp threw 0
 FAIL dm_8_8	/index.html?8:nullDisp: new nullDisp threw -2146823286
-FAIL dm_8_8	/index.html?8:__defineGetter__: x.__defineGetter__ = function __defineGetter__() {
-FAIL dm_8_8	/index.html?8:__defineGetter__: Object.__defineGetter__ = function __defineGetter__() {
-FAIL dm_8_8	/index.html?8:__defineSetter__: x.__defineSetter__ = function __defineSetter__() {
-FAIL dm_8_8	/index.html?8:__defineSetter__: Object.__defineSetter__ = function __defineSetter__() {
+FAIL dm_8_8	/index.html?8:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_8_8	/index.html?8:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_8_8	/index.html?8:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_8_8	/index.html?8:__defineSetter__: Object.__defineSetter__ = 
 FAIL dm_8_8	/index.html?8:databinding props: typeof option.dataFld = string
 FAIL dm_8_8	/index.html?8:databinding props: typeof option.dataFormatAs = string
 FAIL dm_8_8	/index.html?8:databinding props: typeof option.dataSrc = string
@@ -270,10 +260,10 @@ FAIL dm_9_9	/index.html?9:nullDisp: did not expect exception calling valueOf on 
 FAIL dm_9_9	/index.html?9:nullDisp: did not expect exception calling valueOf on nullDisp
 FAIL dm_9_9	/index.html?9:nullDisp: (new Object()) instanceof nullDisp threw 0
 FAIL dm_9_9	/index.html?9:nullDisp: new nullDisp threw -2146823286
-FAIL dm_9_9	/index.html?9:__defineGetter__: x.__defineGetter__ = function __defineGetter__() {
-FAIL dm_9_9	/index.html?9:__defineGetter__: Object.__defineGetter__ = function __defineGetter__() {
-FAIL dm_9_9	/index.html?9:__defineSetter__: x.__defineSetter__ = function __defineSetter__() {
-FAIL dm_9_9	/index.html?9:__defineSetter__: Object.__defineSetter__ = function __defineSetter__() {
+FAIL dm_9_9	/index.html?9:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_9_9	/index.html?9:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_9_9	/index.html?9:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_9_9	/index.html?9:__defineSetter__: Object.__defineSetter__ = 
 FAIL dm_9_9	/index.html?9:indexed hostobj props: Got exception cannot read property 'value' of undefined
 FAIL dm_9_9	/index.html?9:prototypes: unexpected element prototype prototype object [object Node]
 FAIL dm_9_9	/index.html?9:prototypes: unexpected node prototype prototype object [object Object]
@@ -405,10 +395,10 @@ FAIL dm_10_10_abc	/index.html?10:style attribute: removeAttribute(foobar) return
 FAIL dm_10_10_abc	/index.html?10:style attribute: foobar prop after remove = 
 FAIL dm_10_10_abc	/index.html?10:nullDisp: (new Object()) instanceof nullDisp threw 0
 FAIL dm_10_10_abc	/index.html?10:nullDisp: new nullDisp threw -2146823286
-FAIL dm_10_10_abc	/index.html?10:__defineGetter__: x.__defineGetter__ = function __defineGetter__() {
-FAIL dm_10_10_abc	/index.html?10:__defineGetter__: Object.__defineGetter__ = function __defineGetter__() {
-FAIL dm_10_10_abc	/index.html?10:__defineSetter__: x.__defineSetter__ = function __defineSetter__() {
-FAIL dm_10_10_abc	/index.html?10:__defineSetter__: Object.__defineSetter__ = function __defineSetter__() {
+FAIL dm_10_10_abc	/index.html?10:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_10_10_abc	/index.html?10:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_10_10_abc	/index.html?10:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_10_10_abc	/index.html?10:__defineSetter__: Object.__defineSetter__ = 
 FAIL dm_10_10_abc	/index.html?10:indexed hostobj props: Got exception cannot read property 'value' of undefined
 FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected element prototype prototype object [object Node]
 FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected node prototype prototype object [object Object]
@@ -518,7 +508,7 @@ FAIL dm_10_10_abc	/index.html?10:prototype props: lookupNamespaceURI not a prop 
 FAIL dm_10_10_abc	/index.html?10:prototype props: lookupPrefix not a prop of Node.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: toString is a prop of Text.prototype
 FAIL dm_10_10_abc	/index.html?10:constructors: toString is a prop of XMLHttpRequest.create
-FAIL dm_10_10_abc	/index.html?10:typed arrays: unexpected function Int8Array() {
+FAIL dm_10_10_abc	/index.html?10:typed arrays: unexpected 
 FAIL dm_10_10_abc	/index.html?10:typed arrays: Got exception not a TypedArray
 FAIL dm_11_11	/index.html?11:builtin_toString: currentStyle toString returned [object Object]
 FAIL dm_11_11	/index.html?11:builtin_toString: currentStyle Object.toString returned [object Object]
@@ -692,7 +682,7 @@ FAIL dm_11_11	/index.html?11:prototype props: wrapKey not a prop of SubtleCrypto
 FAIL dm_11_11	/index.html?11:prototype props: toString is a prop of Text.prototype
 FAIL dm_11_11	/index.html?11:prototype props: toString is a prop of XMLDocument.prototype
 FAIL dm_11_11	/index.html?11:constructors: toString is a prop of XMLHttpRequest.create
-FAIL dm_11_11	/index.html?11:typed arrays: unexpected function Int8Array() {
+FAIL dm_11_11	/index.html?11:typed arrays: unexpected 
 FAIL dm_11_11	/index.html?11:typed arrays: Got exception not a TypedArray
 FAIL dm_11_edge_123	/index.html?11:builtin_toString: currentStyle toString returned [object Object]
 FAIL dm_11_edge_123	/index.html?11:builtin_toString: currentStyle Object.toString returned [object Object]
@@ -866,7 +856,7 @@ FAIL dm_11_edge_123	/index.html?11:prototype props: wrapKey not a prop of Subtle
 FAIL dm_11_edge_123	/index.html?11:prototype props: toString is a prop of Text.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: toString is a prop of XMLDocument.prototype
 FAIL dm_11_edge_123	/index.html?11:constructors: toString is a prop of XMLHttpRequest.create
-FAIL dm_11_edge_123	/index.html?11:typed arrays: unexpected function Int8Array() {
+FAIL dm_11_edge_123	/index.html?11:typed arrays: unexpected 
 FAIL dm_11_edge_123	/index.html?11:typed arrays: Got exception not a TypedArray
 FAIL es5_11	/index.html:script vars: Got exception not a function
 FAIL es5_11	/index.html:Array toLocaleString: toLocaleString returned aBc,undefined undefined undefined,aBc
@@ -878,14 +868,7 @@ FAIL es5_11	/index.html:Number toLocaleString: called on undefined threw 2148144
 FAIL es5_11	/index.html:Number toLocaleString: called on nullDisp threw 2148144009
 FAIL es5_11	/index.html:getOwnPropertyDescriptor: desc.configurable = true expected false
 FAIL es5_11	/index.html:getOwnPropertyDescriptor: Got exception invalid 'in' operand
-FAIL es5_11	/index.html:property_definitions: desc.get.prototype = undefined
-FAIL es5_11	/index.html:property_definitions: desc.set.prototype = undefined
-FAIL es5_11	/index.html:property_definitions: desc.set.prototype = undefined
-FAIL es5_11	/index.html:property_definitions: desc.get.prototype = undefined
-FAIL es5_11	/index.html:property_definitions: desc.get.prototype = undefined
 FAIL es5_11	/index.html:getPrototypeOf: Object.getPrototypeOf(non-JS obj) = [object Object]
-FAIL es5_11	/index.html:bind: f.toString() = function bound test() {
-FAIL es5_11	/index.html:bind: f.toString() = function bound push() {
 FAIL es5_11	/index.html:RegExp: expected exception with /(?<a>b)/ regex
 FAIL es5_11	/index.html:ArrayBuffers & Views: value is not in desc
 FAIL es5_11	/index.html:ArrayBuffers & Views: Got exception ArrayBuffer object expected
