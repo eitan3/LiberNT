@@ -1,20 +1,21 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
 TEST events oks=138 fails=2
-TEST dm_0_q oks=2767 fails=84
-TEST dm_5_5 oks=2767 fails=84
-TEST dm_5_6 oks=2767 fails=84
-TEST dm_7_7 oks=2767 fails=84
-TEST dm_8_8 oks=3962 fails=122
-TEST dm_9_9 oks=5681 fails=561
-TEST dm_10_10_abc oks=5848 fails=610
-TEST dm_11_11 oks=6116 fails=635
-TEST dm_11_edge_123 oks=6116 fails=635
+TEST dm_0_q oks=2768 fails=83
+TEST dm_5_5 oks=2768 fails=83
+TEST dm_5_6 oks=2768 fails=83
+TEST dm_7_7 oks=2768 fails=83
+TEST dm_8_8 oks=3963 fails=121
+TEST dm_9_9 oks=5682 fails=560
+TEST dm_10_10_abc oks=5849 fails=609
+TEST dm_11_11 oks=6117 fails=634
+TEST dm_11_edge_123 oks=6117 fails=634
 TEST es5_11 oks=1146 fails=73
 TEST render_5 oks=0 fails=1
 TEST render_9 oks=0 fails=1
 TEST render_11 oks=0 fails=1
 TEST async_9 oks=0 fails=1
+TEST pin_forin_proxy oks=4 fails=0
 FAIL events	/C:/winetest/x.html: inlscr: elem.readyState = complete
 FAIL events	/C:/winetest/x.html: on_externscr: elem.readyState = complete
 FAIL dm_0_q	/index.html?0:builtin_toString: clientRects Object.toString returned [object Array]
@@ -65,7 +66,6 @@ FAIL dm_0_q	/index.html?0:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_0_q	/index.html?0:elem_by_id: document.testid2 = 2
 FAIL dm_0_q	/index.html?0:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_0_q	/index.html?0:func_scope: f() = function func_scope_val() {
-FAIL dm_0_q	/index.html?0:storage: got 'abcd' enumerating
 FAIL dm_0_q	/index.html?0:storage: expected exception deleting sessionStorage.foobar
 FAIL dm_0_q	/index.html?0:elem_attr: className attr = null
 FAIL dm_0_q	/index.html?0:elem_attr: class attr = cls
@@ -149,7 +149,6 @@ FAIL dm_5_5	/index.html?5:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_5_5	/index.html?5:elem_by_id: document.testid2 = 2
 FAIL dm_5_5	/index.html?5:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_5_5	/index.html?5:func_scope: f() = function func_scope_val() {
-FAIL dm_5_5	/index.html?5:storage: got 'abcd' enumerating
 FAIL dm_5_5	/index.html?5:storage: expected exception deleting sessionStorage.foobar
 FAIL dm_5_5	/index.html?5:elem_attr: className attr = null
 FAIL dm_5_5	/index.html?5:elem_attr: class attr = cls
@@ -233,7 +232,6 @@ FAIL dm_5_6	/index.html?5:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_5_6	/index.html?5:elem_by_id: document.testid2 = 2
 FAIL dm_5_6	/index.html?5:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_5_6	/index.html?5:func_scope: f() = function func_scope_val() {
-FAIL dm_5_6	/index.html?5:storage: got 'abcd' enumerating
 FAIL dm_5_6	/index.html?5:storage: expected exception deleting sessionStorage.foobar
 FAIL dm_5_6	/index.html?5:elem_attr: className attr = null
 FAIL dm_5_6	/index.html?5:elem_attr: class attr = cls
@@ -317,7 +315,6 @@ FAIL dm_7_7	/index.html?7:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_7_7	/index.html?7:elem_by_id: document.testid2 = 2
 FAIL dm_7_7	/index.html?7:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_7_7	/index.html?7:func_scope: f() = function func_scope_val() {
-FAIL dm_7_7	/index.html?7:storage: got 'abcd' enumerating
 FAIL dm_7_7	/index.html?7:storage: expected exception deleting sessionStorage.foobar
 FAIL dm_7_7	/index.html?7:elem_attr: className attr = null
 FAIL dm_7_7	/index.html?7:elem_attr: class attr = cls
@@ -400,7 +397,6 @@ FAIL dm_8_8	/index.html?8:delete_prop: obj[0] != obj2
 FAIL dm_8_8	/index.html?8:delete_prop: did not get an expected exception
 FAIL dm_8_8	/index.html?8:delete_prop: globalprop3 is not in obj
 FAIL dm_8_8	/index.html?8:func_scope: f() = function func_scope_val() {
-FAIL dm_8_8	/index.html?8:storage: got 'abcd' enumerating
 FAIL dm_8_8	/index.html?8:elem_attr: htmlFor attr = null
 FAIL dm_8_8	/index.html?8:elem_attr: htmlFor attr = null
 FAIL dm_8_8	/index.html?8:elem_attr: elem.htmlFor = for
@@ -533,7 +529,6 @@ FAIL dm_9_9	/index.html?9:doctype: doctype.name = undefined
 FAIL dm_9_9	/index.html?9:navigator: appVersion = 5.0 (compatible; MSIE 9.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_9_9	/index.html?9:delete_prop: 0 is not in obj
 FAIL dm_9_9	/index.html?9:delete_prop: obj[0] != obj2
-FAIL dm_9_9	/index.html?9:storage: got 'abcd' enumerating
 FAIL dm_9_9	/index.html?9:style attribute: removeAttribute(foobar) returned true
 FAIL dm_9_9	/index.html?9:style attribute: foobar prop after remove = 
 FAIL dm_9_9	/index.html?9:nullDisp: did not expect exception calling valueOf on null
@@ -1092,7 +1087,6 @@ FAIL dm_10_10_abc	/index.html?10:doctype: doctype.name = undefined
 FAIL dm_10_10_abc	/index.html?10:navigator: appVersion = 5.0 (compatible; MSIE 10.0; Windows NT 10.0; Win64; x64; Trident/7.0)
 FAIL dm_10_10_abc	/index.html?10:delete_prop: 0 is not in obj
 FAIL dm_10_10_abc	/index.html?10:delete_prop: obj[0] != obj2
-FAIL dm_10_10_abc	/index.html?10:storage: got 'abcd' enumerating
 FAIL dm_10_10_abc	/index.html?10:style attribute: removeAttribute(foobar) returned true
 FAIL dm_10_10_abc	/index.html?10:style attribute: foobar prop after remove = 
 FAIL dm_10_10_abc	/index.html?10:nullDisp: (new Object()) instanceof nullDisp threw 0
@@ -1713,7 +1707,6 @@ FAIL dm_11_11	/index.html?11:weakmap_obj: calling constructor as method threw 0
 FAIL dm_11_11	/index.html?11:weakmap_obj: set('test') threw 0
 FAIL dm_11_11	/index.html?11:weakmap_obj: set(host_obj) did not throw
 FAIL dm_11_11	/index.html?11:weakmap_obj: Got exception not a function
-FAIL dm_11_11	/index.html?11:storage: got 'abcd' enumerating
 FAIL dm_11_11	/index.html?11:event attr: elem.onclick = null
 FAIL dm_11_11	/index.html?11:event attr: unexpected rec = 
 FAIL dm_11_11	/index.html?11:event attr: unexpected rec = 
@@ -2348,7 +2341,6 @@ FAIL dm_11_edge_123	/index.html?11:weakmap_obj: calling constructor as method th
 FAIL dm_11_edge_123	/index.html?11:weakmap_obj: set('test') threw 0
 FAIL dm_11_edge_123	/index.html?11:weakmap_obj: set(host_obj) did not throw
 FAIL dm_11_edge_123	/index.html?11:weakmap_obj: Got exception not a function
-FAIL dm_11_edge_123	/index.html?11:storage: got 'abcd' enumerating
 FAIL dm_11_edge_123	/index.html?11:event attr: elem.onclick = null
 FAIL dm_11_edge_123	/index.html?11:event attr: unexpected rec = 
 FAIL dm_11_edge_123	/index.html?11:event attr: unexpected rec = 

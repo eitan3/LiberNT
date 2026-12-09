@@ -930,6 +930,7 @@ typedef struct JSForInIterator {
     JSValue obj;
     JSValue proto;
     bool is_array;
+    bool requeried;
     uint32_t array_length;
     uint32_t idx;
 } JSForInIterator;
@@ -16941,6 +16942,32 @@ static int js_for_in_add_keys(JSContext *ctx, JSValueConst enum_obj, JSObject *p
     return 0;
 }
 
+static int js_for_in_add_later_keys(JSContext *ctx, JSValueConst enum_obj, JSObject *p)
+{
+    JSObject *e = JS_VALUE_GET_OBJ(enum_obj);
+    JSPropertyEnum *tab_atom;
+    uint32_t tab_atom_count;
+    JSProperty *pr;
+    int i, last = -1, ret = 0;
+
+    if (JS_GetOwnPropertyNamesInternal(ctx, &tab_atom, &tab_atom_count, p,
+                                       JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY))
+        return -1;
+    for(i = 0; i < tab_atom_count; i++) {
+        if (find_own_property(&pr, e, tab_atom[i].atom))
+            last = i;
+    }
+    for(i = last + 1; i < tab_atom_count; i++) {
+        if (!find_own_property(&pr, e, tab_atom[i].atom) &&
+            JS_DefinePropertyValue(ctx, enum_obj, tab_atom[i].atom, JS_NULL, JS_PROP_ENUMERABLE) < 0) {
+            ret = -1;
+            break;
+        }
+    }
+    js_free_prop_enum(ctx, tab_atom, tab_atom_count);
+    return ret;
+}
+
 static JSValue build_for_in_iterator(JSContext *ctx, JSValue obj)
 {
     JSObject *p;
@@ -16967,6 +16994,7 @@ static JSValue build_for_in_iterator(JSContext *ctx, JSValue obj)
         return JS_EXCEPTION;
     }
     it->is_array = false;
+    it->requeried = false;
     it->obj = obj;
     it->proto = JS_NULL;
     it->idx = 0;
@@ -17082,6 +17110,13 @@ static __exception int js_for_in_next(JSContext *ctx, JSValue *sp)
             JSShapeProperty *prs;
             if (it->idx >= sh->prop_count) {
                 JSValue proto = it->proto;
+                if (!it->requeried && JS_VALUE_GET_TAG(it->obj) == JS_TAG_OBJECT &&
+                    JS_VALUE_GET_OBJ(it->obj)->class_id == JS_CLASS_PROXY) {
+                    it->requeried = true;
+                    if (js_for_in_add_later_keys(ctx, enum_obj, JS_VALUE_GET_OBJ(it->obj)))
+                        return -1;
+                    continue;
+                }
                 if (JS_VALUE_GET_TAG(proto) != JS_TAG_OBJECT)
                     goto done;
                 if (js_for_in_add_keys(ctx, enum_obj, JS_VALUE_GET_OBJ(proto)))
@@ -17101,13 +17136,8 @@ static __exception int js_for_in_next(JSContext *ctx, JSValue *sp)
             if (prop == JS_ATOM_NULL || !(prs->flags & JS_PROP_ENUMERABLE))
                 continue;
         }
-        // check if the property was deleted unless we're dealing with a proxy
+        // check if the property was deleted
         JSValue obj = it->obj;
-        if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
-            JSObject *p = JS_VALUE_GET_OBJ(obj);
-            if (p->class_id == JS_CLASS_PROXY)
-                break;
-        }
         ret = JS_HasProperty(ctx, obj, prop);
         if (ret < 0)
             return ret;
