@@ -681,6 +681,7 @@
             if (el.firstElementChild)
                 el.textContent = el.innerHTML;
     };
+    let renderObserverClass = null;
     g.__lntLoad = (html, url, info) => {
         if (!URL) {
             URL = g.URL;
@@ -1258,6 +1259,7 @@
                 g.setTimeout(() => { if (animated.get(el) === anim.name) animationEvent(el, "animationend", anim.name); }, anim.ms);
             }, 0);
         };
+        renderObserverClass = window.MutationObserver || null;
         if (window.MutationObserver) {
             try {
                 new window.MutationObserver(records => {
@@ -5412,7 +5414,7 @@
             }
         }
     };
-    let legacyReading = 0, legacyModes = null, attributeSet = null, attributeRemove = null;
+    let legacyReading = 0, legacyModes = null, attributeSet = null, attributeRemove = null, attributeGet = null;
     const legacyModeOf = el => {
         const d = el.ownerDocument || g.document;
         if (!legacyModes) {
@@ -9362,6 +9364,33 @@
     };
 
     let nextId = 1;
+    const renderWatches = new WeakMap();
+    const renderWatch = doc => {
+        let watch = renderWatches.get(doc);
+        if (!watch) {
+            watch = { observer: null, version: 0, rendered: -1, state: null };
+            try {
+                watch.observer = new renderObserverClass(records => { watch.version += records.length; });
+                watch.observer.observe(doc, { attributes: true, childList: true, subtree: true, characterData: true });
+            } catch (e) {
+                watch.observer = null;
+            }
+            renderWatches.set(doc, watch);
+        }
+        return watch;
+    };
+    const renderState = doc => {
+        const parts = [];
+        for (const el of doc.querySelectorAll("input,select,textarea"))
+            parts.push(el.localName === "select" ? String(el.selectedIndex) : (el.checked ? "1" : "0") + String(el.value));
+        try {
+            for (const sheet of doc.styleSheets || [])
+                parts.push(String((sheet.cssRules || sheet.rules || []).length));
+        } catch (e) {
+            parts.push("?");
+        }
+        return parts.join("");
+    };
     g.__lntSerialize = () => {
         if (!document.documentElement)
             return "";
@@ -9369,27 +9398,69 @@
             frameWindow(el);
         let fragment = "";
         try { fragment = pageUrl.hash.length > 1 ? decodeURIComponent(pageUrl.hash.slice(1)) : ""; } catch (e) {}
+        const watch = renderWatch(document);
+        if (watch.observer)
+            watch.version += watch.observer.takeRecords().length;
         const target = fragment && (document.getElementById(fragment) ||
                                     [...document.querySelectorAll("a[name]")].find(a => a.getAttribute("name") === fragment));
         if (target)
             target.setAttribute("data-lnt-target", "");
         const elements = [...document.querySelectorAll("*")];
+        const rawSet = (el, name, v) => (attributeSet || el.setAttribute).call(el, name, v);
+        const rawRemove = (el, name) => (attributeRemove || el.removeAttribute).call(el, name);
+        const rawGet = (el, name) => (attributeGet || el.getAttribute).call(el, name);
+        const restore = [];
+        const stateAttr = (el, name, v) => {
+            const old = rawGet(el, name);
+            if (old === v)
+                return;
+            restore.push([el, name, old]);
+            if (v === null)
+                rawRemove(el, name);
+            else
+                rawSet(el, name, v);
+        };
         rendered = new Map();
         for (const el of elements) {
             if (!lntIds.has(el)) lntIds.set(el, String(nextId++));
             rendered.set(lntIds.get(el), el);
-            (attributeSet || el.setAttribute).call(el, "data-lntid", lntIds.get(el));
+            rawSet(el, "data-lntid", lntIds.get(el));
             if (el.localName === "input") {
-                const type = (el.getAttribute("type") || "text").toLowerCase();
-                if (type === "checkbox" || type === "radio") { if (el.checked) (attributeSet || el.setAttribute).call(el, "checked", ""); else el.removeAttribute("checked"); }
-                else if (el.value !== undefined && el.getAttribute("value") !== el.value) el.setAttribute("value", el.value);
+                const type = (rawGet(el, "type") || "text").toLowerCase();
+                if (type === "checkbox" || type === "radio")
+                    stateAttr(el, "checked", el.checked ? "" : null);
+                else if (el.value !== undefined)
+                    stateAttr(el, "value", String(el.value));
             }
         }
         const html = "<!DOCTYPE html>" + document.documentElement.outerHTML;
         for (const el of elements)
-            (attributeRemove || el.removeAttribute).call(el, "data-lntid");
+            rawRemove(el, "data-lntid");
+        for (const [el, name, old] of restore.reverse()) {
+            if (old === null)
+                rawRemove(el, name);
+            else
+                rawSet(el, name, old);
+        }
         if (target)
             target.removeAttribute("data-lnt-target");
+        if (watch.observer)
+            watch.observer.takeRecords();
         return html;
+    };
+    g.__lntRenderCheck = () => {
+        if (!document.documentElement)
+            return true;
+        const watch = renderWatch(document);
+        if (!watch.observer)
+            return true;
+        watch.version += watch.observer.takeRecords().length;
+        let fragment = "";
+        try { fragment = pageUrl.hash; } catch (e) {}
+        const state = fragment + "" + renderState(document);
+        const changed = watch.version !== watch.rendered || state !== watch.state;
+        watch.rendered = watch.version;
+        watch.state = state;
+        return changed;
     };
 })();

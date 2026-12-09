@@ -2,9 +2,17 @@
  * PROJECT:     LiberNT HTML document
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     JS gate pin of __lntRenderCheck: a change of the document is seen once, reads are not changes
- * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 function run_tests() {
+    try {
+        checks();
+    } catch (e) {
+        ok(false, "exception: " + e);
+    }
+}
+
+function checks() {
     ok(typeof __lntRenderCheck === "function", "__lntRenderCheck is " + typeof __lntRenderCheck);
     if (typeof __lntRenderCheck !== "function")
         return;

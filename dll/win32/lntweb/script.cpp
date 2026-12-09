@@ -1668,6 +1668,16 @@ Script::Post(const std::string &Text, bool Scripted, bool Rerender)
 void
 Script::Render(bool First)
 {
+    JSValue Changed = CallGlobal("__lntRenderCheck", 0, nullptr);
+    bool Needed = JS_IsUndefined(Changed) || JS_ToBool(Context, Changed) != 0;
+
+    JS_FreeValue(Context, Changed);
+    if (!First && !Needed)
+    {
+        Dirty = false;
+        LastRender = GetTickCount64();
+        return;
+    }
     JSValue Value = CallGlobal("__lntSerialize", 0, nullptr);
     std::string Text = JS_IsString(Value) ? ToString(Context, Value) : std::string();
 

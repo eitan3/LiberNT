@@ -1,19 +1,19 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
 TEST events oks=140 fails=0
-TEST dm_0_q oks=2780 fails=76
-TEST dm_5_5 oks=2780 fails=76
-TEST dm_5_6 oks=2780 fails=76
-TEST dm_7_7 oks=2780 fails=76
-TEST dm_8_8 oks=3986 fails=105
-TEST dm_9_9 oks=5699 fails=549
-TEST dm_10_10_abc oks=5866 fails=598
-TEST dm_11_11 oks=6136 fails=621
-TEST dm_11_edge_123 oks=6136 fails=621
+TEST dm_0_q oks=2782 fails=76
+TEST dm_5_5 oks=2782 fails=76
+TEST dm_5_6 oks=2782 fails=76
+TEST dm_7_7 oks=2782 fails=76
+TEST dm_8_8 oks=3988 fails=105
+TEST dm_9_9 oks=5701 fails=549
+TEST dm_10_10_abc oks=5868 fails=598
+TEST dm_11_11 oks=6138 fails=621
+TEST dm_11_edge_123 oks=6138 fails=621
 TEST es5_11 oks=1160 fails=59
-TEST render_5 oks=0 fails=1
-TEST render_9 oks=0 fails=1
-TEST render_11 oks=0 fails=1
+TEST render_5 oks=12 fails=0
+TEST render_9 oks=12 fails=0
+TEST render_11 oks=12 fails=0
 TEST async_9 oks=0 fails=1
 TEST pin_forin_proxy oks=4 fails=0
 FAIL dm_0_q	/index.html?0:builtin_obj: window instance of Object
@@ -2873,7 +2873,4 @@ FAIL es5_11	/index.html:prototypes: desc.enumerable = true expected false
 FAIL es5_11	/index.html:prototypes: Got exception Maximum call stack size exceeded
 FAIL es5_11	/index.html:prototypes_delete: Could not get scrollLeft descriptor
 FAIL es5_11	/index.html:prototypes_delete: Got exception invalid 'in' operand
-FAIL render_5	/index.html: __lntRenderCheck is undefined
-FAIL render_9	/index.html: __lntRenderCheck is undefined
-FAIL render_11	/index.html: __lntRenderCheck is undefined
 FAIL async_9	run_tests did not finish; pending streams detached_script,attached_script1,attached_script2
