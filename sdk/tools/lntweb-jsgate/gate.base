@@ -1,11 +1,11 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
 TEST events oks=140 fails=0
-TEST dm_0_q oks=2818 fails=47
-TEST dm_5_5 oks=2818 fails=47
-TEST dm_5_6 oks=2818 fails=47
-TEST dm_7_7 oks=2818 fails=47
-TEST dm_8_8 oks=4169 fails=47
+TEST dm_0_q oks=2820 fails=45
+TEST dm_5_5 oks=2820 fails=45
+TEST dm_5_6 oks=2820 fails=45
+TEST dm_7_7 oks=2820 fails=45
+TEST dm_8_8 oks=4171 fails=45
 TEST dm_9_9 oks=6180 fails=139
 TEST dm_10_10_abc oks=6396 fails=140
 TEST dm_11_11 oks=6647 fails=174
@@ -41,8 +41,6 @@ FAIL dm_0_q	/index.html?0:builtin_obj: [Array.toString(body)] e = 0
 FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with elem without length] e = -2146823286
 FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with Object with length] e = -2146823286
-FAIL dm_0_q	/index.html?0:stylesheet_props: addImport not found in style sheet.
-FAIL dm_0_q	/index.html?0:stylesheet_props: removeImport not found in style sheet.
 FAIL dm_0_q	/index.html?0:xhr open: expected exception
 FAIL dm_0_q	/index.html?0:JS objs: JSON found in [object Window]
 FAIL dm_0_q	/index.html?0:function caller: caller not prop of arguments
@@ -88,8 +86,6 @@ FAIL dm_5_5	/index.html?5:builtin_obj: [Array.toString(body)] e = 0
 FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with elem without length] e = -2146823286
 FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with Object with length] e = -2146823286
-FAIL dm_5_5	/index.html?5:stylesheet_props: addImport not found in style sheet.
-FAIL dm_5_5	/index.html?5:stylesheet_props: removeImport not found in style sheet.
 FAIL dm_5_5	/index.html?5:xhr open: expected exception
 FAIL dm_5_5	/index.html?5:JS objs: JSON found in [object Window]
 FAIL dm_5_5	/index.html?5:function caller: caller not prop of arguments
@@ -135,8 +131,6 @@ FAIL dm_5_6	/index.html?5:builtin_obj: [Array.toString(body)] e = 0
 FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with elem without length] e = -2146823286
 FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with Object with length] e = -2146823286
-FAIL dm_5_6	/index.html?5:stylesheet_props: addImport not found in style sheet.
-FAIL dm_5_6	/index.html?5:stylesheet_props: removeImport not found in style sheet.
 FAIL dm_5_6	/index.html?5:xhr open: expected exception
 FAIL dm_5_6	/index.html?5:JS objs: JSON found in [object Window]
 FAIL dm_5_6	/index.html?5:function caller: caller not prop of arguments
@@ -182,8 +176,6 @@ FAIL dm_7_7	/index.html?7:builtin_obj: [Array.toString(body)] e = 0
 FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with elem without length] e = -2146823286
 FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with Object with length] e = -2146823286
-FAIL dm_7_7	/index.html?7:stylesheet_props: addImport not found in style sheet.
-FAIL dm_7_7	/index.html?7:stylesheet_props: removeImport not found in style sheet.
 FAIL dm_7_7	/index.html?7:xhr open: expected exception
 FAIL dm_7_7	/index.html?7:JS objs: JSON found in [object Window]
 FAIL dm_7_7	/index.html?7:function caller: caller not prop of arguments
@@ -230,8 +222,6 @@ FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with elem without length]
 FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with Object without length] e = -2146823286
 FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with Object with length] e = -2146823286
 FAIL dm_8_8	/index.html?8:elem_props: querySelectorAll not found in element.
-FAIL dm_8_8	/index.html?8:stylesheet_props: addImport not found in style sheet.
-FAIL dm_8_8	/index.html?8:stylesheet_props: removeImport not found in style sheet.
 FAIL dm_8_8	/index.html?8:xhr open: expected exception
 FAIL dm_8_8	/index.html?8:function caller: caller not prop of arguments
 FAIL dm_8_8	/index.html?8:function caller: Got exception cannot read property 'caller' of undefined

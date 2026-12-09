@@ -9316,27 +9316,43 @@
                 if (f && !(name in sheet))
                     Object.defineProperty(sheet, name, { configurable: true, get() { return f.call(this, 1, []); }, set(v) { f.call(this, 2, [v]); } });
             }
-            if (compat["IHTMLStyleSheet.removeRule"] && !("removeRule" in sheet))
-                Object.defineProperty(sheet, "removeRule", { configurable: true, writable: true,
-                    value: function (...args) { return compat["IHTMLStyleSheet.removeRule"].call(this, 0, args); } });
+            for (const name of ["removeRule", "addImport", "removeImport"])
+                if (compat["IHTMLStyleSheet." + name] && !(name in sheet))
+                    Object.defineProperty(sheet, name, { configurable: true, writable: true,
+                        value: function (...args) { return compat["IHTMLStyleSheet." + name].call(this, 0, args); } });
             sheetOwners.set(sheet, el);
             sheetObjects.set(el, sheet);
         }
         return sheetObjects.get(el);
     };
     const sheetOwner = sheet => sheetOwners.get(sheet);
-    const sheetRules = sheet => {
+    const importPattern = /@import\s+(?:url\(\s*(["']?)([^"')]*)\1\s*\)|(["'])([^"']*)\3)[^;{}]*;/g;
+    const sheetText = sheet => {
         const owner = sheetOwner(sheet);
-        const text = owner && owner.localName === "style" ? String(owner.textContent || "").replace(/\/\*[^]*?\*\//g, "") : "";
+        return owner && owner.localName === "style" ? String(owner.textContent || "").replace(/\/\*[^]*?\*\//g, "") : "";
+    };
+    const sheetImports = sheet => [...sheetText(sheet).matchAll(importPattern)].map(m => m[2] ?? m[4]);
+    const importText = url => "@import url(\"" + url + "\");";
+    const writeSheet = (sheet, imports, rules) => {
+        const owner = sheetOwner(sheet);
+        if (owner && owner.localName === "style")
+            owner.textContent = imports.map(importText).concat(rules.map(ruleText)).join("\n");
+    };
+    const importSheets = new WeakMap();
+    const importSheet = (parent, url) => {
+        const sheet = tagged({}, "IHTMLStyleSheet,IHTMLStyleSheet2,IHTMLStyleSheet4");
+        importSheets.set(sheet, { parent, url });
+        for (const name of ["href", "parentStyleSheet", "imports"])
+            Object.defineProperty(sheet, name, { configurable: true, get() { return compat["IHTMLStyleSheet." + name].call(this, 1, []); } });
+        return sheet;
+    };
+    const sheetRules = sheet => {
+        const text = sheetText(sheet).replace(importPattern, "");
         return [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ selector: m[1].trim(), body: m[2].trim() }))
                                                           .filter(r => r.selector);
     };
     const ruleText = r => r.selector + " { " + r.body + (r.body && !r.body.endsWith(";") ? "; }" : " }");
-    const setSheetRules = (sheet, rules) => {
-        const owner = sheetOwner(sheet);
-        if (owner && owner.localName === "style")
-            owner.textContent = rules.map(ruleText).join("\n");
-    };
+    const setSheetRules = (sheet, rules) => writeSheet(sheet, sheetImports(sheet), rules);
     const ruleObjects = new WeakMap();
     const sheetRule = (sheet, index) => {
         const rule = tagged({}, "IHTMLStyleSheetRule");
@@ -9375,7 +9391,7 @@
         "IHTMLStyleSheetsCollection._newEnum": value(function () { return tagged([...this], "#enum"); }),
         "IHTMLStyleElement.styleSheet": value(function () { return sheetOf(this); }),
         "IHTMLStyleElement2.sheet": value(function () { return sheetOf(this); }),
-        "IHTMLStyleSheet.href": value(function () { const o = sheetOwner(this); return o && o.localName === "link" ? o.getAttribute("href") : null; },
+        "IHTMLStyleSheet.href": value(function () { const i = importSheets.get(this); if (i) return i.url; const o = sheetOwner(this); return o && o.localName === "link" ? o.getAttribute("href") : null; },
                                      function (v) { const o = sheetOwner(this); if (o && o.localName === "link") o.setAttribute("href", String(v ?? "")); }),
         "IHTMLStyleSheet.title": value(function () { const o = sheetOwner(this); return o ? o.getAttribute("title") ?? "" : ""; },
                                       function (v) { const o = sheetOwner(this); if (o) o.setAttribute("title", String(v ?? "")); }),
@@ -9387,8 +9403,25 @@
                                          function (v) { const o = sheetOwner(this); if (o) v ? o.setAttribute("disabled", "") : o.removeAttribute("disabled"); }),
         "IHTMLStyleSheet.readOnly": value(function () { const o = sheetOwner(this); return !!o && o.localName === "link"; }),
         "IHTMLStyleSheet.owningElement": value(function () { return sheetOwner(this) || null; }),
-        "IHTMLStyleSheet.parentStyleSheet": value(() => null),
-        "IHTMLStyleSheet.imports": value(() => tagged([], "IHTMLStyleSheetsCollection,IHTMLStyleSheetsCollection2")),
+        "IHTMLStyleSheet.parentStyleSheet": value(function () { const i = importSheets.get(this); return i ? i.parent : null; }),
+        "IHTMLStyleSheet.imports": value(function () {
+            return tagged(sheetImports(this).map(url => importSheet(this, url)), "IHTMLStyleSheetsCollection,IHTMLStyleSheetsCollection2");
+        }),
+        "IHTMLStyleSheet.addImport": method(function (url, index = -1) {
+            const imports = sheetImports(this), rules = sheetRules(this);
+            const at = +index < 0 || +index > imports.length ? imports.length : Math.trunc(+index);
+            imports.splice(at, 0, String(url ?? ""));
+            writeSheet(this, imports, rules);
+            return at;
+        }),
+        "IHTMLStyleSheet.removeImport": method(function (index) {
+            const imports = sheetImports(this), rules = sheetRules(this);
+            const at = Math.trunc(+index);
+            if (!(at >= 0 && at < imports.length))
+                failWith(0x80070057);
+            imports.splice(at, 1);
+            writeSheet(this, imports, rules);
+        }),
         "IHTMLStyleSheet.rules": value(function () { return rulesCollection(this); }),
         "IHTMLStyleSheet.cssText": value(function () {
             const rules = sheetRules(this);
