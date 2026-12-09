@@ -69,6 +69,7 @@ GuidText(REFGUID Guid)
 #define WM_LNTWEB_SCROLLTO (WM_APP + 0x112)
 #define WM_LNTWEB_PROGRESS (WM_APP + 0x113)
 #define WM_LNTWEB_DOWNLOADING (WM_APP + 0x114)
+#define WM_LNTWEB_DESIGNMODE (WM_APP + 0x115)
 #define LNTWEB_UPDATE_TIMER 0x1000
 #define LNTWEB_UPDATE_UI 0x1
 #define LNTWEB_UPDATE_TITLE 0x2
@@ -1213,6 +1214,19 @@ public:
 
     STDMETHODIMP QueryStatus(const GUID *Group, ULONG Count, OLECMD *Commands, OLECMDTEXT *Text) override;
     STDMETHODIMP Exec(const GUID *Group, DWORD Id, DWORD Option, VARIANT *In, VARIANT *Out) override;
+
+private:
+    DWORD MshtmlFlags(ULONG Id);
+    HRESULT EditCommand(ULONG Id, VARIANT *In, VARIANT *Out);
+};
+
+class WindowForBindingUI : public TearOff<IWindowForBindingUI>
+{
+public:
+    using TearOff::TearOff;
+
+    STDMETHODIMP QueryInterface(REFIID Iid, void **Object) override;
+    STDMETHODIMP GetWindow(REFGUID Reason, HWND *Window) override;
 };
 
 class ServiceProvider : public TearOff<IServiceProvider>
@@ -1621,6 +1635,9 @@ public:
     HRESULT LoadMoniker(IMoniker *Moniker, LPBC Bind);
     void TakeClientSite(IBindCtx *Bind);
     void SetMhtml() { m_Mhtml = true; }
+    HRESULT SetupEditMode();
+    HRESULT EnterDesignMode();
+    STDMETHODIMP put_designMode(BSTR Value) override;
     STDMETHODIMP Save(IMoniker *Moniker, LPBC Context, BOOL Remember) override;
     STDMETHODIMP SaveCompleted(IMoniker *Moniker, LPBC) override;
     STDMETHODIMP GetCurMoniker(IMoniker **Moniker) override;
@@ -1687,6 +1704,7 @@ private:
     friend class OleControl;
     friend class CommandTarget;
     friend class ServiceProvider;
+    friend class WindowForBindingUI;
     friend class CustomDoc;
     friend class PersistFile;
     friend class PersistHistory;
@@ -1776,6 +1794,7 @@ private:
     OleControl m_OleControl{ this };
     CommandTarget m_CommandTarget{ this };
     ServiceProvider m_ServiceProvider{ this };
+    WindowForBindingUI m_BindingUI{ this };
     CustomDoc m_CustomDoc{ this };
     ObjectSafety m_ObjectSafety{ this };
     OleContainer m_OleContainer{ this };
@@ -1798,6 +1817,8 @@ private:
     IOleAdviseHolder *m_AdviseHolder = nullptr;
     SIZEL m_Extent = { 1, 1 };
     HWND m_Parking = nullptr;
+    bool m_ProgressQueued = false;
+    bool m_DownloadQueued = false;
     HWND m_View = nullptr;
     IOleClientSite *m_Site = nullptr;
     IDocHostUIHandler *m_UIHandler = nullptr;
@@ -1814,6 +1835,7 @@ private:
     bool m_Started = false;
     bool m_Written = false;
     bool m_EmptyLoad = false;
+    bool m_StreamLoad = false;
     bool m_Mhtml = false;
     IMoniker *m_Moniker = nullptr;
     bool m_ContainerLocked = false;
@@ -3435,13 +3457,25 @@ Document::ParkingProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
     if (Message == WM_LNTWEB_PROGRESS)
     {
         if (Self)
+        {
+            Self->m_ProgressQueued = false;
             Self->ProgressTask();
+        }
         return 0;
     }
     if (Message == WM_LNTWEB_DOWNLOADING)
     {
         if (Self)
+        {
+            Self->m_DownloadQueued = false;
             Self->DownloadingTask();
+        }
+        return 0;
+    }
+    if (Message == WM_LNTWEB_DESIGNMODE)
+    {
+        if (Self && Self->m_UserMode != UserMode::Edit)
+            Self->EnterDesignMode();
         return 0;
     }
     return DefWindowProcW(Hwnd, Message, WParam, LParam);
@@ -3560,6 +3594,9 @@ Document::PrepareForBinding(IMoniker *Moniker, const std::string &Url)
         if (SUCCEEDED(GetAmbient(m_Site, DISPID_AMBIENT_OFFLINEIFNOTCONNECTED, &Value)))
             VariantClear(&Value);
     }
+    /* htmldoc test_editing_mode: a UI update armed before a new load is not delivered once it starts */
+    m_Update &= ~LNTWEB_UPDATE_UI;
+    m_StreamLoad = false;
     UpdateDoc(m_Moniker ? LNTWEB_UPDATE_TITLE | LNTWEB_UPDATE_UI : LNTWEB_UPDATE_TITLE);
     SetMoniker(Moniker);
     m_Url = Url;
@@ -3578,11 +3615,12 @@ Document::PrepareForBinding(IMoniker *Moniker, const std::string &Url)
 void
 Document::QueueDownload(const std::wstring &Url, bool SetDownload)
 {
-    if (m_Frame)
-        PostMessageW(m_Parking, WM_LNTWEB_PROGRESS, 0, 0);
+    if (m_Frame && !m_ProgressQueued)
+        m_ProgressQueued = PostMessageW(m_Parking, WM_LNTWEB_PROGRESS, 0, 0) != FALSE;
     m_DownloadingUrl = Url;
     m_SetDownload = SetDownload;
-    PostMessageW(m_Parking, WM_LNTWEB_DOWNLOADING, 0, 0);
+    if (!m_DownloadQueued)
+        m_DownloadQueued = PostMessageW(m_Parking, WM_LNTWEB_DOWNLOADING, 0, 0) != FALSE;
 }
 
 void
@@ -3623,6 +3661,20 @@ Document::DownloadingTask()
     }
     if (m_SetDownload)
         SetDownloadState(1);
+    if (m_Mhtml)
+    {
+        IOleCommandTarget *Target = ClientCommandTarget();
+
+        if (Target)
+        {
+            VARIANT Value;
+
+            V_VT(&Value) = VT_I4;
+            V_I4(&Value) = 0;
+            Target->Exec(&CGID_ShellDocView, 37, 0, &Value, nullptr);
+            Target->Release();
+        }
+    }
     if (m_Site)
     {
         m_ViewObject.ViewChanged();
@@ -3708,6 +3760,8 @@ Document::ParseComplete()
     IOleCommandTarget *Target = ClientCommandTarget();
     VARIANT Result;
 
+    if (m_UserMode == UserMode::Edit)
+        UpdateDoc(LNTWEB_UPDATE_UI);
     if (Target)
     {
         VariantInit(&Result);
@@ -3723,7 +3777,7 @@ Document::ParseComplete()
             VariantClear(&Result);
         Target->Release();
     }
-    if (m_DocObjectService && m_UserMode != UserMode::Edit && (m_WebBrowser || m_DownloadState))
+    if (m_DocObjectService && m_UserMode != UserMode::Edit && !m_Mhtml && (m_WebBrowser || m_DownloadState))
     {
         IHTMLWindow2 *Window = nullptr;
 
@@ -4789,6 +4843,7 @@ Document::Start()
         return;
     m_Pending = false;
     m_Info.InPlaceActive = m_InPlaceActive;
+    m_Info.DesignMode = m_UserMode == UserMode::Edit;
     if (!LoadView(m_View, m_Html, m_Url, true, m_Info))
     {
         SetState(READYSTATE_INTERACTIVE);
@@ -4885,6 +4940,7 @@ Document::Load(LPSTREAM Stream)
     m_Info.MimeName = MimeDisplayName(L"text/html");
     PrepareForBinding(Blank, "about:blank");
     Blank->Release();
+    m_StreamLoad = true;
     QueryPendingUrl();
     SetState(READYSTATE_LOADING);
     LockContainer(true);
@@ -5696,6 +5752,139 @@ Document::StateChanged(const std::string &State)
         SetState(READYSTATE_INTERACTIVE);
     else if (State == "complete")
         SetState(READYSTATE_COMPLETE);
+    else if (State == "designmode")
+        PostMessageW(m_Parking, WM_LNTWEB_DESIGNMODE, 0, 0);
+}
+
+HRESULT
+Document::SetupEditMode()
+{
+    IOleCommandTarget *Target;
+    IMoniker *Moniker = nullptr;
+    HRESULT hr;
+
+    if (m_UserMode == UserMode::Edit)
+        return S_OK;
+    m_UserMode = UserMode::Edit;
+    if (m_Moniker)
+    {
+        CLSID Clsid = IID_NULL;
+
+        /* TODO: save the edited document through the moniker class before it is reloaded */
+        m_Moniker->GetClassID(&Clsid);
+    }
+    if (m_Frame)
+        m_Frame->SetStatusText(nullptr);
+    m_State = READYSTATE_UNINITIALIZED;
+    Target = ClientCommandTarget();
+    if (Target)
+    {
+        VARIANT Value;
+
+        V_VT(&Value) = VT_I4;
+        V_I4(&Value) = 0;
+        Target->Exec(&CGID_ShellDocView, 37, 0, &Value, nullptr);
+        Target->Release();
+    }
+    if (m_UIHandler)
+    {
+        DOCHOSTUIINFO Info = {};
+
+        Info.cbSize = sizeof(Info);
+        if (SUCCEEDED(m_UIHandler->GetHostInfo(&Info)))
+        {
+            CoTaskMemFree(Info.pchHostCss);
+            CoTaskMemFree(Info.pchHostNS);
+        }
+    }
+    if (m_Moniker)
+    {
+        Moniker = m_Moniker;
+        Moniker->AddRef();
+    }
+    else if (FAILED(hr = CreateURLMoniker(nullptr, L"about:blank", &Moniker)))
+    {
+        return hr;
+    }
+    assert(Moniker);
+    m_NextNavigationType = 1;
+    hr = LoadMoniker(Moniker, nullptr);
+    Moniker->Release();
+    if (FAILED(hr))
+        return hr;
+    UpdateDoc(LNTWEB_UPDATE_UI);
+    if (m_UIActive)
+    {
+        RECT Borders;
+
+        if (m_UIWindow)
+            m_UIWindow->SetActiveObject(nullptr, nullptr);
+        if (m_UIHandler)
+        {
+            m_UIHandler->HideUI();
+            m_UIHandler->ShowUI(DOCHOSTUITYPE_AUTHOR, static_cast<IOleInPlaceActiveObject *>(this),
+                                static_cast<IOleCommandTarget *>(&m_CommandTarget), m_Frame, m_UIWindow);
+        }
+        if (m_UIWindow)
+            m_UIWindow->SetActiveObject(static_cast<IOleInPlaceActiveObject *>(this), L"HTML Document");
+        SetRectEmpty(&Borders);
+        if (m_Frame)
+            m_Frame->SetBorderSpace(&Borders);
+    }
+    return S_OK;
+}
+
+HRESULT
+Document::EnterDesignMode()
+{
+    HRESULT hr;
+
+    AddRef();
+    if (m_UserMode != UserMode::Edit)
+    {
+        NotifyChanged(1005);
+        if (m_DocObjectService)
+        {
+            IHTMLElement *Active = nullptr;
+
+            if (SUCCEEDED(static_cast<IHTMLDocument2 *>(this)->get_activeElement(&Active)))
+            {
+                m_DocObjectService->ActiveElementChanged(Active);
+                if (Active)
+                    Active->Release();
+            }
+        }
+    }
+    if (m_StreamLoad)
+    {
+        /* FIXME: a document loaded from a stream switches in place; whether Windows reloads it is unverified */
+        m_UserMode = UserMode::Edit;
+        UpdateDoc(LNTWEB_UPDATE_UI);
+        hr = S_OK;
+    }
+    else
+    {
+        hr = SetupEditMode();
+    }
+    if (SUCCEEDED(hr))
+        NotifyChanged(DISPID_IHTMLDOCUMENT2_DESIGNMODE);
+    Release();
+    return hr;
+}
+
+STDMETHODIMP
+Document::put_designMode(BSTR Value)
+{
+    HRESULT hr;
+
+    if (!Value || _wcsicmp(Value, L"on"))
+        return BridgeImplIHTMLDocument2::put_designMode(Value);
+    if (!m_StreamLoad)
+        return EnterDesignMode();
+    hr = BridgeImplIHTMLDocument2::put_designMode(Value);
+    if (FAILED(hr))
+        return hr;
+    return EnterDesignMode();
 }
 
 STDMETHODIMP
@@ -6912,31 +7101,102 @@ static const DWORD CommandFlags[] = {
 
 C_ASSERT(ARRAYSIZE(CommandFlags) == OLECMDID_GETPRINTTEMPLATE + 1);
 
-static DWORD
-MshtmlCommandFlags(ULONG Id)
+struct EditCommandInfo
 {
-    switch (Id)
+    ULONG Id;
+    PCWSTR Name;
+    bool Latches;
+};
+
+static const EditCommandInfo EditCommands[] = {
+    { IDM_SELECTALL, L"selectall", false },
+    { IDM_DELETE, L"delete", false },
+    { IDM_FONTNAME, L"fontname", false },
+    { IDM_FONTSIZE, L"fontsize", false },
+    { IDM_BOLD, L"bold", true },
+    { IDM_FORECOLOR, L"forecolor", false },
+    { IDM_ITALIC, L"italic", true },
+    { IDM_JUSTIFYCENTER, L"justifycenter", true },
+    { IDM_JUSTIFYLEFT, L"justifyleft", true },
+    { IDM_JUSTIFYRIGHT, L"justifyright", true },
+    { IDM_UNDERLINE, L"underline", true },
+    { IDM_HORIZONTALLINE, L"inserthorizontalrule", false },
+    { IDM_ORDERLIST, L"insertorderedlist", true },
+    { IDM_UNORDERLIST, L"insertunorderedlist", true },
+    { IDM_INDENT, L"indent", false },
+    { IDM_OUTDENT, L"outdent", false },
+};
+
+static const EditCommandInfo *
+FindEditCommand(ULONG Id)
+{
+    for (const auto &Command : EditCommands)
     {
-        case IDM_SELECTALL:
-            return OLECMDF_SUPPORTED | OLECMDF_ENABLED;
-        case IDM_DELETE:
-        case IDM_FONTNAME:
-        case IDM_FONTSIZE:
-        case IDM_BOLD:
-        case IDM_FORECOLOR:
-        case IDM_ITALIC:
-        case IDM_JUSTIFYCENTER:
-        case IDM_JUSTIFYLEFT:
-        case IDM_JUSTIFYRIGHT:
-        case IDM_UNDERLINE:
-        case IDM_HORIZONTALLINE:
-        case IDM_ORDERLIST:
-        case IDM_UNORDERLIST:
-        case IDM_INDENT:
-        case IDM_OUTDENT:
-            return OLECMDF_SUPPORTED;
+        if (Command.Id == Id)
+            return &Command;
     }
-    return 0;
+    return nullptr;
+}
+
+DWORD
+CommandTarget::MshtmlFlags(ULONG Id)
+{
+    const EditCommandInfo *Command = FindEditCommand(Id);
+    VARIANT_BOOL State = VARIANT_FALSE;
+    BSTR Name;
+
+    if (!Command)
+        return 0;
+    if (Id == IDM_SELECTALL)
+        return OLECMDF_SUPPORTED | OLECMDF_ENABLED;
+    if (m_Owner->m_UserMode != Document::UserMode::Edit || m_Owner->m_State < READYSTATE_INTERACTIVE)
+        return OLECMDF_SUPPORTED;
+    if (!Command->Latches)
+        return OLECMDF_SUPPORTED | OLECMDF_ENABLED;
+    Name = SysAllocString(Command->Name);
+    if (Name && FAILED(static_cast<IHTMLDocument2 *>(m_Owner)->queryCommandState(Name, &State)))
+        State = VARIANT_FALSE;
+    SysFreeString(Name);
+    return OLECMDF_SUPPORTED | OLECMDF_ENABLED | (State ? OLECMDF_LATCHED : 0);
+}
+
+HRESULT
+CommandTarget::EditCommand(ULONG Id, VARIANT *In, VARIANT *Out)
+{
+    const EditCommandInfo *Command = FindEditCommand(Id);
+    IHTMLDocument2 *Html = static_cast<IHTMLDocument2 *>(m_Owner);
+    VARIANT_BOOL Done = VARIANT_FALSE;
+    VARIANT Value;
+    BSTR Name;
+    HRESULT hr = S_OK;
+
+    assert(Command);
+    Name = SysAllocString(Command->Name);
+    if (!Name)
+        return E_OUTOFMEMORY;
+    VariantInit(&Value);
+    if (In && V_VT(In) != VT_EMPTY)
+        hr = VariantChangeType(&Value, In, 0, VT_BSTR);
+    if (SUCCEEDED(hr) && (V_VT(&Value) != VT_EMPTY || (Id != IDM_FONTNAME && Id != IDM_FONTSIZE && Id != IDM_FORECOLOR)))
+    {
+        hr = Html->execCommand(Name, VARIANT_FALSE, Value, &Done);
+        if (SUCCEEDED(hr))
+            m_Owner->UpdateDoc(LNTWEB_UPDATE_UI);
+    }
+    VariantClear(&Value);
+    if (SUCCEEDED(hr) && Out && (Id == IDM_FONTNAME || Id == IDM_FONTSIZE))
+    {
+        hr = Html->queryCommandValue(Name, &Value);
+        if (SUCCEEDED(hr))
+        {
+            VariantClear(Out);
+            hr = VariantChangeType(Out, &Value, 0, Id == IDM_FONTNAME ? VT_BSTR : VT_I4);
+            VariantClear(&Value);
+        }
+    }
+    /* TODO: IDM_FORECOLOR does not report the current color through the output argument */
+    SysFreeString(Name);
+    return hr;
 }
 
 STDMETHODIMP
@@ -6976,7 +7236,7 @@ CommandTarget::QueryStatus(const GUID *Group, ULONG Count, OLECMD *Commands, OLE
     {
         for (ULONG i = 0; i < Count; i++)
         {
-            Commands[i].cmdf = MshtmlCommandFlags(Commands[i].cmdID);
+            Commands[i].cmdf = MshtmlFlags(Commands[i].cmdID);
             if (!Commands[i].cmdf)
                 Trace("CGID_MSHTML command " + std::to_string(Commands[i].cmdID) + " not supported");
         }
@@ -6987,7 +7247,7 @@ CommandTarget::QueryStatus(const GUID *Group, ULONG Count, OLECMD *Commands, OLE
 }
 
 STDMETHODIMP
-CommandTarget::Exec(const GUID *Group, DWORD Id, DWORD Option, VARIANT *, VARIANT *Out)
+CommandTarget::Exec(const GUID *Group, DWORD Id, DWORD Option, VARIANT *In, VARIANT *Out)
 {
     if (!Group)
     {
@@ -7028,6 +7288,10 @@ CommandTarget::Exec(const GUID *Group, DWORD Id, DWORD Option, VARIANT *, VARIAN
         Trace("E_NOTIMPL IOleCommandTarget::Exec command " + std::to_string(Id));
         return E_NOTIMPL;
     }
+    if (IsEqualGUID(*Group, CGID_MSHTML) && Id == IDM_EDITMODE)
+        return m_Owner->SetupEditMode();
+    if (IsEqualGUID(*Group, CGID_MSHTML) && FindEditCommand(Id))
+        return EditCommand(Id, In, Out);
     if (IsEqualGUID(*Group, CGID_MSHTML) || IsEqualGUID(*Group, CGID_Explorer) || IsEqualGUID(*Group, CGID_ShellDocView))
     {
         Trace("Exec of " + GuidText(*Group) + " command " + std::to_string(Id) + " not supported");
@@ -7035,6 +7299,30 @@ CommandTarget::Exec(const GUID *Group, DWORD Id, DWORD Option, VARIANT *, VARIAN
     }
     Trace("Exec for unknown command group " + GuidText(*Group));
     return OLECMDERR_E_UNKNOWNGROUP;
+}
+
+STDMETHODIMP
+WindowForBindingUI::QueryInterface(REFIID Iid, void **Object)
+{
+    if (!Object)
+        return E_POINTER;
+    if (!IsEqualIID(Iid, IID_IUnknown) && !IsEqualIID(Iid, IID_IWindowForBindingUI))
+    {
+        *Object = nullptr;
+        return E_NOINTERFACE;
+    }
+    *Object = static_cast<IWindowForBindingUI *>(this);
+    AddRef();
+    return S_OK;
+}
+
+STDMETHODIMP
+WindowForBindingUI::GetWindow(REFGUID, HWND *Window)
+{
+    if (!Window)
+        return E_INVALIDARG;
+    *Window = m_Owner->m_WindowCreated ? m_Owner->m_View : m_Owner->m_Parking;
+    return S_OK;
 }
 
 STDMETHODIMP
@@ -7048,6 +7336,8 @@ ServiceProvider::QueryService(REFGUID Service, REFIID Iid, void **Object)
     *Object = nullptr;
     if (IsEqualGUID(Service, SID_SContainerDispatch))
         return static_cast<IHTMLDocument2 *>(m_Owner)->QueryInterface(Iid, Object);
+    if (IsEqualGUID(Service, IID_IWindowForBindingUI))
+        return m_Owner->m_BindingUI.QueryInterface(Iid, Object);
     if (m_Owner->m_Site && SUCCEEDED(m_Owner->m_Site->QueryInterface(IID_IServiceProvider, (void **)&Host)) && Host)
     {
         hr = Host->QueryService(Service, Iid, Object);

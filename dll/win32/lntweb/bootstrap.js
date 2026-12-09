@@ -1245,8 +1245,9 @@
     const docStates = new WeakMap();
     const docState = d => {
         if (!docStates.has(d))
-            docStates.set(d, { designMode: "Inherit", expando: true, charset: "utf-8", defaultCharset: "windows-1252", domain: null,
-                               enableDownload: true, baseUrl: "", inheritStyleSheets: true, selection: null, selectionObject: null });
+            docStates.set(d, { designMode: loadInfo.designMode && d === doc() ? "On" : "Inherit", expando: true, charset: "utf-8",
+                               defaultCharset: "windows-1252", domain: null, enableDownload: true, baseUrl: "",
+                               inheritStyleSheets: true, selection: null, selectionObject: null, typing: {} });
         return docStates.get(d);
     };
     g.__lntExpando = () => !g.document || docState(g.document).expando;
@@ -1481,8 +1482,23 @@
         if (state.selection) {
             s.end = Math.min(s.end, s.root.childNodes.length);
             s.start = Math.min(s.start, s.end);
+        } else if (editing(d) && d.body) {
+            state.selection = { root: d.body, start: 0, end: 0 };
         }
         return state.selection;
+    };
+    const collapsed = s => !!s && s.start === s.end;
+    const caretBlock = (s, create) => {
+        if (s.root.nodeType === 1 && s.root !== doc().body && s.root.matches(BLOCKS))
+            return s.root;
+        const block = within(s.root.childNodes[s.start] || s.root, BLOCKS);
+        if (block || !create)
+            return block;
+        const paragraph = doc().createElement("p");
+        s.root.insertBefore(paragraph, s.root.childNodes[s.start] || null);
+        s.root = paragraph;
+        s.start = s.end = 0;
+        return paragraph;
     };
     const selectedNodes = s => s ? [...s.root.childNodes].slice(s.start, s.end) : [];
     const selectedTexts = s => {
@@ -1677,7 +1693,7 @@
         if (INLINE[key])
             return inlineState(s, INLINE[key][1]).all;
         if (key in JUSTIFY) {
-            const blocks = selectedTexts(s).map(text => within(text, BLOCKS));
+            const blocks = collapsed(s) ? [caretBlock(s, false)] : selectedTexts(s).map(text => within(text, BLOCKS));
             return !!JUSTIFY[key] && blocks.length > 0 &&
                    blocks.every(block => block && String(block.getAttribute("align") || "").toLowerCase() === JUSTIFY[key]);
         }
@@ -1688,7 +1704,9 @@
         return false;
     };
     const commandValue = (d, name) => {
-        const key = commandKey(name), s = currentSelection(d);
+        const key = commandKey(name), s = currentSelection(d), typed = docState(d).typing[FONT[key]];
+        if (FONT[key] && collapsed(s) && typed !== undefined)
+            return FONT[key] === "size" ? parseInt(typed, 10) || 0 : typed;
         if (FONT[key])
             return fontValue(s, FONT[key]);
         if (key === "backcolor") {
@@ -1703,10 +1721,12 @@
             if (!d.body)
                 return false;
             state.selection = { root: d.body, start: 0, end: d.body.childNodes.length };
+            state.typing = {};
             return true;
         }
         if (key === "unselect") {
             state.selection = null;
+            state.typing = {};
             return true;
         }
         const s = currentSelection(d);
@@ -1720,6 +1740,18 @@
             v = N.clipboard();
             if (typeof v !== "string")
                 return false;
+        }
+        if (collapsed(s) && FONT[key]) {
+            state.typing[FONT[key]] = String(v);
+            return true;
+        }
+        if (collapsed(s) && key in JUSTIFY) {
+            const block = caretBlock(s, true);
+            if (JUSTIFY[key])
+                block.setAttribute("align", JUSTIFY[key]);
+            else
+                block.removeAttribute("align");
+            return true;
         }
         edit(s, () => runCommand(s, key, v));
         return true;
@@ -1888,6 +1920,8 @@
             const mode = { on: "On", off: "Off", inherit: "Inherit" }[String(v).toLowerCase()];
             if (!mode)
                 throw new Error("invalid designMode " + v);
+            if (mode === "On" && this === doc() && docState(this).designMode !== "On")
+                N.state("designmode");
             docState(this).designMode = mode;
         }),
         "IHTMLDocument2.selection": value(function () { return selectionObject(this); }),
