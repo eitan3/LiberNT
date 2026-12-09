@@ -1053,8 +1053,30 @@
 
         const E = window.Element && window.Element.prototype;
         if (E) {
-            if (!E.getBoundingClientRect) E.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 20, width: 100, height: 20 });
-            if (!E.getClientRects) E.getClientRects = function () { return [this.getBoundingClientRect()]; };
+            const hostProto = (o, name) => {
+                const ctor = g.document && documentMode(g.document) >= 9 && Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
+                if (typeof ctor === "function" && ctor.prototype && typeof ctor.prototype === "object")
+                    Object.setPrototypeOf(o, ctor.prototype);
+                return o;
+            };
+            const legacyRect = (el, r) => {
+                if (r && typeof r === "object" && documentMode(el.ownerDocument || g.document) < 9) {
+                    delete r.width;
+                    delete r.height;
+                }
+                return r;
+            };
+            if (!E.getBoundingClientRect) E.getBoundingClientRect = function () { return legacyRect(this, hostProto({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 20, width: 100, height: 20 }, "ClientRect")); };
+            else {
+                const rect = E.getBoundingClientRect;
+                E.getBoundingClientRect = ({ getBoundingClientRect() { return legacyRect(this, hostProto(rect.call(this), "ClientRect")); } }).getBoundingClientRect;
+            }
+            if (!E.getClientRects) E.getClientRects = function () {
+                const r = this.getBoundingClientRect();
+                if (documentMode(this.ownerDocument || g.document) >= 9)
+                    return hostProto([r], "ClientRectList");
+                return tagged({ 0: r, length: 1, item: i => +i === 0 ? r : null }, "IHTMLRectCollection");
+            };
             E.scrollIntoView = function (alignTop) { scrollToElement(this, alignTop); };
             let focused = null;
             E.focus = function () {
@@ -1082,7 +1104,7 @@
                 if (original) E[name] = function (selector) {
                     if (globalThis.__lntCheckSelector)
                         globalThis.__lntCheckSelector(this, String(selector));
-                    try { return original.call(this, String(selector)); }
+                    try { return name === "querySelectorAll" ? staticNodeList(original.call(this, String(selector))) : original.call(this, String(selector)); }
                     catch (e) { if (globalThis.__lntSelectorError) globalThis.__lntSelectorError(this, e); throw e; }
                 };
             }
@@ -1092,7 +1114,7 @@
             if (original) document[name] = function (selector) {
                 if (globalThis.__lntCheckSelector)
                     globalThis.__lntCheckSelector(this, String(selector));
-                try { return original.call(this, String(selector)); }
+                try { return name === "querySelectorAll" ? staticNodeList(original.call(this, String(selector))) : original.call(this, String(selector)); }
                 catch (e) { if (globalThis.__lntSelectorError) globalThis.__lntSelectorError(this, e); throw e; }
             };
         }
@@ -3708,7 +3730,7 @@
         liveIndexes.set(proxy, proxy);
         return proxy;
     };
-    const liveArray = list => Array.isArray(list) ? (snapshot => liveIndexed(list, () => snapshot))([...list]) : list;
+    const liveArray = list => Array.isArray(list) ? (snapshot => liveIndexed(list, () => snapshot))(Array.prototype.slice.call(list)) : list;
     const makeTextRanges = ({ tagged, failWith, select: onSelect = null }) => {
         const E_INVALIDARG = 0x80070057;
         const BLOCKS = new Set(["address", "article", "aside", "blockquote", "center", "dd", "dir", "div", "dl", "dt",
@@ -4786,6 +4808,11 @@
     const method = fn => function (kind, args) { return kind === 0 ? fn.apply(this, args) : missing(); };
     const constant = c => value(() => c, () => {});
     const typed = (vt, v) => ({ __lntVt: vt, v });
+    function staticNodeList(list) {
+        if (!list || typeof list !== "object")
+            return list;
+        return new Proxy(list, { deleteProperty: (t, k) => typeof k === "string" && /^(0|[1-9]\d*)$/.test(k) && +k < t.length ? false : Reflect.deleteProperty(t, k) });
+    }
     const defaultPorts = { "http:": "80", "https:": "443", "ftp:": "21" };
     const locationPort = u => u.hostname ? (u.port || defaultPorts[u.protocol] || null) : null;
     const locationPart = (name, get) => value(get, v => { g.location[name] = v; });

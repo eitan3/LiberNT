@@ -1,22 +1,21 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
 TEST events oks=140 fails=0
-TEST dm_0_q oks=2777 fails=79
-TEST dm_5_5 oks=2777 fails=79
-TEST dm_5_6 oks=2777 fails=79
-TEST dm_7_7 oks=2777 fails=79
-TEST dm_8_8 oks=3981 fails=110
-TEST dm_9_9 oks=5691 fails=557
-TEST dm_10_10_abc oks=5858 fails=606
-TEST dm_11_11 oks=6128 fails=629
-TEST dm_11_edge_123 oks=6128 fails=629
+TEST dm_0_q oks=2780 fails=76
+TEST dm_5_5 oks=2780 fails=76
+TEST dm_5_6 oks=2780 fails=76
+TEST dm_7_7 oks=2780 fails=76
+TEST dm_8_8 oks=3986 fails=105
+TEST dm_9_9 oks=5699 fails=549
+TEST dm_10_10_abc oks=5866 fails=598
+TEST dm_11_11 oks=6136 fails=621
+TEST dm_11_edge_123 oks=6136 fails=621
 TEST es5_11 oks=1160 fails=59
 TEST render_5 oks=0 fails=1
 TEST render_9 oks=0 fails=1
 TEST render_11 oks=0 fails=1
 TEST async_9 oks=0 fails=1
 TEST pin_forin_proxy oks=4 fails=0
-FAIL dm_0_q	/index.html?0:builtin_toString: clientRects Object.toString returned [object Array]
 FAIL dm_0_q	/index.html?0:builtin_obj: window instance of Object
 FAIL dm_0_q	/index.html?0:builtin_obj: document instance of Object
 FAIL dm_0_q	/index.html?0:builtin_obj: f.apply instance of Function
@@ -51,8 +50,6 @@ FAIL dm_0_q	/index.html?0:frame_props: contentDocument found in element.
 FAIL dm_0_q	/index.html?0:frame_props: contentDocument found in element.
 FAIL dm_0_q	/index.html?0:stylesheet_props: addImport not found in style sheet.
 FAIL dm_0_q	/index.html?0:stylesheet_props: removeImport not found in style sheet.
-FAIL dm_0_q	/index.html?0:rect_props: width found in rect object.
-FAIL dm_0_q	/index.html?0:rect_props: height found in rect object.
 FAIL dm_0_q	/index.html?0:xhr open: expected exception
 FAIL dm_0_q	/index.html?0:JS objs: JSON found in [object Window]
 FAIL dm_0_q	/index.html?0:function caller: caller not prop of arguments
@@ -95,7 +92,6 @@ FAIL dm_0_q	/index.html?0:databinding props: typeof option.dataFld = string
 FAIL dm_0_q	/index.html?0:databinding props: typeof option.dataFormatAs = string
 FAIL dm_0_q	/index.html?0:databinding props: typeof option.dataSrc = string
 FAIL dm_0_q	/index.html?0:databinding props: option.dataFld exception undefined
-FAIL dm_5_5	/index.html?5:builtin_toString: clientRects Object.toString returned [object Array]
 FAIL dm_5_5	/index.html?5:builtin_obj: window instance of Object
 FAIL dm_5_5	/index.html?5:builtin_obj: document instance of Object
 FAIL dm_5_5	/index.html?5:builtin_obj: f.apply instance of Function
@@ -130,8 +126,6 @@ FAIL dm_5_5	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_5	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_5	/index.html?5:stylesheet_props: addImport not found in style sheet.
 FAIL dm_5_5	/index.html?5:stylesheet_props: removeImport not found in style sheet.
-FAIL dm_5_5	/index.html?5:rect_props: width found in rect object.
-FAIL dm_5_5	/index.html?5:rect_props: height found in rect object.
 FAIL dm_5_5	/index.html?5:xhr open: expected exception
 FAIL dm_5_5	/index.html?5:JS objs: JSON found in [object Window]
 FAIL dm_5_5	/index.html?5:function caller: caller not prop of arguments
@@ -174,7 +168,6 @@ FAIL dm_5_5	/index.html?5:databinding props: typeof option.dataFld = string
 FAIL dm_5_5	/index.html?5:databinding props: typeof option.dataFormatAs = string
 FAIL dm_5_5	/index.html?5:databinding props: typeof option.dataSrc = string
 FAIL dm_5_5	/index.html?5:databinding props: option.dataFld exception undefined
-FAIL dm_5_6	/index.html?5:builtin_toString: clientRects Object.toString returned [object Array]
 FAIL dm_5_6	/index.html?5:builtin_obj: window instance of Object
 FAIL dm_5_6	/index.html?5:builtin_obj: document instance of Object
 FAIL dm_5_6	/index.html?5:builtin_obj: f.apply instance of Function
@@ -209,8 +202,6 @@ FAIL dm_5_6	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_6	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_6	/index.html?5:stylesheet_props: addImport not found in style sheet.
 FAIL dm_5_6	/index.html?5:stylesheet_props: removeImport not found in style sheet.
-FAIL dm_5_6	/index.html?5:rect_props: width found in rect object.
-FAIL dm_5_6	/index.html?5:rect_props: height found in rect object.
 FAIL dm_5_6	/index.html?5:xhr open: expected exception
 FAIL dm_5_6	/index.html?5:JS objs: JSON found in [object Window]
 FAIL dm_5_6	/index.html?5:function caller: caller not prop of arguments
@@ -253,7 +244,6 @@ FAIL dm_5_6	/index.html?5:databinding props: typeof option.dataFld = string
 FAIL dm_5_6	/index.html?5:databinding props: typeof option.dataFormatAs = string
 FAIL dm_5_6	/index.html?5:databinding props: typeof option.dataSrc = string
 FAIL dm_5_6	/index.html?5:databinding props: option.dataFld exception undefined
-FAIL dm_7_7	/index.html?7:builtin_toString: clientRects Object.toString returned [object Array]
 FAIL dm_7_7	/index.html?7:builtin_obj: window instance of Object
 FAIL dm_7_7	/index.html?7:builtin_obj: document instance of Object
 FAIL dm_7_7	/index.html?7:builtin_obj: f.apply instance of Function
@@ -288,8 +278,6 @@ FAIL dm_7_7	/index.html?7:frame_props: contentDocument found in element.
 FAIL dm_7_7	/index.html?7:frame_props: contentDocument found in element.
 FAIL dm_7_7	/index.html?7:stylesheet_props: addImport not found in style sheet.
 FAIL dm_7_7	/index.html?7:stylesheet_props: removeImport not found in style sheet.
-FAIL dm_7_7	/index.html?7:rect_props: width found in rect object.
-FAIL dm_7_7	/index.html?7:rect_props: height found in rect object.
 FAIL dm_7_7	/index.html?7:xhr open: expected exception
 FAIL dm_7_7	/index.html?7:JS objs: JSON found in [object Window]
 FAIL dm_7_7	/index.html?7:function caller: caller not prop of arguments
@@ -332,7 +320,6 @@ FAIL dm_7_7	/index.html?7:databinding props: typeof option.dataFld = string
 FAIL dm_7_7	/index.html?7:databinding props: typeof option.dataFormatAs = string
 FAIL dm_7_7	/index.html?7:databinding props: typeof option.dataSrc = string
 FAIL dm_7_7	/index.html?7:databinding props: option.dataFld exception undefined
-FAIL dm_8_8	/index.html?8:builtin_toString: clientRects Object.toString returned [object Array]
 FAIL dm_8_8	/index.html?8:builtin_obj: window instance of Object
 FAIL dm_8_8	/index.html?8:builtin_obj: document instance of Object
 FAIL dm_8_8	/index.html?8:builtin_obj: f.apply instance of Function
@@ -363,16 +350,12 @@ FAIL dm_8_8	/index.html?8:elem_props: querySelectorAll not found in element.
 FAIL dm_8_8	/index.html?8:attr_props: localName found in attribute.
 FAIL dm_8_8	/index.html?8:stylesheet_props: addImport not found in style sheet.
 FAIL dm_8_8	/index.html?8:stylesheet_props: removeImport not found in style sheet.
-FAIL dm_8_8	/index.html?8:rect_props: width found in rect object.
-FAIL dm_8_8	/index.html?8:rect_props: height found in rect object.
 FAIL dm_8_8	/index.html?8:xhr open: expected exception
 FAIL dm_8_8	/index.html?8:function caller: caller not prop of arguments
 FAIL dm_8_8	/index.html?8:function caller: Got exception cannot read property 'caller' of undefined
 FAIL dm_8_8	/index.html?8:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_8_8	/index.html?8:elem_by_id: document.testid2 = 2
 FAIL dm_8_8	/index.html?8:navigator: appVersion = 4.0 (compatible; MSIE 8.0; Windows NT 10.0; Win64; x64; Trident/7.0)
-FAIL dm_8_8	/index.html?8:delete_prop: 0 is not in obj
-FAIL dm_8_8	/index.html?8:delete_prop: obj[0] != obj2
 FAIL dm_8_8	/index.html?8:func_scope: f() = function func_scope_val() {
 FAIL dm_8_8	/index.html?8:elem_attr: htmlFor attr = null
 FAIL dm_8_8	/index.html?8:elem_attr: htmlFor attr = null
@@ -451,10 +434,6 @@ FAIL dm_9_9	/index.html?9:builtin_toString: tag 'span' Object.toString returned 
 FAIL dm_9_9	/index.html?9:builtin_toString: tag 'table' Object.toString returned [object HTMLElement]
 FAIL dm_9_9	/index.html?9:builtin_toString: tag 'template' Object.toString returned [object HTMLElement]
 FAIL dm_9_9	/index.html?9:builtin_toString: tag 'time' Object.toString returned [object HTMLElement]
-FAIL dm_9_9	/index.html?9:builtin_toString: clientRect toString returned [object Object]
-FAIL dm_9_9	/index.html?9:builtin_toString: clientRect Object.toString returned [object Object]
-FAIL dm_9_9	/index.html?9:builtin_toString: clientRects toString returned [object Object]
-FAIL dm_9_9	/index.html?9:builtin_toString: clientRects Object.toString returned [object Array]
 FAIL dm_9_9	/index.html?9:builtin_toString: currentStyle toString returned [object Object]
 FAIL dm_9_9	/index.html?9:builtin_toString: currentStyle Object.toString returned [object Object]
 FAIL dm_9_9	/index.html?9:builtin_toString: elements toString returned [object NodeList]
@@ -497,8 +476,6 @@ FAIL dm_9_9	/index.html?9:xhr open: expected exception
 FAIL dm_9_9	/index.html?9:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_9_9	/index.html?9:doctype: doctype.name = undefined
 FAIL dm_9_9	/index.html?9:navigator: appVersion = 5.0 (compatible; MSIE 9.0; Windows NT 10.0; Win64; x64; Trident/7.0)
-FAIL dm_9_9	/index.html?9:delete_prop: 0 is not in obj
-FAIL dm_9_9	/index.html?9:delete_prop: obj[0] != obj2
 FAIL dm_9_9	/index.html?9:style attribute: removeAttribute(foobar) returned true
 FAIL dm_9_9	/index.html?9:style attribute: foobar prop after remove = 
 FAIL dm_9_9	/index.html?9:nullDisp: did not expect exception calling valueOf on null
@@ -530,8 +507,6 @@ FAIL dm_9_9	/index.html?9:prototypes: unexpected stylesheet prototype object [ob
 FAIL dm_9_9	/index.html?9:prototypes: unexpected stylesheets list prototype object [object Array]
 FAIL dm_9_9	/index.html?9:prototypes: unexpected css rule list prototype object [object Pn]
 FAIL dm_9_9	/index.html?9:prototypes: unexpected css rule prototype object [object zy]
-FAIL dm_9_9	/index.html?9:prototypes: unexpected rect prototype object [object Object]
-FAIL dm_9_9	/index.html?9:prototypes: unexpected rect list prototype object [object Array]
 FAIL dm_9_9	/index.html?9:prototypes: unexpected event obj prototype object [object Event]
 FAIL dm_9_9	/index.html?9:prototypes: unexpected namespaces prototype object [object Array]
 FAIL dm_9_9	/index.html?9:prototypes: unexpected node map prototype prototype object [object Array]
@@ -1008,10 +983,6 @@ FAIL dm_10_10_abc	/index.html?10:builtin_toString: tag 'span' Object.toString re
 FAIL dm_10_10_abc	/index.html?10:builtin_toString: tag 'table' Object.toString returned [object HTMLElement]
 FAIL dm_10_10_abc	/index.html?10:builtin_toString: tag 'template' Object.toString returned [object HTMLElement]
 FAIL dm_10_10_abc	/index.html?10:builtin_toString: tag 'time' Object.toString returned [object HTMLElement]
-FAIL dm_10_10_abc	/index.html?10:builtin_toString: clientRect toString returned [object Object]
-FAIL dm_10_10_abc	/index.html?10:builtin_toString: clientRect Object.toString returned [object Object]
-FAIL dm_10_10_abc	/index.html?10:builtin_toString: clientRects toString returned [object Object]
-FAIL dm_10_10_abc	/index.html?10:builtin_toString: clientRects Object.toString returned [object Array]
 FAIL dm_10_10_abc	/index.html?10:builtin_toString: currentStyle toString returned [object Object]
 FAIL dm_10_10_abc	/index.html?10:builtin_toString: currentStyle Object.toString returned [object Object]
 FAIL dm_10_10_abc	/index.html?10:builtin_toString: elements toString returned [object NodeList]
@@ -1052,8 +1023,6 @@ FAIL dm_10_10_abc	/index.html?10:stylesheet_props: cssText not found in style sh
 FAIL dm_10_10_abc	/index.html?10:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_10_10_abc	/index.html?10:doctype: doctype.name = undefined
 FAIL dm_10_10_abc	/index.html?10:navigator: appVersion = 5.0 (compatible; MSIE 10.0; Windows NT 10.0; Win64; x64; Trident/7.0)
-FAIL dm_10_10_abc	/index.html?10:delete_prop: 0 is not in obj
-FAIL dm_10_10_abc	/index.html?10:delete_prop: obj[0] != obj2
 FAIL dm_10_10_abc	/index.html?10:style attribute: removeAttribute(foobar) returned true
 FAIL dm_10_10_abc	/index.html?10:style attribute: foobar prop after remove = 
 FAIL dm_10_10_abc	/index.html?10:nullDisp: (new Object()) instanceof nullDisp threw 0
@@ -1083,8 +1052,6 @@ FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected stylesheet prototype obj
 FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected stylesheets list prototype object [object Array]
 FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected css rule list prototype object [object Pn]
 FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected css rule prototype object [object zy]
-FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected rect prototype object [object Object]
-FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected rect list prototype object [object Array]
 FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected event obj prototype object [object Event]
 FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected token list prototype object [object Set]
 FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected node map prototype prototype object [object Array]
@@ -1607,10 +1574,6 @@ FAIL dm_10_10_abc	/index.html?10:typed arrays: unexpected function Int8Array() {
 FAIL dm_10_10_abc	/index.html?10:typed arrays: Got exception not a TypedArray
 FAIL dm_11_11	/index.html?11:builtin_toString: tag 'template' Object.toString returned [object HTMLElement]
 FAIL dm_11_11	/index.html?11:builtin_toString: tag 'time' Object.toString returned [object HTMLElement]
-FAIL dm_11_11	/index.html?11:builtin_toString: clientRect toString returned [object Object]
-FAIL dm_11_11	/index.html?11:builtin_toString: clientRect Object.toString returned [object Object]
-FAIL dm_11_11	/index.html?11:builtin_toString: clientRects toString returned [object Object]
-FAIL dm_11_11	/index.html?11:builtin_toString: clientRects Object.toString returned [object Array]
 FAIL dm_11_11	/index.html?11:builtin_toString: currentStyle toString returned [object Object]
 FAIL dm_11_11	/index.html?11:builtin_toString: currentStyle Object.toString returned [object Object]
 FAIL dm_11_11	/index.html?11:builtin_toString: elements toString returned [object NodeList]
@@ -1658,8 +1621,6 @@ FAIL dm_11_11	/index.html?11:stylesheet_props: cssText not found in style sheet.
 FAIL dm_11_11	/index.html?11:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_11_11	/index.html?11:doctype: doctype.name = undefined
 FAIL dm_11_11	/index.html?11:navigator: appVersion = 5.0 (Windows NT 10.0; Win64; x64)
-FAIL dm_11_11	/index.html?11:delete_prop: 0 is not in obj
-FAIL dm_11_11	/index.html?11:delete_prop: obj[0] != obj2
 FAIL dm_11_11	/index.html?11:set_obj: calling constructor as method threw 0
 FAIL dm_11_11	/index.html?11:set_obj: Set.prototype.add(object) threw -2146823281
 FAIL dm_11_11	/index.html?11:set_obj: Set.prototype.clear(object) threw -2146823281
@@ -1698,8 +1659,6 @@ FAIL dm_11_11	/index.html?11:prototypes: unexpected stylesheet prototype object 
 FAIL dm_11_11	/index.html?11:prototypes: unexpected stylesheets list prototype object [object Array]
 FAIL dm_11_11	/index.html?11:prototypes: unexpected css rule list prototype object [object Pn]
 FAIL dm_11_11	/index.html?11:prototypes: unexpected css rule prototype object [object zy]
-FAIL dm_11_11	/index.html?11:prototypes: unexpected rect prototype object [object Object]
-FAIL dm_11_11	/index.html?11:prototypes: unexpected rect list prototype object [object Array]
 FAIL dm_11_11	/index.html?11:prototypes: unexpected plugins prototype object [object Array]
 FAIL dm_11_11	/index.html?11:prototypes: unexpected mimeTypes prototype object [object Array]
 FAIL dm_11_11	/index.html?11:prototypes: unexpected crypto prototype object [object Object]
@@ -2236,10 +2195,6 @@ FAIL dm_11_11	/index.html?11:typed arrays: unexpected function Int8Array() {
 FAIL dm_11_11	/index.html?11:typed arrays: Got exception not a TypedArray
 FAIL dm_11_edge_123	/index.html?11:builtin_toString: tag 'template' Object.toString returned [object HTMLElement]
 FAIL dm_11_edge_123	/index.html?11:builtin_toString: tag 'time' Object.toString returned [object HTMLElement]
-FAIL dm_11_edge_123	/index.html?11:builtin_toString: clientRect toString returned [object Object]
-FAIL dm_11_edge_123	/index.html?11:builtin_toString: clientRect Object.toString returned [object Object]
-FAIL dm_11_edge_123	/index.html?11:builtin_toString: clientRects toString returned [object Object]
-FAIL dm_11_edge_123	/index.html?11:builtin_toString: clientRects Object.toString returned [object Array]
 FAIL dm_11_edge_123	/index.html?11:builtin_toString: currentStyle toString returned [object Object]
 FAIL dm_11_edge_123	/index.html?11:builtin_toString: currentStyle Object.toString returned [object Object]
 FAIL dm_11_edge_123	/index.html?11:builtin_toString: elements toString returned [object NodeList]
@@ -2287,8 +2242,6 @@ FAIL dm_11_edge_123	/index.html?11:stylesheet_props: cssText not found in style 
 FAIL dm_11_edge_123	/index.html?11:elem_by_id: document.testname() threw = -2146823286
 FAIL dm_11_edge_123	/index.html?11:doctype: doctype.name = undefined
 FAIL dm_11_edge_123	/index.html?11:navigator: appVersion = 5.0 (Windows NT 10.0; Win64; x64)
-FAIL dm_11_edge_123	/index.html?11:delete_prop: 0 is not in obj
-FAIL dm_11_edge_123	/index.html?11:delete_prop: obj[0] != obj2
 FAIL dm_11_edge_123	/index.html?11:set_obj: calling constructor as method threw 0
 FAIL dm_11_edge_123	/index.html?11:set_obj: Set.prototype.add(object) threw -2146823281
 FAIL dm_11_edge_123	/index.html?11:set_obj: Set.prototype.clear(object) threw -2146823281
@@ -2327,8 +2280,6 @@ FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected stylesheet prototype o
 FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected stylesheets list prototype object [object Array]
 FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected css rule list prototype object [object Pn]
 FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected css rule prototype object [object zy]
-FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected rect prototype object [object Object]
-FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected rect list prototype object [object Array]
 FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected plugins prototype object [object Array]
 FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected mimeTypes prototype object [object Array]
 FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected crypto prototype object [object Object]
