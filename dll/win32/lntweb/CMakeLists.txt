@@ -30,11 +30,17 @@ list(APPEND SOURCE
     container.cpp
     control.cpp
     document.cpp
+    markup.cpp
+    plugin.cpp
+    scripthost.cpp
+    secmgr.cpp
+    ${ARCH}/thunks.cpp
     frames.cpp
     script.cpp
     view.cpp
     bridges.h
     lntwebp.h
+    markup.h
     ${CMAKE_CURRENT_BINARY_DIR}/bridges.inc
     ${CMAKE_CURRENT_BINARY_DIR}/delegates.inc)
 

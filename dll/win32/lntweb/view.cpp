@@ -78,6 +78,7 @@ struct View
     int ReportedScroll = 0;
     int ContentHeight = 0;
     int ViewWidth = -1;
+    bool Minimized = false;
     int ViewHeight = -1;
     int Dpi = 96;
     bool Tracking = false;
@@ -1219,6 +1220,58 @@ WakeHost(View *Self)
         Self->WakePosted = PostMessageW(Self->Hwnd, WM_LNTWEB_WAKE, 0, 0) != FALSE;
 }
 
+static LRESULT CALLBACK ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam);
+
+static SRWLOCK VisibilityLock = SRWLOCK_INIT;
+static std::map<DWORD, std::pair<HHOOK, ULONG>> VisibilityHooks;
+
+static BOOL CALLBACK
+NotifyVisibility(HWND Child, LPARAM Minimized)
+{
+    if (GetClassLongPtrW(Child, GCLP_WNDPROC) == (LONG_PTR)ViewProc)
+        PostMessageW(Child, WM_LNTWEB_VISIBILITY, (WPARAM)Minimized, 0);
+    return TRUE;
+}
+
+static LRESULT CALLBACK
+VisibilityProc(int Code, WPARAM WParam, LPARAM LParam)
+{
+    const CWPRETSTRUCT *Call = (const CWPRETSTRUCT *)LParam;
+
+    if (Code == HC_ACTION && Call->message == WM_SIZE && !(GetWindowLongW(Call->hwnd, GWL_STYLE) & WS_CHILD) &&
+        (Call->wParam == SIZE_MINIMIZED || Call->wParam == SIZE_RESTORED || Call->wParam == SIZE_MAXIMIZED))
+    {
+        EnumChildWindows(Call->hwnd, NotifyVisibility, Call->wParam == SIZE_MINIMIZED);
+    }
+    return CallNextHookEx(nullptr, Code, WParam, LParam);
+}
+
+static void
+WatchVisibility(bool Watch)
+{
+    DWORD Thread = GetCurrentThreadId();
+
+    AcquireSRWLockExclusive(&VisibilityLock);
+    auto Found = VisibilityHooks.find(Thread);
+    if (Watch)
+    {
+        if (Found != VisibilityHooks.end())
+            Found->second.second++;
+        else if (HHOOK Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, VisibilityProc, nullptr, Thread))
+            VisibilityHooks[Thread] = std::make_pair(Hook, 1UL);
+    }
+    else if (Found != VisibilityHooks.end())
+    {
+        assert(Found->second.second > 0);
+        if (!--Found->second.second)
+        {
+            UnhookWindowsHookEx(Found->second.first);
+            VisibilityHooks.erase(Found);
+        }
+    }
+    ReleaseSRWLockExclusive(&VisibilityLock);
+}
+
 static LRESULT CALLBACK
 ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 {
@@ -1237,6 +1290,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             Self->Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
             ReleaseDC(nullptr, Screen);
             SetWindowLongPtrW(Hwnd, GWLP_USERDATA, (LONG_PTR)Self);
+            WatchVisibility(true);
             break;
         }
 
@@ -1252,6 +1306,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             if (Self)
             {
                 assert(!Self->Frames);
+                WatchVisibility(false);
                 StopScript(Self->Engine);
                 Self->Engine.reset();
                 Self->Document.reset();
@@ -1305,6 +1360,14 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_LNTWEB_WAKE:
             if (Self)
                 Self->WakePosted = false;
+            return 0;
+
+        case WM_LNTWEB_VISIBILITY:
+            if (Self && Self->Minimized != !!WParam)
+            {
+                Self->Minimized = !!WParam;
+                PostWindowEvent(Self, "visibilitychange", Self->Minimized ? 1 : 0);
+            }
             return 0;
 
         case WM_LNTWEB_TIMER:
@@ -1724,6 +1787,15 @@ ViewScript(HWND Window)
     View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
 
     return Self ? Self->Engine : nullptr;
+}
+
+void
+BeforeUnloadViewFrames(HWND Window)
+{
+    View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
+
+    if (Self)
+        BeforeUnloadChildFrames(Self->Frames);
 }
 
 int

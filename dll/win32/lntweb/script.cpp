@@ -11,6 +11,7 @@
 #include <objbase.h>
 #include <wininet.h>
 #include <shlwapi.h>
+#include <urlmon.h>
 #include <quickjs.h>
 #include <algorithm>
 #include <cassert>
@@ -25,6 +26,50 @@
 
 namespace lntweb
 {
+
+struct RequestQueue;
+
+struct RequestJob
+{
+    LNTWEB_HOST Host = {};
+    std::string Method, Url, Headers, Body;
+    bool HasBody = false;
+    int32_t Id = 0;
+    BOOL Done = FALSE;
+    ULONG Status = 0;
+    PSTR ResponseHeaders = nullptr, Data = nullptr;
+    SIZE_T Length = 0;
+    std::shared_ptr<RequestQueue> Queue;
+    bool ScriptText = false;
+    HANDLE Started = nullptr;
+    std::string Text;
+
+    ~RequestJob()
+    {
+        if (Host.Free)
+        {
+            if (ResponseHeaders)
+                Host.Free(Host.Context, ResponseHeaders);
+            if (Data)
+                Host.Free(Host.Context, Data);
+        }
+    }
+};
+
+struct RequestQueue
+{
+    ~RequestQueue()
+    {
+        for (RequestJob *Job : Finished)
+            delete Job;
+        if (Wake)
+            CloseHandle(Wake);
+    }
+
+    SRWLOCK Lock = SRWLOCK_INIT;
+    HANDLE Wake = nullptr;
+    std::deque<RequestJob *> Finished;
+};
 
 class Script
 {
@@ -54,6 +99,7 @@ public:
     HANDLE Exited = nullptr;
     SRWLOCK Lock = SRWLOCK_INIT;
     std::deque<ScriptTask> Tasks;
+    std::shared_ptr<RequestQueue> Requests = std::make_shared<RequestQueue>();
 
     JSRuntime *Runtime = nullptr;
     JSContext *Context = nullptr;
@@ -70,11 +116,13 @@ public:
 private:
     bool Install();
     bool Eval(const std::string &Code, const char *Name);
+    bool EvalResource(int Id, const char *Name);
     JSValue CallGlobal(const char *Name, int Count, JSValueConst *Arguments);
     void DrainJobs();
     void Dispatch(const ScriptTask &Task);
     void Evaluate(EvalRequest &Request);
     void FireTimers();
+    void FinishRequests();
     void Render(bool First);
     void Post(const std::string &Html, bool Scripted, bool Rerender);
 
@@ -153,6 +201,9 @@ LoadText(int Id, std::string &Text)
     return true;
 }
 
+static SRWLOCK CompiledLock = SRWLOCK_INIT;
+static std::map<int, std::shared_ptr<const std::vector<uint8_t>>> CompiledCode;
+
 static bool
 IsWebUrl(const std::string &Url)
 {
@@ -200,7 +251,7 @@ NativeClearTimer(JSContext *Context, JSValueConst, int Count, JSValueConst *Argu
 static bool
 MayNavigate(const Script *Self, const std::string &Url)
 {
-    if (IsWebUrl(Url))
+    if (IsWebUrl(Url) || Url == "about:blank")
         return true;
     return Url.compare(0, 5, "file:") == 0 &&
            (Self->Url.compare(0, 5, "file:") == 0 || Self->Url.compare(0, 6, "about:") == 0);
@@ -236,6 +287,73 @@ NativeNavigate(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
 }
 
 static JSValue
+RequestResult(Script *Self, JSContext *Context, ULONG Status, PSTR &Headers, PSTR &Data, SIZE_T Length)
+{
+    JSValue Result = JS_NewObject(Context);
+    JS_SetPropertyStr(Context, Result, "status", JS_NewInt32(Context, (int32_t)Status));
+    JS_SetPropertyStr(Context, Result, "headers", JS_NewString(Context, Headers ? Headers : ""));
+    JS_SetPropertyStr(Context, Result, "body", JS_NewStringLen(Context, Data ? Data : "", Data ? Length : 0));
+    if (Self->Host.Free)
+    {
+        if (Headers)
+            Self->Host.Free(Self->Host.Context, Headers);
+        if (Data)
+            Self->Host.Free(Self->Host.Context, Data);
+        Headers = Data = nullptr;
+    }
+    return Result;
+}
+
+static DWORD RequestStartedSlot = TlsAlloc();
+
+void
+NotifyRequestStarted()
+{
+    HANDLE Started = RequestStartedSlot != TLS_OUT_OF_INDEXES ? (HANDLE)TlsGetValue(RequestStartedSlot) : nullptr;
+
+    if (!Started)
+        return;
+    TlsSetValue(RequestStartedSlot, nullptr);
+    SetEvent(Started);
+}
+
+static std::string
+DecodeScriptText(const std::string &Data)
+{
+    if (Data.size() >= 3 && !memcmp(Data.data(), "\xEF\xBB\xBF", 3))
+        return Data.substr(3);
+    if (Data.size() >= 2 && !memcmp(Data.data(), "\xFF\xFE", 2))
+        return WideToUtf8(std::wstring((const wchar_t *)(Data.data() + 2), (Data.size() - 2) / sizeof(wchar_t)));
+    return Data;
+}
+
+static DWORD WINAPI
+RequestThread(LPVOID Parameter)
+{
+    RequestJob *Job = (RequestJob *)Parameter;
+    std::shared_ptr<RequestQueue> Queue = std::move(Job->Queue);
+    HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+    assert(Queue && Job->Host.Request);
+    if (Job->Started && RequestStartedSlot != TLS_OUT_OF_INDEXES)
+        TlsSetValue(RequestStartedSlot, Job->Started);
+    Job->Done = Job->Host.Request(Job->Host.Context, Job->Method.c_str(), Job->Url.c_str(), Job->Headers.c_str(),
+                                  Job->HasBody ? Job->Body.c_str() : nullptr, Job->Body.size(), &Job->Status,
+                                  &Job->ResponseHeaders, &Job->Data, &Job->Length);
+    NotifyRequestStarted();
+    Job->Started = nullptr;
+    if (Job->ScriptText && Job->Done && Job->Data)
+        Job->Text = DecodeScriptText(std::string(Job->Data, Job->Length));
+    if (SUCCEEDED(Com))
+        CoUninitialize();
+    AcquireSRWLockExclusive(&Queue->Lock);
+    Queue->Finished.push_back(Job);
+    ReleaseSRWLockExclusive(&Queue->Lock);
+    SetEvent(Queue->Wake);
+    return 0;
+}
+
+static JSValue
 NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
     Script *Self = Owner(Context);
@@ -243,6 +361,7 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
     PSTR Headers = nullptr, Data = nullptr;
     SIZE_T Length = 0;
     bool Done = false;
+    int32_t Id = 0;
 
     if (Count < 4)
         return JS_NULL;
@@ -253,6 +372,47 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
 
     if (!IsWebUrl(Url))
         return JS_NULL;
+    if (Count > 4 && JS_IsNumber(Arguments[4]) && JS_ToInt32(Context, &Id, Arguments[4]) == 0 && Id > 0)
+    {
+        RequestJob *Job;
+        HANDLE Thread;
+
+        if (!Self->Host.Request)
+            return JS_NULL;
+        if (!Self->Requests->Wake &&
+            !DuplicateHandle(GetCurrentProcess(), Self->Wake, GetCurrentProcess(), &Self->Requests->Wake, 0, FALSE,
+                             DUPLICATE_SAME_ACCESS))
+            return JS_NULL;
+        Job = new (std::nothrow) RequestJob;
+        if (!Job)
+            return JS_NULL;
+        Job->Host = Self->Host;
+        Job->Method = std::move(Method);
+        Job->Url = std::move(Url);
+        Job->Headers = std::move(RequestHeaders);
+        Job->Body = std::move(Body);
+        Job->HasBody = HasBody;
+        Job->Id = Id;
+        Job->Queue = Self->Requests;
+        Job->ScriptText = Count > 5 && JS_ToBool(Context, Arguments[5]) > 0;
+        HANDLE Started = Job->ScriptText ? CreateEventW(nullptr, TRUE, FALSE, nullptr) : nullptr;
+        Job->Started = Started;
+        Thread = CreateThread(nullptr, 0, RequestThread, Job, 0, nullptr);
+        if (!Thread)
+        {
+            if (Started)
+                CloseHandle(Started);
+            delete Job;
+            return JS_NULL;
+        }
+        CloseHandle(Thread);
+        if (Started)
+        {
+            WaitForSingleObject(Started, INFINITE);
+            CloseHandle(Started);
+        }
+        return JS_TRUE;
+    }
     if (Self->Host.Request)
     {
         Done = Self->Host.Request(Self->Host.Context, Method.c_str(), Url.c_str(), RequestHeaders.c_str(),
@@ -267,19 +427,7 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
     Restart(Self);
     if (!Done)
         return JS_NULL;
-
-    JSValue Result = JS_NewObject(Context);
-    JS_SetPropertyStr(Context, Result, "status", JS_NewInt32(Context, (int32_t)Status));
-    JS_SetPropertyStr(Context, Result, "headers", JS_NewString(Context, Headers ? Headers : ""));
-    JS_SetPropertyStr(Context, Result, "body", JS_NewStringLen(Context, Data ? Data : "", Data ? Length : 0));
-    if (Self->Host.Free)
-    {
-        if (Headers)
-            Self->Host.Free(Self->Host.Context, Headers);
-        if (Data)
-            Self->Host.Free(Self->Host.Context, Data);
-    }
-    return Result;
+    return RequestResult(Self, Context, Status, Headers, Data, Length);
 }
 
 static JSValue
@@ -463,8 +611,11 @@ NativeExternal(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
 
     int32_t Operation = 0;
 
-    if (Count < 3 || JS_ToInt32(Context, &Operation, Arguments[0]) ||
-        Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::CallEx ||
+    if (Count < 3 || JS_ToInt32(Context, &Operation, Arguments[0]))
+        return JS_ThrowTypeError(Context, "bad external request");
+    Call.Discarded = (Operation & LNTWEB_EXTERNAL_DISCARDED) != 0;
+    Operation &= ~LNTWEB_EXTERNAL_DISCARDED;
+    if (Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::StorageEvent ||
         JS_ToFloat64(Context, &Call.Target, Arguments[1]))
         return JS_ThrowTypeError(Context, "bad external request");
     Call.Operation = (ExternalOperation)Operation;
@@ -494,6 +645,27 @@ NativeExternal(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
         return Pair;
     }
     return Self->FromValue(Call.Result);
+}
+
+static JSValue
+NativeDiscarded(JSContext *Context, JSValueConst, int, JSValueConst *)
+{
+    return JS_NewBool(Context, JS_IsCallResultDiscarded(Context, 1));
+}
+
+static JSValue
+NativeKeywordNames(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    JS_SetKeywordPropertyNamesForbidden(Context, Count >= 1 && JS_ToBool(Context, Arguments[0]) > 0);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeHostMethod(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    if (Count >= 1)
+        JS_SetIsHostObject(Context, Arguments[0]);
+    return JS_UNDEFINED;
 }
 
 static void
@@ -633,7 +805,8 @@ NativeEvalScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Argu
     if (Count < 2)
         return JS_UNDEFINED;
     std::string Code = ToString(Context, Arguments[0]), Name = ToString(Context, Arguments[1]);
-    JSValue Result = JS_Eval(Context, Code.c_str(), Code.size(), Name.c_str(), JS_EVAL_TYPE_GLOBAL);
+    JSValue Result = JS_Eval(Context, Code.c_str(), Code.size(), Name.c_str(),
+                             JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_DISCARD_RESULT);
     if (JS_IsException(Result))
         ReportException(Context, Name.c_str());
     JS_FreeValue(Context, Result);
@@ -911,6 +1084,7 @@ NativeFrame(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments
         return JS_NULL;
     Request.Id = ToString(Context, Arguments[0]);
     Request.Url = ToString(Context, Arguments[1]);
+    Request.Reload = Count > 2 && JS_ToBool(Context, Arguments[2]) > 0;
     if (!Self->Stopping)
     {
         PendingHost *Pending = new (std::nothrow) PendingHost;
@@ -979,6 +1153,44 @@ NativeClose(JSContext *Context, JSValueConst, int, JSValueConst *)
 }
 
 static JSValue
+NativeSessionUserAgent(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    typedef HRESULT (WINAPI *MAP_USER_AGENT)(const void *, WCHAR **);
+    Script *Self = Owner(Context);
+    DWORD Size = 0;
+    int32_t Version = 0;
+
+    if (Self->Host.UserAgent)
+        return JS_NewString(Context, Self->Host.UserAgent);
+    if (Count > 0 && JS_IsNumber(Arguments[0]) && JS_ToInt32(Context, &Version, Arguments[0]) == 0 && Version > 0)
+    {
+        HMODULE Urlmon = GetModuleHandleW(L"urlmon.dll");
+        MAP_USER_AGENT Map = Urlmon ? (MAP_USER_AGENT)(void *)GetProcAddress(Urlmon, MAKEINTRESOURCEA(445)) : nullptr;
+        DWORD Mode = (DWORD)Version;
+        WCHAR *Agent = nullptr;
+
+        if (Map && SUCCEEDED(Map(&Mode, &Agent)) && Agent)
+        {
+            std::string Text = WideToUtf8(Agent);
+
+            CoTaskMemFree(Agent);
+            return JS_NewString(Context, Text.c_str());
+        }
+    }
+    UrlMkGetSessionOption(URLMON_OPTION_USERAGENT, nullptr, 0, &Size, 0);
+    if (Size > 1)
+    {
+        std::vector<char> Buffer(Size + 1, '\0');
+        DWORD Length = 0;
+
+        UrlMkGetSessionOption(URLMON_OPTION_USERAGENT, Buffer.data(), Size, &Length, 0);
+        if (Length && Length <= Size && Buffer[0])
+            return JS_NewString(Context, Buffer.data());
+    }
+    return JS_NewString(Context, LNTWEB_DEFAULT_USER_AGENT);
+}
+
+static JSValue
 NativeCacheDate(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
     DWORD Size = 0;
@@ -994,6 +1206,16 @@ NativeCacheDate(JSContext *Context, JSValueConst, int Count, JSValueConst *Argum
     if (!GetUrlCacheEntryInfoW(Url.c_str(), Entry, &Size))
         return JS_NULL;
     return JS_NewFloat64(Context, LocalMilliseconds(Entry->LastSyncTime));
+}
+
+static JSValue
+NativeSysColor(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    int32_t Index = 0;
+
+    if (Count < 1 || JS_ToInt32(Context, &Index, Arguments[0]))
+        return JS_NULL;
+    return JS_NewInt64(Context, (int64_t)GetSysColor(Index));
 }
 
 static size_t
@@ -1079,12 +1301,13 @@ Script::Install()
         { "report", NativeReport, 1 },     { "setTimer", NativeSetTimer, 2 },  { "clearTimer", NativeClearTimer, 1 },
         { "navigate", NativeNavigate, 4 }, { "request", NativeRequest, 4 }, { "storage", NativeStorage, 5 },    { "fetch", NativeFetch, 1 }, { "stylesheet", NativeStylesheet, 2 },
         { "evalScript", NativeEvalScript, 2 }, { "external", NativeExternal, 1 },  { "state", NativeState, 1 },
+        { "discarded", NativeDiscarded, 0 }, { "hostMethod", NativeHostMethod, 1 }, { "keywordNames", NativeKeywordNames, 1 },
         { "scroll", NativeScroll, 2 },
         { "measure", NativeMeasure, 0 },   { "box", NativeBox, 1 },            { "boxes", NativeBoxes, 0 },
         { "clipboard", NativeClipboard, 2 },
         { "cookie", NativeCookie, 2 },     { "fileInfo", NativeFileInfo, 1 },  { "dialog", NativeDialog, 3 },
         { "frame", NativeFrame, 2 },       { "modalDialog", NativeModalDialog, 7 }, { "close", NativeClose, 0 },
-        { "cacheDate", NativeCacheDate, 1 },
+        { "cacheDate", NativeCacheDate, 1 }, { "sysColor", NativeSysColor, 1 }, { "sessionUserAgent", NativeSessionUserAgent, 1 },
     };
     WCHAR Locale[LOCALE_NAME_MAX_LENGTH];
     std::string Language = "en-US";
@@ -1098,6 +1321,7 @@ Script::Install()
     JS_SetPropertyStr(Context, Native, "userAgent",
                       JS_NewString(Context, Host.UserAgent ? Host.UserAgent : LNTWEB_DEFAULT_USER_AGENT));
     JS_SetPropertyStr(Context, Native, "language", JS_NewString(Context, Language.c_str()));
+    JS_SetPropertyStr(Context, Native, "refBase", JS_NewFloat64(Context, (double)(ULONG)Sequence * 4294967296.0));
     JS_SetPropertyStr(Context, Native, "screenWidth", JS_NewInt32(Context, GetSystemMetrics(SM_CXSCREEN)));
     JS_SetPropertyStr(Context, Native, "screenHeight", JS_NewInt32(Context, GetSystemMetrics(SM_CYSCREEN)));
     JS_SetPropertyStr(Context, Native, "viewportWidth", JS_NewInt32(Context, Width));
@@ -1113,6 +1337,69 @@ Script::Eval(const std::string &Code, const char *Name)
     JSValue Result = JS_Eval(Context, Code.c_str(), Code.size(), Name, JS_EVAL_TYPE_GLOBAL);
     bool Evaluated = !JS_IsException(Result);
 
+    if (!Evaluated)
+        ReportException(Context, Name);
+    JS_FreeValue(Context, Result);
+    return Evaluated;
+}
+
+bool
+Script::EvalResource(int Id, const char *Name)
+{
+    std::shared_ptr<const std::vector<uint8_t>> Code;
+    JSValue Function, Result;
+    bool Evaluated;
+
+    AcquireSRWLockShared(&CompiledLock);
+    auto Found = CompiledCode.find(Id);
+    if (Found != CompiledCode.end())
+        Code = Found->second;
+    ReleaseSRWLockShared(&CompiledLock);
+    if (Code)
+    {
+        Function = JS_ReadObject(Context, Code->data(), Code->size(), JS_READ_OBJ_BYTECODE);
+    }
+    else
+    {
+        std::string Text;
+        size_t Size = 0;
+        uint8_t *Data;
+
+        if (!LoadText(Id, Text))
+            return false;
+        if (Id == IDR_BOOTSTRAP || Id == IDR_LINKEDOM)
+            Text = "(function (Map, Set, WeakMap, WeakSet, console, Proxy, Reflect, Symbol, Promise, WeakRef, Iterator, Intl, ArrayBuffer, DataView, Uint8Array, Uint16Array, Object) {" + Text +
+                   "\n})(globalThis.Map, globalThis.Set, globalThis.WeakMap, globalThis.WeakSet, globalThis.console, globalThis.Proxy, "
+                   "globalThis.Reflect, globalThis.Symbol, globalThis.Promise, globalThis.WeakRef, globalThis.Iterator, "
+                   "globalThis.Intl, globalThis.ArrayBuffer, globalThis.DataView, globalThis.Uint8Array, globalThis.Uint16Array, globalThis.Object);";
+        Function = JS_Eval(Context, Text.c_str(), Text.size(), Name, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (JS_IsException(Function))
+        {
+            ReportException(Context, Name);
+            return false;
+        }
+        Data = JS_WriteObject(Context, &Size, Function, JS_WRITE_OBJ_BYTECODE);
+        if (Data)
+        {
+            auto Saved = std::make_shared<const std::vector<uint8_t>>(Data, Data + Size);
+
+            js_free(Context, Data);
+            AcquireSRWLockExclusive(&CompiledLock);
+            CompiledCode.emplace(Id, std::move(Saved));
+            ReleaseSRWLockExclusive(&CompiledLock);
+        }
+        else
+        {
+            JS_FreeValue(Context, JS_GetException(Context));
+        }
+    }
+    if (JS_IsException(Function))
+    {
+        ReportException(Context, Name);
+        return false;
+    }
+    Result = JS_EvalFunction(Context, Function);
+    Evaluated = !JS_IsException(Result);
     if (!Evaluated)
         ReportException(Context, Name);
     JS_FreeValue(Context, Result);
@@ -1306,6 +1593,34 @@ Script::FireTimers()
 }
 
 void
+Script::FinishRequests()
+{
+    std::deque<RequestJob *> Finished;
+
+    AcquireSRWLockExclusive(&Requests->Lock);
+    Finished.swap(Requests->Finished);
+    ReleaseSRWLockExclusive(&Requests->Lock);
+    for (RequestJob *Job : Finished)
+    {
+        if (!Stopping)
+        {
+            JSValue Arguments[2] = { JS_NewInt32(Context, Job->Id),
+                                     Job->Done ? RequestResult(this, Context, Job->Status, Job->ResponseHeaders,
+                                                               Job->Data, Job->Length)
+                                               : JS_NULL };
+            if (Job->Done && Job->ScriptText)
+                JS_SetPropertyStr(Context, Arguments[1], "body", JS_NewStringLen(Context, Job->Text.data(), Job->Text.size()));
+            JS_FreeValue(Context, CallGlobal("__lntRequestDone", 2, Arguments));
+            JS_FreeValue(Context, Arguments[0]);
+            JS_FreeValue(Context, Arguments[1]);
+            DrainJobs();
+            Dirty = true;
+        }
+        delete Job;
+    }
+}
+
+void
 Script::Post(const std::string &Text, bool Scripted, bool Rerender)
 {
     LoadResult *Result = BuildDocument(Cache, Text, Url, Width, Height, Dpi);
@@ -1343,7 +1658,6 @@ Script::Render(bool First)
 void
 Script::Run()
 {
-    std::string Library, Bootstrap;
     bool Loaded = false;
 
     Runtime = JS_NewRuntime();
@@ -1357,9 +1671,10 @@ Script::Run()
     if (Context)
     {
         JS_SetContextOpaque(Context, this);
+        JS_SetTypedArrayCallable(Context, true);
+        JS_SetDatePrototypeDate(Context);
         TaskStart = GetTickCount64();
-        if (Install() && LoadText(IDR_LINKEDOM, Library) && LoadText(IDR_BOOTSTRAP, Bootstrap) &&
-            Eval(Bootstrap, "bootstrap.js") && Eval(Library, "linkedom.js"))
+        if (Install() && EvalResource(IDR_BOOTSTRAP, "bootstrap.js") && EvalResource(IDR_LINKEDOM, "linkedom.js"))
         {
             JSValue Arguments[3] = { JS_NewStringLen(Context, Html.data(), Html.size()),
                                      JS_NewStringLen(Context, Url.data(), Url.size()), JS_NewObject(Context) };
@@ -1371,6 +1686,7 @@ Script::Run()
             JS_SetPropertyStr(Context, Arguments[2], "navigationType", JS_NewInt32(Context, Info.NavigationType));
             JS_SetPropertyStr(Context, Arguments[2], "inPlaceActive", JS_NewBool(Context, Info.InPlaceActive));
             JS_SetPropertyStr(Context, Arguments[2], "designMode", JS_NewBool(Context, Info.DesignMode));
+            JS_SetPropertyStr(Context, Arguments[2], "parentMode", JS_NewInt32(Context, Info.ParentMode));
             JS_SetPropertyStr(Context, Arguments[2], "mimeName",
                               JS_NewStringLen(Context, Info.MimeName.data(), Info.MimeName.size()));
             JS_SetPropertyStr(Context, Arguments[2], "security",
@@ -1439,6 +1755,7 @@ Script::Run()
             Dispatch(Task);
             DrainJobs();
         }
+        FinishRequests();
         FireTimers();
         DrainJobs();
         TaskStart = 0;

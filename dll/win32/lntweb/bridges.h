@@ -20,7 +20,9 @@ enum class BridgeKind
 
 HRESULT BridgeIds(REFIID Iid, LPOLESTR *Names, UINT Count, DISPID *Ids);
 HRESULT BridgeInvoke(void *Object, REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
-                     EXCEPINFO *Exception, UINT *ArgError);
+                     EXCEPINFO *Exception, UINT *ArgError, IServiceProvider *Caller = nullptr);
+bool BridgeHasMember(REFIID Iid, DISPID Id);
+bool BridgeMethodName(REFIID Iid, DISPID Id, BSTR *Name);
 
 class BridgeOwner
 {
@@ -68,6 +70,8 @@ const BridgeEntry *FindBridge(REFIID Iid);
 const BridgeEntry *FindBridge(const std::string &Name);
 HRESULT BridgeTypeInfo(REFIID Iid, UINT Index, ITypeInfo **Info);
 HRESULT BridgeNamedTypeInfo(const std::wstring &Name, ITypeInfo **Info);
+HRESULT BridgeClassInfo(IUnknown *Outer, const std::wstring &DispName, REFIID Iid, void **Object);
+HRESULT BridgeDispInterfaceName(REFIID Iid, std::wstring &Name);
 HRESULT BridgeEventId(REFIID Events, const std::string &Type, DISPID *Id);
 HRESULT BridgeUnsupported(const char *Interface, const char *Name);
 HRESULT BridgeOutObject(HRESULT Status, VARIANT &Result, REFIID Iid, void **Value);
@@ -105,7 +109,19 @@ inline void BridgeIn(VARIANT &Arg, double Value) { V_VT(&Arg) = VT_R8; V_R8(&Arg
 inline void BridgeIn(VARIANT &Arg, LONGLONG Value) { V_VT(&Arg) = VT_R8; V_R8(&Arg) = (double)Value; }
 inline void BridgeIn(VARIANT &Arg, ULONGLONG Value) { V_VT(&Arg) = VT_R8; V_R8(&Arg) = (double)Value; }
 inline void BridgeIn(VARIANT &Arg, SAFEARRAY *Value) { V_VT(&Arg) = VT_ARRAY | VT_VARIANT; V_ARRAY(&Arg) = Value; }
-inline void BridgeInBool(VARIANT &Arg, VARIANT_BOOL Value) { V_VT(&Arg) = VT_BOOL; V_BOOL(&Arg) = Value; }
+inline void BridgeInBool(VARIANT &Arg, VARIANT_BOOL Value)
+{
+    if (Value == VARIANT_TRUE || Value == VARIANT_FALSE)
+    {
+        V_VT(&Arg) = VT_BOOL;
+        V_BOOL(&Arg) = Value;
+    }
+    else
+    {
+        V_VT(&Arg) = VT_I2;
+        V_I2(&Arg) = Value;
+    }
+}
 template <class T>
 inline typename std::enable_if<std::is_enum<T>::value>::type
 BridgeIn(VARIANT &Arg, T Value)
@@ -137,6 +153,7 @@ BridgeOut(HRESULT Status, VARIANT &Result, VARIANT *Value)
     if (FAILED(Status))
     {
         VariantClear(&Result);
+        VariantInit(Value);
         return Status;
     }
     *Value = Result;

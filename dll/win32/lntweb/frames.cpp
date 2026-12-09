@@ -9,6 +9,7 @@
 
 #include <ole2.h>
 #include <oleidl.h>
+#include <docobj.h>
 #include <ocidl.h>
 #include <mshtml.h>
 #include <urlmon.h>
@@ -21,8 +22,6 @@
 #define LNTWEB_DIALOG_MIN_HEIGHT 100
 #define LNTWEB_DIALOG_STYLE (WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN)
 #define LNTWEB_DIALOG_EX_STYLE WS_EX_DLGMODALFRAME
-
-extern "C" HRESULT WINAPI LntWebCreateDocument(IUnknown *Outer, REFIID Iid, void **Object);
 
 namespace lntweb
 {
@@ -114,8 +113,146 @@ private:
     HWND m_View;
 };
 
+class FrameNotify final : public IPropertyNotifySink
+{
+public:
+    FrameNotify(ViewSink *Sink, const std::string &Id) : m_Sink(Sink), m_Id(Id) {}
+
+    HRESULT Advise(IUnknown *Document)
+    {
+        IConnectionPointContainer *Container = nullptr;
+        HRESULT hr;
+
+        assert(!m_Point && !m_Document);
+        hr = Document->QueryInterface(IID_IHTMLDocument2, (void **)&m_Document);
+        if (FAILED(hr))
+            return hr;
+        hr = Document->QueryInterface(IID_IConnectionPointContainer, (void **)&Container);
+        if (SUCCEEDED(hr))
+        {
+            hr = Container->FindConnectionPoint(IID_IPropertyNotifySink, &m_Point);
+            Container->Release();
+        }
+        if (SUCCEEDED(hr) && FAILED(hr = m_Point->Advise(static_cast<IPropertyNotifySink *>(this), &m_Cookie)))
+        {
+            m_Point->Release();
+            m_Point = nullptr;
+        }
+        if (FAILED(hr))
+        {
+            m_Document->Release();
+            m_Document = nullptr;
+        }
+        return hr;
+    }
+    void Unadvise()
+    {
+        if (m_Point)
+        {
+            m_Point->Unadvise(m_Cookie);
+            m_Point->Release();
+            m_Point = nullptr;
+        }
+        if (m_Document)
+        {
+            m_Document->Release();
+            m_Document = nullptr;
+        }
+        m_Sink = nullptr;
+        if (m_Window)
+        {
+            m_Window->Release();
+            m_Window = nullptr;
+        }
+        m_Tracked = false;
+    }
+    void Track(IUnknown *Window, const std::string &Url)
+    {
+        assert(Window && m_Sink);
+        Window->AddRef();
+        if (m_Window)
+            m_Window->Release();
+        m_Window = Window;
+        m_Url = Url;
+        m_Tracked = true;
+        m_Navigated = false;
+        m_Loaded = false;
+    }
+    void Untrack() { m_Tracked = false; }
+
+    STDMETHODIMP QueryInterface(REFIID Iid, void **Object) override
+    {
+        if (!Object)
+            return E_POINTER;
+        *Object = nullptr;
+        if (!IsEqualIID(Iid, IID_IUnknown) && !IsEqualIID(Iid, IID_IPropertyNotifySink))
+            return E_NOINTERFACE;
+        *Object = static_cast<IPropertyNotifySink *>(this);
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG Refs = InterlockedDecrement(&m_Refs);
+
+        assert(Refs >= 0);
+        if (!Refs)
+            delete this;
+        return Refs;
+    }
+    STDMETHODIMP OnChanged(DISPID Id) override
+    {
+        BSTR State = nullptr;
+
+        if (Id != DISPID_READYSTATE || !m_Sink || !m_Document || FAILED(m_Document->get_readyState(&State)) || !State)
+            return S_OK;
+        std::string Text = WideToUtf8(State);
+        IUnknown *Window = m_Tracked ? m_Window : nullptr;
+
+        SysFreeString(State);
+        AddRef();
+        if (Window)
+        {
+            Window->AddRef();
+            if (m_Sink && !m_Navigated && (Text == "interactive" || Text == "complete"))
+            {
+                m_Navigated = true;
+                m_Sink->FrameNavigated(Window);
+            }
+            if (m_Sink && m_Tracked && !m_Loaded && Text == "complete")
+            {
+                m_Loaded = true;
+                m_Sink->FrameLoaded(Window, m_Url);
+            }
+            Window->Release();
+        }
+        if (m_Sink)
+            m_Sink->FrameState(m_Id, Text);
+        Release();
+        return S_OK;
+    }
+    STDMETHODIMP OnRequestEdit(DISPID) override { return S_OK; }
+
+private:
+    ~FrameNotify() { assert(!m_Point && !m_Document && !m_Window); }
+
+    LONG m_Refs = 1;
+    ViewSink *m_Sink;
+    std::string m_Id;
+    IHTMLDocument2 *m_Document = nullptr;
+    IConnectionPoint *m_Point = nullptr;
+    DWORD m_Cookie = 0;
+    IUnknown *m_Window = nullptr;
+    std::string m_Url;
+    bool m_Tracked = false;
+    bool m_Navigated = false;
+    bool m_Loaded = false;
+};
+
 struct ChildFrame
 {
+    FrameNotify *Notify = nullptr;
     FrameSite *Site = nullptr;
     IOleObject *Object = nullptr;
     IOleInPlaceObject *InPlace = nullptr;
@@ -127,11 +264,17 @@ class ChildFrames
 {
 public:
     std::map<std::string, ChildFrame> Items;
+    bool Navigated = false;
 };
 
 static void
 ReleaseFrame(ChildFrame &Frame)
 {
+    if (Frame.Notify)
+    {
+        Frame.Notify->Unadvise();
+        Frame.Notify->Release();
+    }
     if (Frame.InPlace)
     {
         Frame.InPlace->InPlaceDeactivate();
@@ -180,10 +323,61 @@ LoadFrame(IOleObject *Object, const std::string &Url)
     return hr;
 }
 
+static HRESULT
+NavigateFrame(ChildFrames *Frames, ChildFrame &Frame, ViewSink *Sink, std::string Url)
+{
+    FrameNotify *Notify = Frame.Notify;
+    IOleObject *Object = Frame.Object;
+    IHTMLWindow2 *Window = Frame.Window;
+    bool First;
+    HRESULT hr;
+
+    assert(Frames && Sink && Object && Window);
+    if (Notify)
+        Notify->Untrack();
+    if (!Notify || Url.empty() || Url.rfind("about:", 0) == 0)
+        return LoadFrame(Object, Url);
+    Notify->AddRef();
+    Object->AddRef();
+    Window->AddRef();
+    First = !Frames->Navigated;
+    Frames->Navigated = true;
+    if (Sink->FrameNavigating(Window, Url, First))
+        Notify->Track(Window, Url);
+    else
+        Url = "about:blank";
+    hr = LoadFrame(Object, Url);
+    Window->Release();
+    Object->Release();
+    Notify->Release();
+    return hr;
+}
+
 ChildFrames *
 CreateChildFrames()
 {
     return new (std::nothrow) ChildFrames;
+}
+
+void
+BeforeUnloadChildFrames(ChildFrames *Frames)
+{
+    std::vector<IOleCommandTarget *> Targets;
+
+    if (!Frames)
+        return;
+    for (auto &Entry : Frames->Items)
+    {
+        IOleCommandTarget *Target = nullptr;
+
+        if (Entry.second.Object && SUCCEEDED(Entry.second.Object->QueryInterface(IID_IOleCommandTarget, (void **)&Target)) && Target)
+            Targets.push_back(Target);
+    }
+    for (IOleCommandTarget *Target : Targets)
+    {
+        Target->Exec(nullptr, OLECMDID_ONUNLOAD, OLECMDEXECOPT_DONTPROMPTUSER, nullptr, nullptr);
+        Target->Release();
+    }
 }
 
 void
@@ -203,6 +397,7 @@ void
 AttachChildFrame(ChildFrames *Frames, HWND View, ViewSink *Sink, FrameRequest &Request)
 {
     IHTMLDocument2 *Document = nullptr;
+    IUnknown *Owner;
     RECT Empty = {};
     ChildFrame Frame;
     HRESULT hr;
@@ -212,9 +407,15 @@ AttachChildFrame(ChildFrames *Frames, HWND View, ViewSink *Sink, FrameRequest &R
     if (Found != Frames->Items.end())
     {
         Request.Handle = Found->second.Handle;
+        if (Request.Reload)
+            NavigateFrame(Frames, Found->second, Sink, Request.Url);
         return;
     }
-    if (FAILED(LntWebCreateDocument(nullptr, IID_IOleObject, (void **)&Frame.Object)) || !Frame.Object)
+    Owner = Sink->FrameOwner();
+    hr = CreateFrameDocument(Owner, IID_IOleObject, (void **)&Frame.Object);
+    if (Owner)
+        Owner->Release();
+    if (FAILED(hr) || !Frame.Object)
         return;
     Frame.Site = new (std::nothrow) FrameSite(View);
     if (!Frame.Site)
@@ -223,19 +424,27 @@ AttachChildFrame(ChildFrames *Frames, HWND View, ViewSink *Sink, FrameRequest &R
         return;
     }
     Frame.Object->SetClientSite(Frame.Site);
-    hr = LoadFrame(Frame.Object, Request.Url);
-    if (SUCCEEDED(hr))
-        hr = Frame.Object->DoVerb(OLEIVERB_INPLACEACTIVATE, nullptr, Frame.Site, 0, View, &Empty);
-    if (SUCCEEDED(hr))
-        hr = Frame.Object->QueryInterface(IID_IOleInPlaceObject, (void **)&Frame.InPlace);
-    if (SUCCEEDED(hr))
-        hr = Frame.Object->QueryInterface(IID_IHTMLDocument2, (void **)&Document);
+    Frame.Notify = new (std::nothrow) FrameNotify(Sink, Request.Id);
+    if (Frame.Notify && FAILED(Frame.Notify->Advise(Frame.Object)))
+    {
+        Frame.Notify->Release();
+        Frame.Notify = nullptr;
+    }
+    hr = Frame.Object->QueryInterface(IID_IHTMLDocument2, (void **)&Document);
     if (SUCCEEDED(hr))
     {
         hr = Document->get_parentWindow(&Frame.Window);
         Document->Release();
     }
-    if (FAILED(hr) || !Frame.Window)
+    if (SUCCEEDED(hr) && !Frame.Window)
+        hr = E_FAIL;
+    if (SUCCEEDED(hr))
+        hr = NavigateFrame(Frames, Frame, Sink, Request.Url);
+    if (SUCCEEDED(hr))
+        hr = Frame.Object->DoVerb(OLEIVERB_INPLACEACTIVATE, nullptr, Frame.Site, 0, View, &Empty);
+    if (SUCCEEDED(hr))
+        hr = Frame.Object->QueryInterface(IID_IOleInPlaceObject, (void **)&Frame.InPlace);
+    if (FAILED(hr))
     {
         ReleaseFrame(Frame);
         return;

@@ -118,6 +118,7 @@ def method_name(method):
 
 NULL_OUT_INVALIDARG = {'get_fontVariant', 'get_overflow', 'getAttribute'}
 XDR_NULL_OUT_INVALIDARG = {'get_timeout'}
+MEMBER_NULL_OUT_INVALIDARG = {('IHTMLOptionElement', 'get_index'), ('IHTMLSelectElement', 'get_size'), ('IHTMLImgElement', 'get_isMap'), ('IHTMLInputElement', 'get_size'), ('IHTMLFormElement', 'item')}
 
 
 def emit_method(iface, method, known):
@@ -147,7 +148,7 @@ def emit_method(iface, method, known):
     if out and out['type'].endswith('*'):
         lines.append('        if (!%s)' % out['name'])
         style = iface.startswith('IHTMLStyle') or iface.startswith('IHTMLCSSStyleDeclaration')
-        invalid = (style and method_name(method) in NULL_OUT_INVALIDARG) or                   (iface == 'IHTMLXDomainRequest' and method_name(method) in XDR_NULL_OUT_INVALIDARG)
+        invalid = (style and method_name(method) in NULL_OUT_INVALIDARG) or                   (iface == 'IHTMLXDomainRequest' and method_name(method) in XDR_NULL_OUT_INVALIDARG) or (iface, method_name(method)) in MEMBER_NULL_OUT_INVALIDARG
         lines.append('            return %s;' % ('E_INVALIDARG' if invalid else 'E_POINTER'))
     lines.append('        HRESULT Status = m_BridgeOwner->Bridge("%s", "%s", BridgeKind::%s, Args, %d, &Result);'
                  % (iface, method['name'], method['kind'], len(ins)))
