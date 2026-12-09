@@ -2528,3 +2528,102 @@ START_TEST(DocumentScriptError)
     IOleClientSite_Release(&Site->IOleClientSite);
     CoUninitialize();
 }
+
+static const BYTE ImageGif[] = {
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0x21, 0xf9, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b };
+static const CHAR ImagePage[] =
+    "<html><head><title>img</title></head><body><img id=\"im\" src=\"lntweb_image.gif\"></body></html>";
+
+static BOOL WriteTempFile(LPCWSTR Name, const VOID *Data, DWORD Size, WCHAR *Path)
+{
+    HANDLE File;
+    DWORD Written = 0;
+
+    GetTempPathW(MAX_PATH, Path);
+    StringCchCatW(Path, MAX_PATH, Name);
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile(%ls) failed %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    WriteFile(File, Data, Size, &Written, NULL);
+    CloseHandle(File);
+    return Written == Size;
+}
+
+START_TEST(DocumentImageLoad)
+{
+    IHTMLDocument2 *Document;
+    IHTMLDocument3 *Document3 = NULL;
+    IPersistMoniker *MonikerPersist = NULL;
+    IMoniker *Moniker = NULL;
+    IHTMLElement *Element = NULL;
+    IHTMLImgElement *Image = NULL;
+    SINK *Sink;
+    WCHAR PagePath[MAX_PATH], ImagePath[MAX_PATH], Url[INTERNET_MAX_URL_LENGTH];
+    VARIANT_BOOL Complete = VARIANT_FALSE;
+    DWORD Size, Cookie;
+    BSTR Id;
+    HRESULT hr;
+
+    CoInitialize(NULL);
+    Document = CreateDocument();
+    if (!Document)
+    {
+        win_skip("CLSID_HTMLDocument cannot be created\n");
+        CoUninitialize();
+        return;
+    }
+    Sink = CreateSink();
+    ok(WriteTempFile(L"lntweb_image.gif", ImageGif, sizeof(ImageGif), ImagePath), "the image file was not written\n");
+    ok(WriteTempFile(L"lntweb_image.html", ImagePage, sizeof(ImagePage) - 1, PagePath), "the page file was not written\n");
+    Size = ARRAYSIZE(Url);
+    hr = UrlCreateFromPathW(PagePath, Url, &Size, 0);
+    ok(hr == S_OK, "UrlCreateFromPath returned %08lx\n", hr);
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&MonikerPersist);
+    ok(hr == S_OK, "QueryInterface(IPersistMoniker) returned %08lx\n", hr);
+    if (Moniker && MonikerPersist)
+    {
+        Cookie = Advise((IUnknown *)Document, &IID_IPropertyNotifySink, &Sink->IUnknown, "IPropertyNotifySink");
+        hr = IPersistMoniker_Load(MonikerPersist, FALSE, Moniker, NULL, 0);
+        ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
+        ok(WaitForComplete(Document, Sink), "the document did not reach READYSTATE_COMPLETE\n");
+        hr = IHTMLDocument2_QueryInterface(Document, &IID_IHTMLDocument3, (VOID **)&Document3);
+        ok(hr == S_OK, "QueryInterface(IHTMLDocument3) returned %08lx\n", hr);
+        if (Document3)
+        {
+            Id = SysAllocString(L"im");
+            hr = IHTMLDocument3_getElementById(Document3, Id, &Element);
+            SysFreeString(Id);
+            ok(hr == S_OK && Element, "getElementById(im) returned %08lx %p\n", hr, Element);
+            IHTMLDocument3_Release(Document3);
+        }
+        if (Element)
+        {
+            hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLImgElement, (VOID **)&Image);
+            ok(hr == S_OK, "QueryInterface(IHTMLImgElement) returned %08lx\n", hr);
+            IHTMLElement_Release(Element);
+        }
+        if (Image)
+        {
+            hr = IHTMLImgElement_get_complete(Image, &Complete);
+            ok(hr == S_OK, "get_complete returned %08lx\n", hr);
+            ok(Complete == VARIANT_TRUE, "an image in the parsed page is not complete when the document is: %x\n", Complete);
+            IHTMLImgElement_Release(Image);
+        }
+        Unadvise((IUnknown *)Document, &IID_IPropertyNotifySink, Cookie);
+    }
+    if (Moniker)
+        IMoniker_Release(Moniker);
+    if (MonikerPersist)
+        IPersistMoniker_Release(MonikerPersist);
+    IHTMLDocument2_Release(Document);
+    PumpMessages();
+    HeapFree(GetProcessHeap(), 0, Sink);
+    DeleteFileW(PagePath);
+    DeleteFileW(ImagePath);
+    CoUninitialize();
+}
