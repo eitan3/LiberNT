@@ -11207,6 +11207,24 @@ static bool check_define_prop_flags(int prop_flags, int flags)
     return true;
 }
 
+static bool is_define_writable_violation(int prop_flags, int flags)
+{
+    if (prop_flags & (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE))
+        return false;
+    if ((prop_flags & JS_PROP_TMASK) == JS_PROP_GETSET)
+        return false;
+    if (flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET))
+        return false;
+    if ((flags & (JS_PROP_HAS_CONFIGURABLE | JS_PROP_CONFIGURABLE)) ==
+        (JS_PROP_HAS_CONFIGURABLE | JS_PROP_CONFIGURABLE))
+        return false;
+    if ((flags & JS_PROP_HAS_ENUMERABLE) &&
+        (flags & JS_PROP_ENUMERABLE) != (prop_flags & JS_PROP_ENUMERABLE))
+        return false;
+    return (flags & (JS_PROP_HAS_WRITABLE | JS_PROP_WRITABLE)) ==
+        (JS_PROP_HAS_WRITABLE | JS_PROP_WRITABLE);
+}
+
 /* ensure that the shape can be safely modified */
 static int js_shape_prepare_update(JSContext *ctx, JSObject *p,
                                    JSShapeProperty **pprs)
@@ -11289,8 +11307,12 @@ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
         }
         /* property already exists */
         if (!check_define_prop_flags(prs->flags, flags)) {
+            if (is_define_writable_violation(prs->flags, flags))
+                goto not_writable;
         not_configurable:
             return JS_ThrowTypeErrorOrFalse(ctx, flags, "property is not configurable");
+        not_writable:
+            return JS_ThrowTypeErrorOrFalse(ctx, flags, "property is not writable");
         }
 
         if ((prs->flags & JS_PROP_TMASK) == JS_PROP_AUTOINIT) {
@@ -11373,7 +11395,7 @@ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
                     if ((prs->flags & (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE)) == 0 &&
                         (flags & JS_PROP_HAS_VALUE)) {
                         if (!js_same_value(ctx, val, pr->u.value)) {
-                            goto not_configurable;
+                            goto not_writable;
                         } else {
                             return true;
                         }
@@ -41589,7 +41611,10 @@ static int js_obj_to_desc(JSContext *ctx, JSPropertyDescriptor *d,
     }
     if ((flags & (JS_PROP_HAS_SET | JS_PROP_HAS_GET)) &&
         (flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE))) {
-        JS_ThrowTypeError(ctx, "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+        if (flags & JS_PROP_HAS_VALUE)
+            JS_ThrowTypeError(ctx, "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+        else
+            JS_ThrowTypeError(ctx, "Invalid property descriptor. Cannot both specify accessors and a writable attribute");
         goto fail;
     }
     d->flags = flags;

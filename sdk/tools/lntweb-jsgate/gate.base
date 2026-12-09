@@ -10,7 +10,7 @@ TEST dm_9_9 oks=5682 fails=560
 TEST dm_10_10_abc oks=5849 fails=609
 TEST dm_11_11 oks=6117 fails=634
 TEST dm_11_edge_123 oks=6117 fails=634
-TEST es5_11 oks=1154 fails=65
+TEST es5_11 oks=1157 fails=62
 TEST render_5 oks=0 fails=1
 TEST render_9 oks=0 fails=1
 TEST render_11 oks=0 fails=1
@@ -2918,9 +2918,6 @@ FAIL es5_11	/index.html:Number toLocaleString: called on undefined threw 2148144
 FAIL es5_11	/index.html:Number toLocaleString: called on nullDisp threw 2148144009
 FAIL es5_11	/index.html:getOwnPropertyDescriptor: desc.configurable = true expected false
 FAIL es5_11	/index.html:getOwnPropertyDescriptor: Got exception invalid 'in' operand
-FAIL es5_11	/index.html:defineProperty: got exception 800a13d6 expected 800a13d7
-FAIL es5_11	/index.html:defineProperty: got exception 800a13d6 expected 800a13d7
-FAIL es5_11	/index.html:defineProperty: got exception 800a01bd expected 800a13ac
 FAIL es5_11	/index.html:property_definitions: desc.get.prototype = undefined
 FAIL es5_11	/index.html:property_definitions: desc.set.prototype = undefined
 FAIL es5_11	/index.html:property_definitions: desc.set.prototype = undefined
