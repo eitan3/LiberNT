@@ -1331,6 +1331,7 @@ private:
 };
 
 static HRESULT CurrentLocation(BridgeImplIHTMLWindow2 *Source, IHTMLLocation **Current);
+static HRESULT DetachedLocation(BridgeImplIHTMLWindow2 *Source, bool Protocol, BSTR *Value);
 
 class LocationProxy final : public IHTMLLocation, public IDispatchEx
 {
@@ -1408,9 +1409,21 @@ public:
         LNTWEB_LOCATION_FORWARD(Invoke(Id, Iid, Lcid, Flags, Params, Result, Exception, ArgError))
 
     STDMETHODIMP put_href(BSTR v) override LNTWEB_LOCATION_FORWARD(put_href(v))
-    STDMETHODIMP get_href(BSTR *p) override LNTWEB_LOCATION_FORWARD(get_href(p))
+    STDMETHODIMP get_href(BSTR *p) override
+    {
+        HRESULT Detached = DetachedLocation(m_Source, false, p);
+        if (Detached != S_FALSE)
+            return Detached;
+        LNTWEB_LOCATION_FORWARD(get_href(p))
+    }
     STDMETHODIMP put_protocol(BSTR v) override LNTWEB_LOCATION_FORWARD(put_protocol(v))
-    STDMETHODIMP get_protocol(BSTR *p) override LNTWEB_LOCATION_FORWARD(get_protocol(p))
+    STDMETHODIMP get_protocol(BSTR *p) override
+    {
+        HRESULT Detached = DetachedLocation(m_Source, true, p);
+        if (Detached != S_FALSE)
+            return Detached;
+        LNTWEB_LOCATION_FORWARD(get_protocol(p))
+    }
     STDMETHODIMP put_host(BSTR v) override LNTWEB_LOCATION_FORWARD(put_host(v))
     STDMETHODIMP get_host(BSTR *p) override LNTWEB_LOCATION_FORWARD(get_host(p))
     STDMETHODIMP put_hostname(BSTR v) override LNTWEB_LOCATION_FORWARD(put_hostname(v))
@@ -1426,7 +1439,13 @@ public:
     STDMETHODIMP reload(VARIANT_BOOL flag) override LNTWEB_LOCATION_FORWARD(reload(flag))
     STDMETHODIMP replace(BSTR bstr) override LNTWEB_LOCATION_FORWARD(replace(bstr))
     STDMETHODIMP assign(BSTR bstr) override LNTWEB_LOCATION_FORWARD(assign(bstr))
-    STDMETHODIMP toString(BSTR *String) override LNTWEB_LOCATION_FORWARD(toString(String))
+    STDMETHODIMP toString(BSTR *String) override
+    {
+        HRESULT Detached = DetachedLocation(m_Source, false, String);
+        if (Detached != S_FALSE)
+            return Detached;
+        LNTWEB_LOCATION_FORWARD(toString(String))
+    }
 
     STDMETHODIMP GetDispID(BSTR Name, DWORD Flags, DISPID *Id) override
         LNTWEB_LOCATION_FORWARD_EX(GetDispID(Name, Flags, Id))
@@ -1555,8 +1574,13 @@ public:
 
     void FireLoad();
     void FireError(const std::string &Message, const std::wstring &Url, int Line);
-    void Detach() { m_Owner = nullptr; }
+    void Detach(const std::string &Url)
+    {
+        m_DetachedUrl = Url;
+        m_Owner = nullptr;
+    }
     Document *Owner() const { return m_Owner; }
+    const std::string &DetachedUrl() const { return m_DetachedUrl; }
     HRESULT QueryScriptSite(REFIID Iid, void **Object);
     void ResetScriptSite();
     HRESULT InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
@@ -1575,6 +1599,7 @@ private:
     WindowServices m_Services{ this };
     IHTMLDocument2 *m_Detached = nullptr;
     LocationProxy *m_Location = nullptr;
+    std::string m_DetachedUrl;
 };
 
 class DocumentNode;
@@ -4997,7 +5022,7 @@ Document::~Document()
     if (m_Accel)
         DestroyAcceleratorTable(m_Accel);
     if (m_Window)
-        m_Window->Detach();
+        m_Window->Detach(m_Url);
     if (m_FrameParent)
         m_FrameParent->Release();
     if (m_Node)
@@ -5888,6 +5913,24 @@ CurrentLocation(BridgeImplIHTMLWindow2 *Source, IHTMLLocation **Current)
     if (!Owner)
         return Source->BridgeImplIHTMLWindow2::get_location(Current);
     return Owner->BridgeImplIHTMLDocument2::get_location(Current);
+}
+
+static HRESULT
+DetachedLocation(BridgeImplIHTMLWindow2 *Source, bool Protocol, BSTR *Value)
+{
+    if (!Source || static_cast<Window *>(Source)->Owner())
+        return S_FALSE;
+    if (!Value)
+        return E_POINTER;
+    /* FIXME: only href, protocol and toString answer from the released document's URL; the other members fail */
+    std::wstring Url = Utf8ToWide(static_cast<Window *>(Source)->DetachedUrl());
+    size_t Colon = Url.find(L':');
+    if (Url.empty())
+        Url = L"about:blank";
+    if (Protocol)
+        Url = Colon == std::wstring::npos ? std::wstring(L"about:") : Url.substr(0, Colon + 1);
+    *Value = SysAllocString(Url.c_str());
+    return *Value ? S_OK : E_OUTOFMEMORY;
 }
 
 class ScriptCaller final : public IServiceProvider
@@ -6819,12 +6862,17 @@ FrameParentMode(IHTMLWindow2 *Parent)
 void
 Document::Start()
 {
+    int ParentMode;
+
+    if (!m_Pending)
+        return;
+    ParentMode = FrameParentMode(m_FrameParent);
     if (!m_Pending)
         return;
     m_Pending = false;
     m_Info.InPlaceActive = m_InPlaceActive;
     m_Info.DesignMode = m_UserMode == UserMode::Edit;
-    m_Info.ParentMode = FrameParentMode(m_FrameParent);
+    m_Info.ParentMode = ParentMode;
     if (!LoadView(m_View, m_Html, m_Url, true, m_Info))
     {
         SetState(READYSTATE_INTERACTIVE);
