@@ -9023,6 +9023,38 @@
             if (row)
                 row.parentNode.removeChild(row);
         }),
+        "IHTMLTable.caption": value(function () { return [...this.children].find(c => c.localName === "caption") || null; }),
+        "IHTMLTable.createCaption": method(function () {
+            const caption = [...this.children].find(c => c.localName === "caption");
+            return caption || this.insertBefore(this.ownerDocument.createElement("caption"), this.firstChild);
+        }),
+        "IHTMLTable.deleteCaption": method(function () {
+            const caption = [...this.children].find(c => c.localName === "caption");
+            if (caption)
+                this.removeChild(caption);
+        }),
+        "IHTMLTable.createTHead": method(function () {
+            const head = [...this.children].find(c => c.localName === "thead");
+            if (head)
+                return head;
+            let ref = this.firstChild;
+            while (ref && (ref.nodeType !== 1 || ref.localName === "caption" || ref.localName === "colgroup"))
+                ref = ref.nextSibling;
+            return this.insertBefore(this.ownerDocument.createElement("thead"), ref);
+        }),
+        "IHTMLTable.deleteTHead": method(function () {
+            const head = [...this.children].find(c => c.localName === "thead");
+            if (head)
+                this.removeChild(head);
+        }),
+        "IHTMLTable.createTFoot": method(function () {
+            return [...this.children].find(c => c.localName === "tfoot") || this.appendChild(this.ownerDocument.createElement("tfoot"));
+        }),
+        "IHTMLTable.deleteTFoot": method(function () {
+            const foot = [...this.children].find(c => c.localName === "tfoot");
+            if (foot)
+                this.removeChild(foot);
+        }),
 
         "IHTMLTableSection.rows": value(function () { return elements([...this.children].filter(c => c.localName === "tr")); }),
         "IHTMLTableSection.align": keywordAttr("align", ALIGN_KEYWORDS),

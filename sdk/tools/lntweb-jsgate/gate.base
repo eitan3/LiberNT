@@ -6,10 +6,10 @@ TEST dm_5_5 oks=2818 fails=47
 TEST dm_5_6 oks=2818 fails=47
 TEST dm_7_7 oks=2818 fails=47
 TEST dm_8_8 oks=4169 fails=47
-TEST dm_9_9 oks=6173 fails=146
-TEST dm_10_10_abc oks=6389 fails=147
-TEST dm_11_11 oks=6640 fails=181
-TEST dm_11_edge_123 oks=6640 fails=181
+TEST dm_9_9 oks=6180 fails=139
+TEST dm_10_10_abc oks=6396 fails=140
+TEST dm_11_11 oks=6647 fails=174
+TEST dm_11_edge_123 oks=6647 fails=174
 TEST es5_11 oks=1774 fails=46
 TEST render_5 oks=12 fails=0
 TEST render_9 oks=12 fails=0
@@ -372,13 +372,6 @@ FAIL dm_9_9	/index.html?9:prototype props: disabled is a prop of HTMLSelectEleme
 FAIL dm_9_9	/index.html?9:prototype props: disabled is a prop of HTMLStyleElement.prototype
 FAIL dm_9_9	/index.html?9:prototype props: innerHTML is a prop of HTMLStyleElement.prototype
 FAIL dm_9_9	/index.html?9:prototype props: innerText is a prop of HTMLStyleElement.prototype
-FAIL dm_9_9	/index.html?9:prototype props: caption not a prop of HTMLTableElement.prototype
-FAIL dm_9_9	/index.html?9:prototype props: createCaption not a prop of HTMLTableElement.prototype
-FAIL dm_9_9	/index.html?9:prototype props: createTFoot not a prop of HTMLTableElement.prototype
-FAIL dm_9_9	/index.html?9:prototype props: createTHead not a prop of HTMLTableElement.prototype
-FAIL dm_9_9	/index.html?9:prototype props: deleteCaption not a prop of HTMLTableElement.prototype
-FAIL dm_9_9	/index.html?9:prototype props: deleteTFoot not a prop of HTMLTableElement.prototype
-FAIL dm_9_9	/index.html?9:prototype props: deleteTHead not a prop of HTMLTableElement.prototype
 FAIL dm_9_9	/index.html?9:prototype props: firstPage not a prop of HTMLTableElement.prototype
 FAIL dm_9_9	/index.html?9:prototype props: lastPage not a prop of HTMLTableElement.prototype
 FAIL dm_9_9	/index.html?9:prototype props: moveRow not a prop of HTMLTableElement.prototype
@@ -517,13 +510,6 @@ FAIL dm_10_10_abc	/index.html?10:prototype props: validationMessage not a prop o
 FAIL dm_10_10_abc	/index.html?10:prototype props: disabled is a prop of HTMLStyleElement.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: innerHTML is a prop of HTMLStyleElement.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: innerText is a prop of HTMLStyleElement.prototype
-FAIL dm_10_10_abc	/index.html?10:prototype props: caption not a prop of HTMLTableElement.prototype
-FAIL dm_10_10_abc	/index.html?10:prototype props: createCaption not a prop of HTMLTableElement.prototype
-FAIL dm_10_10_abc	/index.html?10:prototype props: createTFoot not a prop of HTMLTableElement.prototype
-FAIL dm_10_10_abc	/index.html?10:prototype props: createTHead not a prop of HTMLTableElement.prototype
-FAIL dm_10_10_abc	/index.html?10:prototype props: deleteCaption not a prop of HTMLTableElement.prototype
-FAIL dm_10_10_abc	/index.html?10:prototype props: deleteTFoot not a prop of HTMLTableElement.prototype
-FAIL dm_10_10_abc	/index.html?10:prototype props: deleteTHead not a prop of HTMLTableElement.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: firstPage not a prop of HTMLTableElement.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: lastPage not a prop of HTMLTableElement.prototype
 FAIL dm_10_10_abc	/index.html?10:prototype props: moveRow not a prop of HTMLTableElement.prototype
@@ -691,13 +677,6 @@ FAIL dm_11_11	/index.html?11:prototype props: validationMessage not a prop of HT
 FAIL dm_11_11	/index.html?11:prototype props: disabled is a prop of HTMLStyleElement.prototype
 FAIL dm_11_11	/index.html?11:prototype props: innerHTML is a prop of HTMLStyleElement.prototype
 FAIL dm_11_11	/index.html?11:prototype props: innerText is a prop of HTMLStyleElement.prototype
-FAIL dm_11_11	/index.html?11:prototype props: caption not a prop of HTMLTableElement.prototype
-FAIL dm_11_11	/index.html?11:prototype props: createCaption not a prop of HTMLTableElement.prototype
-FAIL dm_11_11	/index.html?11:prototype props: createTFoot not a prop of HTMLTableElement.prototype
-FAIL dm_11_11	/index.html?11:prototype props: createTHead not a prop of HTMLTableElement.prototype
-FAIL dm_11_11	/index.html?11:prototype props: deleteCaption not a prop of HTMLTableElement.prototype
-FAIL dm_11_11	/index.html?11:prototype props: deleteTFoot not a prop of HTMLTableElement.prototype
-FAIL dm_11_11	/index.html?11:prototype props: deleteTHead not a prop of HTMLTableElement.prototype
 FAIL dm_11_11	/index.html?11:prototype props: moveRow not a prop of HTMLTableElement.prototype
 FAIL dm_11_11	/index.html?11:prototype props: moveRow not a prop of HTMLTableSectionElement.prototype
 FAIL dm_11_11	/index.html?11:prototype props: disabled is a prop of HTMLTextAreaElement.prototype
@@ -872,13 +851,6 @@ FAIL dm_11_edge_123	/index.html?11:prototype props: validationMessage not a prop
 FAIL dm_11_edge_123	/index.html?11:prototype props: disabled is a prop of HTMLStyleElement.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: innerHTML is a prop of HTMLStyleElement.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: innerText is a prop of HTMLStyleElement.prototype
-FAIL dm_11_edge_123	/index.html?11:prototype props: caption not a prop of HTMLTableElement.prototype
-FAIL dm_11_edge_123	/index.html?11:prototype props: createCaption not a prop of HTMLTableElement.prototype
-FAIL dm_11_edge_123	/index.html?11:prototype props: createTFoot not a prop of HTMLTableElement.prototype
-FAIL dm_11_edge_123	/index.html?11:prototype props: createTHead not a prop of HTMLTableElement.prototype
-FAIL dm_11_edge_123	/index.html?11:prototype props: deleteCaption not a prop of HTMLTableElement.prototype
-FAIL dm_11_edge_123	/index.html?11:prototype props: deleteTFoot not a prop of HTMLTableElement.prototype
-FAIL dm_11_edge_123	/index.html?11:prototype props: deleteTHead not a prop of HTMLTableElement.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: moveRow not a prop of HTMLTableElement.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: moveRow not a prop of HTMLTableSectionElement.prototype
 FAIL dm_11_edge_123	/index.html?11:prototype props: disabled is a prop of HTMLTextAreaElement.prototype
