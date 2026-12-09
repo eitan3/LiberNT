@@ -10,7 +10,7 @@ TEST dm_9_9 oks=5688 fails=560
 TEST dm_10_10_abc oks=5855 fails=609
 TEST dm_11_11 oks=6123 fails=634
 TEST dm_11_edge_123 oks=6123 fails=634
-TEST es5_11 oks=1158 fails=61
+TEST es5_11 oks=1160 fails=59
 TEST render_5 oks=0 fails=1
 TEST render_9 oks=0 fails=1
 TEST render_11 oks=0 fails=1
@@ -2921,8 +2921,6 @@ FAIL es5_11	/index.html:property_definitions: desc.set.prototype = undefined
 FAIL es5_11	/index.html:property_definitions: desc.set.prototype = undefined
 FAIL es5_11	/index.html:property_definitions: desc.get.prototype = undefined
 FAIL es5_11	/index.html:property_definitions: desc.get.prototype = undefined
-FAIL es5_11	/index.html:string_split: r.length = 0
-FAIL es5_11	/index.html:string_split: r[0] = undefined
 FAIL es5_11	/index.html:getPrototypeOf: Object.getPrototypeOf(non-JS obj) = [object Object]
 FAIL es5_11	/index.html:bind: f.toString() = function bound test() {
 FAIL es5_11	/index.html:bind: f.toString() = function bound push() {

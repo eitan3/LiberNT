@@ -225,6 +225,12 @@
                 return plain.apply(this, arguments);
             } }[name] });
         }
+        const stringSplit = g.String.prototype.split;
+        Object.defineProperty(g.String.prototype, "split", { configurable: true, writable: true, enumerable: false, value: { split(separator, limit) {
+            if (separator === undefined && this !== null && this !== undefined)
+                return [String(this)];
+            return stringSplit.apply(this, arguments);
+        } }.split });
         const regexpProto = g.RegExp.prototype, regexpToString = regexpProto.toString;
         const sourceGet = Object.getOwnPropertyDescriptor(regexpProto, "source").get;
         Object.defineProperty(regexpProto, "toString", { configurable: true, writable: true, enumerable: false, value: { toString() {
