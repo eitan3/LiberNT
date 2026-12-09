@@ -1,11 +1,11 @@
 TEST jstest oks=135 fails=0
 TEST exectest oks=29 fails=0
 TEST events oks=140 fails=0
-TEST dm_0_q oks=2775 fails=81
-TEST dm_5_5 oks=2775 fails=81
-TEST dm_5_6 oks=2775 fails=81
-TEST dm_7_7 oks=2775 fails=81
-TEST dm_8_8 oks=3973 fails=118
+TEST dm_0_q oks=2776 fails=80
+TEST dm_5_5 oks=2776 fails=80
+TEST dm_5_6 oks=2776 fails=80
+TEST dm_7_7 oks=2776 fails=80
+TEST dm_8_8 oks=3974 fails=117
 TEST dm_9_9 oks=5688 fails=560
 TEST dm_10_10_abc oks=5855 fails=609
 TEST dm_11_11 oks=6123 fails=634
@@ -48,7 +48,6 @@ FAIL dm_0_q	/index.html?0:attr_props: attributes.length = 1
 FAIL dm_0_q	/index.html?0:attr_props: localName found in attribute.
 FAIL dm_0_q	/index.html?0:attr_props: ownerElement found in attribute.
 FAIL dm_0_q	/index.html?0:attr_props: Got exception 'innerText' is read-only
-FAIL dm_0_q	/index.html?0:doc_props: mimeType = undefined
 FAIL dm_0_q	/index.html?0:frame_props: contentDocument found in element.
 FAIL dm_0_q	/index.html?0:frame_props: contentDocument found in element.
 FAIL dm_0_q	/index.html?0:stylesheet_props: addImport not found in style sheet.
@@ -129,7 +128,6 @@ FAIL dm_5_5	/index.html?5:attr_props: attributes.length = 1
 FAIL dm_5_5	/index.html?5:attr_props: localName found in attribute.
 FAIL dm_5_5	/index.html?5:attr_props: ownerElement found in attribute.
 FAIL dm_5_5	/index.html?5:attr_props: Got exception 'innerText' is read-only
-FAIL dm_5_5	/index.html?5:doc_props: mimeType = undefined
 FAIL dm_5_5	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_5	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_5	/index.html?5:stylesheet_props: addImport not found in style sheet.
@@ -210,7 +208,6 @@ FAIL dm_5_6	/index.html?5:attr_props: attributes.length = 1
 FAIL dm_5_6	/index.html?5:attr_props: localName found in attribute.
 FAIL dm_5_6	/index.html?5:attr_props: ownerElement found in attribute.
 FAIL dm_5_6	/index.html?5:attr_props: Got exception 'innerText' is read-only
-FAIL dm_5_6	/index.html?5:doc_props: mimeType = undefined
 FAIL dm_5_6	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_6	/index.html?5:frame_props: contentDocument found in element.
 FAIL dm_5_6	/index.html?5:stylesheet_props: addImport not found in style sheet.
@@ -291,7 +288,6 @@ FAIL dm_7_7	/index.html?7:attr_props: attributes.length = 1
 FAIL dm_7_7	/index.html?7:attr_props: localName found in attribute.
 FAIL dm_7_7	/index.html?7:attr_props: ownerElement found in attribute.
 FAIL dm_7_7	/index.html?7:attr_props: Got exception 'innerText' is read-only
-FAIL dm_7_7	/index.html?7:doc_props: mimeType = undefined
 FAIL dm_7_7	/index.html?7:frame_props: contentDocument found in element.
 FAIL dm_7_7	/index.html?7:frame_props: contentDocument found in element.
 FAIL dm_7_7	/index.html?7:stylesheet_props: addImport not found in style sheet.
@@ -370,7 +366,6 @@ FAIL dm_8_8	/index.html?8:elem_props: atomic not found in element.
 FAIL dm_8_8	/index.html?8:elem_props: querySelectorAll not found in element.
 FAIL dm_8_8	/index.html?8:elem_props: fileSize not found in element.
 FAIL dm_8_8	/index.html?8:attr_props: localName found in attribute.
-FAIL dm_8_8	/index.html?8:doc_props: mimeType = undefined
 FAIL dm_8_8	/index.html?8:stylesheet_props: addImport not found in style sheet.
 FAIL dm_8_8	/index.html?8:stylesheet_props: removeImport not found in style sheet.
 FAIL dm_8_8	/index.html?8:rect_props: width found in rect object.

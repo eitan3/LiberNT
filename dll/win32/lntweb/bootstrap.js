@@ -2615,6 +2615,8 @@
                 bridgeProp(docProto, "fileSize", "IHTMLDocument2.fileSize", false);
             }
             bridgeProp(g.Document && g.Document.prototype || docProto, "parentWindow", "IHTMLDocument2.parentWindow", false);
+            if (mode < 9)
+                bridgeProp(docProto, "mimeType", "IHTMLDocument2.mimeType", false);
             if (mode < 9 && docProto && !("onstorage" in docProto))
                 handlerAccessors(docProto, ["storage"], null);
             if (mode >= 9 && g.Node && !("prefix" in g.Node.prototype))
