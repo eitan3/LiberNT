@@ -1328,6 +1328,61 @@ Done:
     IHTMLDocument2_Release(Document);
 }
 
+static const CHAR ScriptedInputPage[] =
+    "<html><body><input id=in><input id=box type=checkbox>"
+    "<script>document.getElementById('in').value = 'typed'; document.getElementById('box').checked = true;</script></body></html>";
+
+static VOID TestRenderKeepsAttributes(VOID)
+{
+    IHTMLDocument2 *Document = CreateDocument();
+    IHTMLInputElement *Input = NULL;
+    IHTMLElement *Element;
+    VARIANT_BOOL Checked = VARIANT_FALSE;
+    BSTR Value = NULL;
+    HRESULT hr;
+
+    if (!Document)
+        return;
+    LoadText(Document, ScriptedInputPage);
+
+    Element = ElementById(Document, L"in");
+    if (Element)
+    {
+        IHTMLElement_QueryInterface(Element, &IID_IHTMLInputElement, (VOID **)&Input);
+        ok(Input != NULL, "no IHTMLInputElement\n");
+        if (Input)
+        {
+            hr = IHTMLInputElement_get_value(Input, &Value);
+            ok(hr == S_OK && Value && !wcscmp(Value, L"typed"), "value %08lx \"%ls\"\n", hr, Value ? Value : L"(null)");
+            SysFreeString(Value);
+            Value = (BSTR)(ULONG_PTR)1;
+            hr = IHTMLInputElement_get_defaultValue(Input, &Value);
+            ok(hr == S_OK && !Value, "defaultValue %08lx \"%ls\"\n", hr, Value ? Value : L"(null)");
+            SysFreeString(Value);
+            IHTMLInputElement_Release(Input);
+            Input = NULL;
+        }
+        IHTMLElement_Release(Element);
+    }
+
+    Element = ElementById(Document, L"box");
+    if (Element)
+    {
+        IHTMLElement_QueryInterface(Element, &IID_IHTMLInputElement, (VOID **)&Input);
+        if (Input)
+        {
+            hr = IHTMLInputElement_get_checked(Input, &Checked);
+            ok(hr == S_OK && Checked == VARIANT_TRUE, "checked %08lx %d\n", hr, Checked);
+            Checked = VARIANT_TRUE;
+            hr = IHTMLInputElement_get_defaultChecked(Input, &Checked);
+            ok(hr == S_OK && Checked == VARIANT_FALSE, "defaultChecked %08lx %d\n", hr, Checked);
+            IHTMLInputElement_Release(Input);
+        }
+        IHTMLElement_Release(Element);
+    }
+    IHTMLDocument2_Release(Document);
+}
+
 static VOID TestOpenWindow(VOID)
 {
     IHTMLDocument2 *Document = CreateDocument();
@@ -1717,6 +1772,7 @@ START_TEST(DocumentMembers)
 {
     OleInitialize(NULL);
     TestDocumentState();
+    TestRenderKeepsAttributes();
     TestCommands();
     TestClipboard();
     TestLayout();
