@@ -691,6 +691,7 @@
         loadInfo = info || {};
         inPlaceActive = !!loadInfo.inPlaceActive;
         parentMode = Math.min(11, +loadInfo.parentMode || 0);
+        documentModes = null;
         windowState = { opener: null, status: "", defaultStatus: "" };
         const dom = __lntParseHTML(html);
         const window = dom.window;
@@ -1900,6 +1901,8 @@
             tbody: "TableSection", td: "TableDataCell", template: "Unknown", textarea: "TextArea", tfoot: "TableSection", th: "TableHeaderCell",
             thead: "TableSection", time: "Unknown", title: "Title", tr: "TableRow", track: "Track", tt: "Phrase", u: "Phrase", ul: "UList",
             var: "Phrase", video: "Video", winetest: "Unknown" };
+        const IE_ELEMENT_TAGS = new Set(["article", "aside", "figcaption", "figure", "footer", "header", "mark", "nav", "noframes", "noscript",
+                                         "section", "wbr"]);
         const ieAdopted = new WeakSet();
         const IE_SVG_IFACES = { svg: "SVGSVGElement", circle: "SVGCircleElement", tspan: "SVGTSpanElement" };
         const ieRetag = el => {
@@ -1912,10 +1915,11 @@
             }
             if (!el || el.nodeType !== 1 || (el.namespaceURI && el.namespaceURI !== "http://www.w3.org/1999/xhtml"))
                 return el;
-            const tag = String(el.localName).toLowerCase();
-            const ctor = Object.prototype.hasOwnProperty.call(IE_TAG_IFACES, tag) ? g["HTML" + IE_TAG_IFACES[tag] + "Element"] : null;
-            const target = typeof ctor === "function" ? ctor.prototype : null, cur = Object.getPrototypeOf(el);
-            if (!target || !cur || cur === target || (DATABINDING.has(tag) && documentMode(el.ownerDocument || g.document) < 11))
+            const tag = String(el.localName).toLowerCase(), cur = Object.getPrototypeOf(el);
+            const generic = g.HTMLElement && cur === g.HTMLElement.prototype && !IE_ELEMENT_TAGS.has(tag) ? g.HTMLUnknownElement : null;
+            const ctor = Object.prototype.hasOwnProperty.call(IE_TAG_IFACES, tag) ? g["HTML" + IE_TAG_IFACES[tag] + "Element"] : generic;
+            const target = typeof ctor === "function" ? ctor.prototype : null;
+            if (!target || !cur || cur === target)
                 return el;
             if (reflectProtoSet.has(cur) && Object.getPrototypeOf(cur) === target && ieReflectMergeable(tag, reflectMode(el))) {
                 reflectInstall(target, tag, reflectMode(el));
@@ -1924,6 +1928,11 @@
             }
             if (Object.prototype.isPrototypeOf.call(target, el))
                 return el;
+            if (IE_TAG_IFACES[tag] === "Unknown" && g.HTMLElement && Object.getPrototypeOf(target) === g.HTMLElement.prototype
+                && Object.prototype.isPrototypeOf.call(g.HTMLElement.prototype, cur)) {
+                Object.setPrototypeOf(el, target);
+                return el;
+            }
             if (Object.prototype.isPrototypeOf.call(cur, target)) {
                 Object.setPrototypeOf(el, target);
                 return el;
@@ -2043,13 +2052,37 @@
                 Object.defineProperty(owner, "toString", { configurable: true, writable: true, enumerable: false, value: serialize });
                 if (nodeProto)
                     Object.defineProperty(nodeProto, "toString", { configurable: true, writable: true, enumerable: false, value: nodeToString });
+                const swapped = [];
+                for (const [proto, markupFn] of ieMarkupOverrides) {
+                    const desc = Object.getOwnPropertyDescriptor(proto, "toString");
+                    if (desc && !mine.has(desc.value))
+                        continue;
+                    swapped.push([proto, desc]);
+                    if (markupFn)
+                        Object.defineProperty(proto, "toString", { configurable: true, writable: true, enumerable: false, value: markupFn });
+                    else
+                        delete proto.toString;
+                }
                 try { return fn.apply(self, args); }
                 finally {
+                    for (const [proto, desc] of swapped)
+                        if (desc)
+                            Object.defineProperty(proto, "toString", desc);
+                        else
+                            delete proto.toString;
                     delete owner.toString;
                     if (nodeProto)
                         delete nodeProto.toString;
                 }
             };
+            let inner = owner;
+            while (inner && !own(inner, "innerHTML"))
+                inner = Object.getPrototypeOf(inner);
+            const innerDesc = inner && Object.getOwnPropertyDescriptor(inner, "innerHTML");
+            if (innerDesc && innerDesc.get && innerDesc.configurable)
+                Object.defineProperty(inner, "innerHTML", { configurable: true, enumerable: innerDesc.enumerable,
+                    get: Object.getOwnPropertyDescriptor({ get innerHTML() { return withMarkup(innerDesc.get, this, []); } }, "innerHTML").get,
+                    set: innerDesc.set });
             const wrapped = new WeakSet();
             for (const start of [document, document.createDocumentFragment()])
                 for (let p = start; p && p !== Object.prototype && p !== nodeProto; p = Object.getPrototypeOf(p)) {
@@ -2071,6 +2104,7 @@
                     continue;
                 const toString = ({ toString() { const href = this.href; return typeof href === "string" ? href : ""; } }).toString;
                 mine.add(toString);
+                ieMarkupOverrides.push([proto, null]);
                 Object.defineProperty(proto, "toString", { configurable: true, writable: true, enumerable: false, value: toString });
             }
         };
@@ -2170,37 +2204,55 @@
                 }
             return null;
         };
-        const ieCopyMissing = (proto, members, mode, samples) => {
+        const ieCopyMissing = (proto, members, mode, samples, opts = null) => {
             if (!proto || typeof proto !== "object")
                 return;
             const allowed = members.filter(m => typeof m === "string" || (mode >= m[1] && (m.length < 3 || mode <= m[2]))).map(m => typeof m === "string" ? m : m[0]);
             for (const name of allowed) {
-                if (name === "constructor" || Object.prototype.hasOwnProperty.call(proto, name))
+                if (name === "constructor" || Object.prototype.hasOwnProperty.call(proto, name) || (opts && /^[A-Z_]+$/.test(name)))
                     continue;
                 let found = null;
                 for (const sample of samples)
                     if (sample && (found = ieResolve(sample, name, true)))
                         break;
-                if (!found || (!found.get && typeof found.value !== "function") || ieHiddenHolders.has(ieOwner(samples, name)))
+                if (!opts && (!found || (!found.get && typeof found.value !== "function")))
                     continue;
-                if (found.get) {
+                if (opts ? !opts.methods.test(name) : found.get) {
                     const get = Object.getOwnPropertyDescriptor({ get [name]() {
-                        const desc = ieResolve(this, name);
+                        const target = opts ? opts.target(this) : undefined;
+                        if (target)
+                            return opts.wrap(name, Reflect.get(target, name));
+                        const desc = ieResolve(this, name, !!opts);
                         return desc && desc.get ? desc.get.call(this) : desc ? desc.value : undefined;
                     } }, name).get;
                     const set = Object.getOwnPropertyDescriptor({ set [name](v) {
-                        const desc = ieResolve(this, name);
+                        const target = opts ? opts.target(this) : undefined;
+                        if (target) {
+                            Reflect.set(target, name, opts.unwrap(v));
+                            return;
+                        }
+                        const desc = ieResolve(this, name, !!opts);
                         if (desc && desc.set)
                             desc.set.call(this, v);
+                        else if (opts && (!desc || desc.writable))
+                            Object.defineProperty(this, name, { configurable: true, enumerable: true, writable: true, value: v });
                     } }, name).set;
                     ieDispatchers.add(get);
-                    Object.defineProperty(proto, name, { configurable: true, enumerable: true, get, set: found.set ? set : undefined });
+                    Object.defineProperty(proto, name, { configurable: true, enumerable: true, get, set: opts || found.set ? set : undefined });
                 } else {
                     const method = ({ [name](...args) {
-                        const desc = ieResolve(this, name);
-                        if (!desc || typeof desc.value !== "function")
+                        const target = opts ? opts.target(this) : undefined;
+                        if (target) {
+                            const f = Reflect.get(target, name);
+                            if (typeof f !== "function")
+                                throw new g.TypeError("Invalid calling object");
+                            return opts.wrap(name, f.apply(target, args.map(opts.unwrap)));
+                        }
+                        const desc = ieResolve(this, name, !!opts);
+                        const f = desc ? (opts && desc.get ? desc.get.call(this) : desc.value) : undefined;
+                        if (typeof f !== "function")
                             throw new g.TypeError("Invalid calling object");
-                        return desc.value.apply(this, args);
+                        return f.apply(this, args);
                     } })[name];
                     ieDispatchers.add(method);
                     Object.defineProperty(proto, name, { configurable: true, enumerable: true, writable: true, value: method });
@@ -2286,6 +2338,238 @@
                     Object.defineProperty(proto, name, desc);
             }
         };
+        const ieCompatBusy = new WeakMap();
+        const ieCompatCall = (self, name, proto, run) => {
+            const busy = self !== null && (typeof self === "object" || typeof self === "function") ? ieCompatBusy.get(self) || new Set() : null;
+            if (busy && busy.has(name)) {
+                const desc = ieResolve(self, name, true);
+                return { fallback: desc };
+            }
+            if (busy) {
+                busy.add(name);
+                ieCompatBusy.set(self, busy);
+            }
+            try { return { value: run() }; }
+            catch (e) {
+                const m = e instanceof Error && /^lntweb-hresult:(\d+)$/.exec(e.message);
+                if (!m)
+                    throw e;
+                const hr = Number(m[1]);
+                if ((hr & 0xffff0000) >>> 0 === 0x80700000)
+                    throw newDomException(hr & 0xffff);
+                reflectFail(hr);
+            }
+            finally { if (busy) busy.delete(name); }
+        };
+        const ieFallbackStore = new WeakMap();
+        const ieFallbackSamples = name => {
+            const out = [document, document.doctype, document.implementation, document.createElement("div"), document.createTextNode(""),
+                         document.createComment(""), document.createAttribute("x"), document.createDocumentFragment(), g.navigator,
+                         g.crypto, g.msCrypto, g.crypto && g.crypto.subtle, g.msCrypto && g.msCrypto.subtle];
+            for (const tag of Object.keys(IE_TAG_IFACES))
+                if ("HTML" + IE_TAG_IFACES[tag] + "Element" === name)
+                    out.push(document.createElement(tag));
+            return out.filter(o => o !== null && typeof o === "object");
+        };
+        const ieFallbackMember = (proto, name, member, ifaces, kinds) => {
+            const ownData = self => {
+                const d = self !== null && (typeof self === "object" || typeof self === "function") ? Object.getOwnPropertyDescriptor(self, member) : null;
+                return d && "value" in d ? d : null;
+            };
+            const samples = ieFallbackSamples(name).filter(o => Object.prototype.isPrototypeOf.call(proto, o));
+            const handler = /^on[a-z]+$/.test(member);
+            const styled = ifaces.some(i => /^IHTML(Style|CSSStyleDeclaration|RuleStyle|CurrentStyle)\d*$/.test(i));
+            const reflected = kinds.includes("p") && !!g.HTMLElement && Object.prototype.isPrototypeOf.call(g.HTMLElement.prototype, proto);
+            if (kinds === "f") {
+                if (!samples.some(o => ownData(o) && typeof ownData(o).value === "function"))
+                    return;
+                const method = ({ [member](...args) {
+                    const d = ownData(this);
+                    if (!d || typeof d.value !== "function")
+                        throw new g.TypeError("Invalid calling object");
+                    return d.value.apply(this, args);
+                } })[member];
+                ieDispatchers.add(method);
+                Object.defineProperty(proto, member, { configurable: true, enumerable: true, writable: true, value: method });
+                return;
+            }
+            if (!handler && !styled && !reflected && !kinds.includes("p") && !samples.some(o => ownData(o)))
+                return;
+            const attr = member.toLowerCase(), css = member.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+            const get = Object.getOwnPropertyDescriptor({ get [member]() {
+                const d = ownData(this);
+                if (d)
+                    return d.value;
+                if (handler && isEventNode(this))
+                    return getHandler(this, member.slice(2));
+                if (styled && this && typeof this.getPropertyValue === "function")
+                    return String(this.getPropertyValue(css) || "");
+                if (reflected && this && this.nodeType === 1) {
+                    const v = this.getAttribute(attr);
+                    /* FIXME: non-string reflected members return the attribute text instead of the IDL type */
+                    return v === null ? (kinds.includes("s") ? "" : null) : v;
+                }
+                const stored = ieFallbackStore.get(this);
+                return stored && stored.has(member) ? stored.get(member) : undefined;
+            } }, member).get;
+            const set = Object.getOwnPropertyDescriptor({ set [member](v) {
+                if (ownData(this) || !kinds.includes("p")) {
+                    Object.defineProperty(this, member, { configurable: true, enumerable: true, writable: true, value: v });
+                    return;
+                }
+                if (handler && isEventNode(this)) {
+                    setHandler(this, member.slice(2), v);
+                    return;
+                }
+                if (styled && this && typeof this.setProperty === "function") {
+                    if (v === null || v === undefined || v === "")
+                        this.removeProperty(css);
+                    else
+                        this.setProperty(css, String(v));
+                    return;
+                }
+                if (reflected && this && this.nodeType === 1) {
+                    this.setAttribute(attr, String(v));
+                    return;
+                }
+                let stored = ieFallbackStore.get(this);
+                if (!stored)
+                    ieFallbackStore.set(this, stored = new Map());
+                stored.set(member, v);
+            } }, member).set;
+            ieDispatchers.add(get);
+            Object.defineProperty(proto, member, { configurable: true, enumerable: true, get, set });
+        };
+        const ieCompatMembers = mode => {
+            const table = ieLayoutSource[mode] || {};
+            for (const name of Object.keys(table)) {
+                const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null, info = table[name] && table[name][2];
+                if (typeof ctor !== "function" || !ctor.prototype || !info || name === "Window")
+                    continue;
+                const proto = ctor.prototype;
+                for (const member of table[name][1]) {
+                    if (Object.prototype.hasOwnProperty.call(proto, member) || !Object.prototype.hasOwnProperty.call(info, member))
+                        continue;
+                    const [ifaces, kinds] = info[member].split(":");
+                    const key = ifaces.split(",").map(i => i + "." + member).find(k => Object.prototype.hasOwnProperty.call(compat, k));
+                    if (!key) {
+                        ieFallbackMember(proto, name, member, ifaces.split(","), kinds);
+                        continue;
+                    }
+                    const f = compat[key];
+                    if (kinds === "f") {
+                        const method = ({ [member](...args) {
+                            const r = ieCompatCall(this, member, proto, () => f.call(this, 0, args));
+                            if (!("fallback" in r))
+                                return r.value;
+                            if (!r.fallback || typeof r.fallback.value !== "function")
+                                throw new g.TypeError("Invalid calling object");
+                            return r.fallback.value.apply(this, args);
+                        } })[member];
+                        ieDispatchers.add(method);
+                        Object.defineProperty(proto, member, { configurable: true, enumerable: true, writable: true, value: method });
+                        continue;
+                    }
+                    const get = Object.getOwnPropertyDescriptor({ get [member]() {
+                        const r = ieCompatCall(this, member, proto, () => f.call(this, 1, []));
+                        if (!("fallback" in r))
+                            return kinds.includes("s") && (r.value === null || r.value === undefined) ? "" : r.value;
+                        return r.fallback ? (r.fallback.get ? r.fallback.get.call(this) : r.fallback.value) : undefined;
+                    } }, member).get;
+                    const set = kinds.includes("p") ? Object.getOwnPropertyDescriptor({ set [member](v) {
+                        const r = ieCompatCall(this, member, proto, () => f.call(this, 2, [v]));
+                        if ("fallback" in r && r.fallback && r.fallback.set)
+                            r.fallback.set.call(this, v);
+                    } }, member).set : Object.getOwnPropertyDescriptor({ set [member](v) {
+                        Object.defineProperty(this, member, { configurable: true, enumerable: true, writable: true, value: v });
+                    } }, member).set;
+                    ieDispatchers.add(get);
+                    Object.defineProperty(proto, member, { configurable: true, enumerable: true, get, set });
+                }
+            }
+        };
+        const IE_LIFT_SKIP = new Set(["Node", "Element", "HTMLElement", "Document", "HTMLDocument", "XMLDocument"]);
+        const ieLiftBusy = new WeakMap();
+        const ieLiftDispatch = (childProto, cd, od) => {
+            const token = {};
+            const run = (self, fn) => {
+                const own = self !== null && (typeof self === "object" || typeof self === "function");
+                const busy = own ? ieLiftBusy.get(self) || new Set() : null;
+                if (!(self === childProto || Object.prototype.isPrototypeOf.call(childProto, self)) || (busy && busy.has(token)))
+                    return fn(od);
+                if (!busy)
+                    return fn(cd);
+                busy.add(token);
+                ieLiftBusy.set(self, busy);
+                try { return fn(cd); }
+                finally { busy.delete(token); }
+            };
+            if ((cd.get || cd.set) && (od.get || od.set)) {
+                const get = cd.get || od.get ? function () { return run(this, d => d.get ? d.get.call(this) : undefined); } : undefined;
+                const set = cd.set || od.set ? function (v) { run(this, d => { if (d.set) d.set.call(this, v); }); } : undefined;
+                return { configurable: true, enumerable: od.enumerable, get, set };
+            }
+            if (typeof cd.value === "function" && typeof od.value === "function") {
+                const name = od.value.name;
+                const value = ({ [name](...args) { return run(this, d => d.value.apply(this, args)); } })[name];
+                if (Object.prototype.hasOwnProperty.call(od.value, "toString"))
+                    Object.defineProperty(value, "toString", Object.getOwnPropertyDescriptor(od.value, "toString"));
+                return { configurable: true, enumerable: od.enumerable, writable: od.writable !== false, value };
+            }
+            return null;
+        };
+        const ieLiftExtras = mode => {
+            const table = ieLayoutSource[mode] || {};
+            for (const name of Object.keys(table)) {
+                const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
+                if (IE_LIFT_SKIP.has(name) || typeof ctor !== "function" || !ctor.prototype)
+                    continue;
+                const proto = ctor.prototype, allowed = table[name][1].concat("constructor", IE_GAPS[name] || []);
+                for (const member of Object.getOwnPropertyNames(proto)) {
+                    const cd = Object.getOwnPropertyDescriptor(proto, member);
+                    if (allowed.includes(member) || !cd.configurable)
+                        continue;
+                    let owner = Object.getPrototypeOf(proto);
+                    while (owner && !Object.prototype.hasOwnProperty.call(owner, member))
+                        owner = Object.getPrototypeOf(owner);
+                    if (!owner || owner === Object.prototype)
+                        continue;
+                    const od = Object.getOwnPropertyDescriptor(owner, member);
+                    const lifted = od.configurable && !ieDispatchers.has(od.get || od.value) && ieLiftDispatch(proto, cd, od);
+                    if (!lifted)
+                        continue;
+                    Object.defineProperty(owner, member, lifted);
+                    delete proto[member];
+                }
+            }
+        };
+        const ieLinkConstructors = mode => {
+            for (const name of Object.keys(ieLayoutSource[mode] || {})) {
+                const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
+                const proto = typeof ctor === "function" ? ctor.prototype : null;
+                if (!proto || typeof proto !== "object" || proto.constructor === ctor)
+                    continue;
+                const desc = Object.getOwnPropertyDescriptor(proto, "constructor");
+                if (desc && !desc.configurable)
+                    continue;
+                Object.defineProperty(proto, "constructor", { configurable: true, writable: true, enumerable: false, value: ctor });
+            }
+        };
+        const ieAdoptHosts = () => {
+            const adopt = (o, name, base) => {
+                const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
+                if (o && typeof o === "object" && typeof ctor === "function" && ctor.prototype && typeof ctor.prototype === "object"
+                    && Object.getPrototypeOf(o) === base && ctor.prototype !== o)
+                    Object.setPrototypeOf(o, ctor.prototype);
+            };
+            adopt(g.document && g.document.implementation, "DOMImplementation", Object.prototype);
+            adopt(g.navigator && g.navigator.plugins, "PluginArray", Array.prototype);
+            adopt(g.navigator && g.navigator.mimeTypes, "MimeTypeArray", Array.prototype);
+            adopt(g.crypto && g.crypto.subtle, "SubtleCrypto", Object.prototype);
+            adopt(g.crypto, "Crypto", Object.prototype);
+            adopt(g.msCrypto && g.msCrypto.subtle, "SubtleCrypto", Object.prototype);
+            adopt(g.msCrypto, "Crypto", Object.prototype);
+        };
         const ieCopyAll = mode => {
             ieCopyMissing(g.Element && g.Element.prototype, IE_ELEMENT_MEMBERS, mode, [document.createElement("div")]);
             ieCopyMissing(g.HTMLElement && g.HTMLElement.prototype, IE_HTMLELEMENT_MEMBERS, mode, [document.createElement("div")]);
@@ -2310,7 +2594,7 @@
                 ieCopyMissing(ctor.prototype, layout[name], mode, samples);
             }
         };
-        const ieFlatExtras = new WeakMap(), ieFlatMarkup = new WeakMap();
+        const ieFlatExtras = new WeakMap(), ieFlatMarkup = new WeakMap(), ieMarkupOverrides = [];
         const ieFlatInstance = el => {
             const extras = el && typeof el === "object" ? ieFlatExtras.get(Object.getPrototypeOf(el)) : null;
             if (extras)
@@ -2343,8 +2627,10 @@
                 for (const p of between)
                     for (const k of Reflect.ownKeys(p))
                         if (k !== "constructor" && k !== Symbol.toStringTag && !own(target, k) && !extras.has(k)) {
-                            if (k === "toString" && typeof p[k] === "function")
+                            if (k === "toString" && typeof p[k] === "function") {
                                 ieFlatMarkup.set(target, p[k]);
+                                ieMarkupOverrides.push([target, p[k]]);
+                            }
                             else if (typeof k === "string" && allowed.includes(k))
                                 Object.defineProperty(target, k, Object.getOwnPropertyDescriptor(p, k));
                             else
@@ -3188,54 +3474,94 @@
                     ["StorageEvent", ["initStorageEvent", "key", "newValue", "oldValue", "storageArea", "url"]],
                     ["ProgressEvent", ["initProgressEvent", "lengthComputable", "loaded", "total"]],
                     ["PageTransitionEvent", ["persisted"]]];
-                const ieShadows = new WeakSet();
-                const ieShadowResolve = (self, key) => {
-                    for (let q = self; q; q = Object.getPrototypeOf(q)) {
-                        const d = Object.getOwnPropertyDescriptor(q, key);
-                        if (d && !ieShadows.has(d.get || d.value))
-                            return d;
+                const ieWrapTargets = new WeakMap(), ieWrappers = new WeakMap(), ieWrapKinds = new Map();
+                const ieUnwrap = v => v !== null && typeof v === "object" && ieWrapTargets.has(v) ? ieWrapTargets.get(v) : v;
+                const ieWrapProto = name => {
+                    const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
+                    return typeof ctor === "function" && ctor.prototype && typeof ctor.prototype === "object" ? ctor.prototype : null;
+                };
+                const ieWrap = (v, kind) => {
+                    if (v === null || typeof v !== "object" || ieWrapTargets.has(v))
+                        return v;
+                    const raw = Object.getPrototypeOf(v);
+                    kind = kind || ieWrapKinds.get(raw);
+                    if (!kind)
+                        return v;
+                    if (ieWrappers.has(v))
+                        return ieWrappers.get(v);
+                    let wrapper = null;
+                    if (kind === "sheet" || kind === "rule") {
+                        const proto = ieWrapProto(kind === "sheet" ? "CSSStyleSheet" : "selectorText" in v ? "CSSStyleRule" : "CSSRule");
+                        if (!proto)
+                            return v;
+                        wrapper = Object.create(proto);
+                    } else if (kind === "list" || kind === "sheetlist") {
+                        const proto = ieWrapProto(kind === "list" ? "MSCSSRuleList" : "StyleSheetList");
+                        if (!proto)
+                            return v;
+                        const index = k => typeof k === "string" && /^(0|[1-9][0-9]*)$/.test(k) && +k < v.length;
+                        const item = i => ieWrap(v[i], kind === "list" ? "rule" : "sheet");
+                        const methods = { item(i) { return item(Math.trunc(+i) || 0) ?? null; } };
+                        const own = (t, k) => Object.prototype.hasOwnProperty.call(t, k);
+                        wrapper = new Proxy({}, {
+                            get: (t, k, receiver) => own(t, k) ? Reflect.get(t, k, receiver) : k === "length" ? v.length : index(k) ? item(+k) : k === "item" ? methods.item
+                                : k === Symbol.iterator ? function* () { for (let i = 0; i < v.length; i++) yield item(i); } : Reflect.get(proto, k, receiver),
+                            has: (t, k) => own(t, k) || k === "length" || k === "item" || index(k) || k in proto,
+                            ownKeys: t => [...new Set([...Array.from({ length: v.length }, (_, i) => String(i)), ...Reflect.ownKeys(t), "length"])],
+                            getOwnPropertyDescriptor: (t, k) => own(t, k) ? Reflect.getOwnPropertyDescriptor(t, k)
+                                : index(k) ? { configurable: true, enumerable: true, writable: true, value: item(+k) }
+                                : k === "length" ? { configurable: true, enumerable: false, writable: false, value: v.length } : undefined,
+                            defineProperty: (t, k, d) => Reflect.defineProperty(t, k, d),
+                            deleteProperty: (t, k) => Reflect.deleteProperty(t, k),
+                            getPrototypeOf: () => proto,
+                            set: (t, k, value, receiver) => own(t, k) ? Reflect.set(t, k, value) : true,
+                        });
                     }
-                    return null;
+                    if (!wrapper)
+                        return v;
+                    if (kind !== "sheetlist")
+                        ieWrapKinds.set(raw, kind);
+                    ieWrapTargets.set(wrapper, v);
+                    ieWrappers.set(v, wrapper);
+                    return wrapper;
+                };
+                const IE_SHADOW_OPTS = {
+                    methods: /^(init[A-Za-z]*Event|getModifierState|preventDefault|stopPropagation|stopImmediatePropagation|addImport|addPageRule|addRule|deleteRule|insertRule|removeImport|removeRule|serializeToString)$/,
+                    target: self => ieWrapTargets.get(self),
+                    wrap: (name, value) => ieWrap(value, name === "rules" || name === "cssRules" ? "list" : null),
+                    unwrap: ieUnwrap,
                 };
                 const ieShadowMembers = (name, members) => {
                     const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null;
-                    const proto = typeof ctor === "function" && ctor.prototype && typeof ctor.prototype === "object" ? ctor.prototype : null;
-                    if (!proto)
-                        return;
-                    for (const m of members) {
-                        if (typeof m !== "string" && (mode < m[1] || (m.length > 2 && mode > m[2])))
-                            continue;
-                        const key = typeof m === "string" ? m : m[0];
-                        if (Object.prototype.hasOwnProperty.call(proto, key) || /^[A-Z_]+$/.test(key))
-                            continue;
-                        if (/^(init[A-Za-z]*Event|getModifierState|preventDefault|stopPropagation|stopImmediatePropagation|addImport|addPageRule|addRule|deleteRule|insertRule|removeImport|removeRule|serializeToString)$/.test(key)) {
-                            const method = { [key](...args) {
-                                const d = ieShadowResolve(this, key);
-                                if (!d || typeof (d.get ? d.get.call(this) : d.value) !== "function")
-                                    throw new g.TypeError("Invalid calling object");
-                                return (d.get ? d.get.call(this) : d.value).apply(this, args);
-                            } }[key];
-                            ieShadows.add(method);
-                            Object.defineProperty(proto, key, { configurable: true, writable: true, enumerable: true, value: method });
-                        } else {
-                            const get = Object.getOwnPropertyDescriptor({ get [key]() {
-                                const d = ieShadowResolve(this, key);
-                                return d ? (d.get ? d.get.call(this) : d.value) : undefined;
-                            } }, key).get;
-                            const set = Object.getOwnPropertyDescriptor({ set [key](v) {
-                                const d = ieShadowResolve(this, key);
-                                if (d && d.set)
-                                    d.set.call(this, v);
-                                else if (!d || d.writable)
-                                    Object.defineProperty(this, key, { configurable: true, enumerable: true, writable: true, value: v });
-                            } }, key).set;
-                            ieShadows.add(get);
-                            Object.defineProperty(proto, key, { configurable: true, enumerable: true, get, set });
-                        }
-                    }
+                    if (typeof ctor === "function")
+                        ieCopyMissing(ctor.prototype, members, mode, [], IE_SHADOW_OPTS);
                 };
                 for (const [name, members] of IE_EVENT_PROTOS)
                     ieShadowMembers(name, members);
+                {
+                    let owner = document;
+                    while (owner && !Object.prototype.hasOwnProperty.call(owner, "styleSheets"))
+                        owner = Object.getPrototypeOf(owner);
+                    const d = owner && Object.getOwnPropertyDescriptor(owner, "styleSheets");
+                    if (d && d.get && d.configurable && !d.get.__lntIeSheets) {
+                        const sheetsGet = d.get;
+                        const wrapped = Object.getOwnPropertyDescriptor({ get styleSheets() { return ieWrap(sheetsGet.call(this), "sheetlist"); } }, "styleSheets").get;
+                        Object.defineProperty(wrapped, "__lntIeSheets", { value: true });
+                        Object.defineProperty(owner, "styleSheets", { configurable: true, enumerable: d.enumerable, get: wrapped, set: d.set });
+                    }
+                }
+                for (const tag of ["style", "link"]) {
+                    let owner = pick(() => document.createElement(tag));
+                    while (owner && !Object.prototype.hasOwnProperty.call(owner, "sheet"))
+                        owner = Object.getPrototypeOf(owner);
+                    const d = owner && Object.getOwnPropertyDescriptor(owner, "sheet");
+                    if (!d || !d.get || !d.configurable || d.get.__lntIeSheet)
+                        continue;
+                    const sheetGet = d.get;
+                    const wrapped = Object.getOwnPropertyDescriptor({ get sheet() { return ieWrap(sheetGet.call(this), "sheet"); } }, "sheet").get;
+                    Object.defineProperty(wrapped, "__lntIeSheet", { value: true });
+                    Object.defineProperty(owner, "sheet", { configurable: true, enumerable: d.enumerable, get: wrapped, set: d.set });
+                }
                 if (typeof g.Event === "function" && g.Event.prototype && Object.prototype.hasOwnProperty.call(g.Event.prototype, "composedPath"))
                     delete g.Event.prototype.composedPath;
                 for (const [name, parentName] of [["CSSStyleSheet", "StyleSheet"], ["CSSStyleRule", "CSSRule"]]) {
@@ -3354,8 +3680,13 @@
             g.__lntPlugins(document);
             if (mode >= 9 && g.Element && ieHiddenLayers.has(g.Element.prototype))
                 ieHideExtras(g.HTMLElement && g.HTMLElement.prototype, ieMembers("HTMLElement", mode), mode, ieHiddenLayers.get(g.Element.prototype));
-            if (mode >= 9)
+            if (mode >= 9) {
                 ieCopyAll(mode);
+                ieCompatMembers(mode);
+                ieLiftExtras(mode);
+                ieLinkConstructors(mode);
+                ieAdoptHosts();
+            }
             const parserList = [...document.querySelectorAll("script")];
             for (const script of parserList)
                 parserScripts.add(script);
@@ -4886,7 +5217,21 @@
             getPrototypeOf: t => t,
         }));
     };
+    let documentModes = null;
     const documentMode = d => {
+        if (!documentModes) {
+            documentModes = new Map();
+            Promise.resolve().then(() => { documentModes = null; });
+        }
+        let mode = documentModes.get(d);
+        if (mode === undefined) {
+            mode = documentModeNow(d);
+            if (documentModes)
+                documentModes.set(d, mode);
+        }
+        return mode;
+    };
+    const documentModeNow = d => {
         if (parentMode >= 9 && d === g.document)
             return parentMode;
         const standards = !!(hiddenDoctypes.has(d) ? hiddenDoctypes.get(d) : d.doctype) && standardsDoctype(d);
@@ -5429,6 +5774,9 @@
         return legacyModes.get(d);
     };
     const propertyOnly = new WeakSet();
+    var plainAttributes = null, plainAttrNode = null, plainAttrDepth = 0;
+    function realAttributes(el) { return plainAttributes && el && el.nodeType === 1 ? plainAttributes.call(el) : el.attributes; }
+    function realAttrNode(el, name) { return (plainAttrNode || el.getAttributeNode).call(el, name); }
     const legacyNames = new WeakMap();
     const legacyDescriptor = (o, name) => {
         for (let p = o; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {

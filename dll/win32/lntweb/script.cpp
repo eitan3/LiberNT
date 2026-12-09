@@ -1399,10 +1399,16 @@ Script::EvalResource(int Id, const char *Name)
         if (!LoadText(Id, Text))
             return false;
         if (Id == IDR_BOOTSTRAP || Id == IDR_LINKEDOM)
-            Text = "(function (Map, Set, WeakMap, WeakSet, console, Proxy, Reflect, Symbol, Promise, WeakRef, Iterator, Intl, ArrayBuffer, DataView, Uint8Array, Uint16Array, Object) {" + Text +
+            Text = "(function (Map, Set, WeakMap, WeakSet, console, Proxy, Reflect, Symbol, Promise, WeakRef, Iterator, Intl, ArrayBuffer, DataView, Uint8Array, Uint16Array, Object, Array, String, Number, Boolean, RegExp, Error, TypeError, RangeError, SyntaxError, ReferenceError, EvalError, URIError, JSON, Math, Date, Function, parseInt, parseFloat, isNaN, isFinite, encodeURI, decodeURI, encodeURIComponent, decodeURIComponent, escape, unescape, Int8Array, Int16Array, Int32Array, Uint8ClampedArray, Uint32Array, Float32Array, Float64Array) {" + Text +
                    "\n})(globalThis.Map, globalThis.Set, globalThis.WeakMap, globalThis.WeakSet, globalThis.console, globalThis.Proxy, "
                    "globalThis.Reflect, globalThis.Symbol, globalThis.Promise, globalThis.WeakRef, globalThis.Iterator, "
-                   "globalThis.Intl, globalThis.ArrayBuffer, globalThis.DataView, globalThis.Uint8Array, globalThis.Uint16Array, globalThis.Object);";
+                   "globalThis.Intl, globalThis.ArrayBuffer, globalThis.DataView, globalThis.Uint8Array, globalThis.Uint16Array, globalThis.Object, "
+                   "globalThis.Array, globalThis.String, globalThis.Number, globalThis.Boolean, globalThis.RegExp, globalThis.Error, "
+                   "globalThis.TypeError, globalThis.RangeError, globalThis.SyntaxError, globalThis.ReferenceError, globalThis.EvalError, globalThis.URIError, "
+                   "globalThis.JSON, globalThis.Math, globalThis.Date, globalThis.Function, globalThis.parseInt, globalThis.parseFloat, "
+                   "globalThis.isNaN, globalThis.isFinite, globalThis.encodeURI, globalThis.decodeURI, globalThis.encodeURIComponent, globalThis.decodeURIComponent, "
+                   "globalThis.escape, globalThis.unescape, globalThis.Int8Array, globalThis.Int16Array, globalThis.Int32Array, globalThis.Uint8ClampedArray, "
+                   "globalThis.Uint32Array, globalThis.Float32Array, globalThis.Float64Array);";
         Function = JS_Eval(Context, Text.c_str(), Text.size(), Name, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
         if (JS_IsException(Function))
         {
