@@ -31,11 +31,6 @@ NTSTATUS APIENTRY d3d11_kmt_escape(const D3DKMT_ESCAPE *args)
     return STATUS_SUCCESS;
 }
 
-/* The software build keeps the versions of this file. The native user-mode driver
- * (native.cpp, REACTOS_D3D11_NATIVE_UMD) resolves the two entry points through the kernel's
- * own thunks (win32u); the spec still names this module's functions as the export targets,
- * so under the native build they only forward there. */
-#ifndef REACTOS_D3D11_NATIVE_UMD
 NTSTATUS APIENTRY d3d11_kmt_get_device_state(D3DKMT_GETDEVICESTATE *args)
 {
     switch (args->StateType)
@@ -50,12 +45,6 @@ NTSTATUS APIENTRY d3d11_kmt_get_device_state(D3DKMT_GETDEVICESTATE *args)
         return STATUS_UNSUCCESSFUL;
     }
 }
-#else
-NTSTATUS APIENTRY d3d11_kmt_get_device_state(D3DKMT_GETDEVICESTATE *args)
-{
-    return D3DKMTGetDeviceState(args);
-}
-#endif
 
 NTSTATUS APIENTRY d3d11_kmt_open_adapter_from_hdc(D3DKMT_OPENADAPTERFROMHDC *args)
 {
@@ -64,7 +53,6 @@ NTSTATUS APIENTRY d3d11_kmt_open_adapter_from_hdc(D3DKMT_OPENADAPTERFROMHDC *arg
     return STATUS_SUCCESS;
 }
 
-#ifndef REACTOS_D3D11_NATIVE_UMD
 NTSTATUS APIENTRY d3d11_kmt_query_adapter_info(const D3DKMT_QUERYADAPTERINFO *args)
 {
     D3DKMT_UMDFILENAMEINFO *umd;
@@ -94,9 +82,3 @@ NTSTATUS APIENTRY d3d11_kmt_query_adapter_info(const D3DKMT_QUERYADAPTERINFO *ar
         return STATUS_SUCCESS;
     }
 }
-#else
-NTSTATUS APIENTRY d3d11_kmt_query_adapter_info(const D3DKMT_QUERYADAPTERINFO *args)
-{
-    return D3DKMTQueryAdapterInfo(args);
-}
-#endif
