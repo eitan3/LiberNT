@@ -232,6 +232,79 @@ SetLayout(JSContext *Context)
 static SRWLOCK CompiledLock = SRWLOCK_INIT;
 static std::map<int, std::shared_ptr<const std::vector<uint8_t>>> CompiledCode;
 
+/* A synchronous request keeps the thread of the view waiting for the script. Requests of other scripts that
+ * end meanwhile are handed to their handlers only when that wait is over: the waiting thread would otherwise
+ * run their handlers inside the send (xhr.js: async XHR events are not dispatched during a send in another
+ * context). */
+static SRWLOCK SyncRequestLock = SRWLOCK_INIT;
+static std::map<DWORD, LONG> SyncRequests;
+static std::map<DWORD, LONG> HostWaits;
+static std::map<DWORD, std::vector<HANDLE>> DeferredWakes;
+
+static void
+BeginSyncRequest(DWORD Thread)
+{
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    SyncRequests[Thread]++;
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+}
+
+static void
+EndSyncRequest(DWORD Thread)
+{
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    auto Entry = SyncRequests.find(Thread);
+    if (Entry != SyncRequests.end() && --Entry->second <= 0)
+        SyncRequests.erase(Entry);
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+}
+
+static bool
+SyncRequestBlocks(DWORD Thread, HANDLE Wake)
+{
+    HANDLE Copy;
+    bool Blocked;
+
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    Blocked = SyncRequests.find(Thread) != SyncRequests.end() && HostWaits.find(Thread) != HostWaits.end();
+    if (Blocked && DuplicateHandle(GetCurrentProcess(), Wake, GetCurrentProcess(), &Copy, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        DeferredWakes[Thread].push_back(Copy);
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+    return Blocked;
+}
+
+static void
+EnterHostWait()
+{
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    HostWaits[GetCurrentThreadId()]++;
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+}
+
+static void
+LeaveHostWait()
+{
+    std::vector<HANDLE> Wake;
+    DWORD Thread = GetCurrentThreadId();
+
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    auto Wait = HostWaits.find(Thread);
+    if (Wait != HostWaits.end() && --Wait->second <= 0)
+        HostWaits.erase(Wait);
+    auto Deferred = DeferredWakes.find(Thread);
+    if (Deferred != DeferredWakes.end())
+    {
+        Wake.swap(Deferred->second);
+        DeferredWakes.erase(Deferred);
+    }
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+    for (HANDLE Event : Wake)
+    {
+        SetEvent(Event);
+        CloseHandle(Event);
+    }
+}
+
 static bool
 IsWebUrl(const std::string &Url)
 {
@@ -441,6 +514,9 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
         }
         return JS_TRUE;
     }
+    DWORD Thread = GetWindowThreadProcessId(Self->View, nullptr);
+
+    BeginSyncRequest(Thread);
     if (Self->Host.Request)
     {
         Done = Self->Host.Request(Self->Host.Context, Method.c_str(), Url.c_str(), RequestHeaders.c_str(),
@@ -452,6 +528,7 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
         Done = Self->Host.Fetch(Self->Host.Context, Url.c_str(), &Data, &Length) != FALSE;
         Status = 200;
     }
+    EndSyncRequest(Thread);
     Restart(Self);
     if (!Done)
         return JS_NULL;
@@ -1665,6 +1742,8 @@ Script::FinishRequests()
 {
     std::deque<RequestJob *> Finished;
 
+    if (SyncRequestBlocks(GetWindowThreadProcessId(View, nullptr), Wake))
+        return;
     AcquireSRWLockExclusive(&Requests->Lock);
     Finished.swap(Requests->Finished);
     ReleaseSRWLockExclusive(&Requests->Lock);
@@ -1983,6 +2062,7 @@ EvaluateScript(const std::shared_ptr<Script> &Engine, const std::string &Code, S
     Task.Request = Request;
     PostScriptTask(Engine, std::move(Task));
 
+    EnterHostWait();
     for (;;)
     {
         DWORD Wait = MsgWaitForMultipleObjectsEx(2, Events, INFINITE, QS_SENDMESSAGE, 0);
@@ -1992,6 +2072,7 @@ EvaluateScript(const std::shared_ptr<Script> &Engine, const std::string &Code, S
             break;
         PeekMessageW(&Message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
     }
+    LeaveHostWait();
     bool Completed = WaitForSingleObject(Request->Done, 0) == WAIT_OBJECT_0;
     CloseHandle(Request->Done);
     Request->Done = nullptr;
