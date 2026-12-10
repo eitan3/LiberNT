@@ -264,6 +264,42 @@ static VOID TestParsed(IHTMLDocument2 *Document)
     IHTMLAttributeCollection_Release(Collection);
 }
 
+/* IHTMLElement6::getAttributeNode answers only attributes the element has (dom.c: a property attribute that is
+ * not set gives NULL, where IHTMLElement4::getAttributeNode still gives a node with specified = FALSE) */
+static VOID TestUnsetAttributeNode(IHTMLDocument2 *Document)
+{
+    IHTMLElement *Body = NULL;
+    IHTMLElement6 *Element = NULL;
+    IHTMLDOMAttribute2 *Attribute = NULL;
+    BSTR Name;
+    HRESULT hr;
+
+    hr = IHTMLDocument2_get_body(Document, &Body);
+    ok(hr == S_OK && Body != NULL, "get_body returned %08lx %p\n", hr, Body);
+    if (!Body)
+        return;
+    hr = IHTMLElement_QueryInterface(Body, &IID_IHTMLElement6, (VOID **)&Element);
+    ok(hr == S_OK, "QueryInterface(IID_IHTMLElement6) returned %08lx\n", hr);
+    if (Element)
+    {
+        Name = SysAllocString(L"title");
+        Attribute = (IHTMLDOMAttribute2 *)(ULONG_PTR)1;
+        hr = IHTMLElement6_getAttributeNode(Element, Name, &Attribute);
+        ok(hr == S_OK && Attribute == NULL,
+           "getAttributeNode(title) of a body without a title returned %08lx %p, expected NULL\n", hr, Attribute);
+        hr = IHTMLElement_put_title(Body, Name);
+        ok(hr == S_OK, "put_title returned %08lx\n", hr);
+        hr = IHTMLElement6_getAttributeNode(Element, Name, &Attribute);
+        ok(hr == S_OK && Attribute != NULL, "getAttributeNode(title) after put_title returned %08lx %p, expected an attribute\n",
+           hr, Attribute);
+        if (Attribute)
+            IHTMLDOMAttribute2_Release(Attribute);
+        SysFreeString(Name);
+        IHTMLElement6_Release(Element);
+    }
+    IHTMLElement_Release(Body);
+}
+
 START_TEST(HTMLAttributeCollection)
 {
     IHTMLDocument2 *Document;
@@ -273,6 +309,12 @@ START_TEST(HTMLAttributeCollection)
     if (Document)
     {
         TestParsed(Document);
+        IHTMLDocument2_Release(Document);
+    }
+    Document = LoadPage("<html><head></head><body><p>plain</p></body></html>");
+    if (Document)
+    {
+        TestUnsetAttributeNode(Document);
         IHTMLDocument2_Release(Document);
     }
     OleUninitialize();
