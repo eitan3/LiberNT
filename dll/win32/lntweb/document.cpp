@@ -1053,8 +1053,8 @@ ScriptObject::RawMessageData(REFIID Iid, DISPID Id, WORD Flags, DISPPARAMS *Para
     if (FAILED(hr))
         return hr;
     hr = m_Owner->DynamicInvoke(Target(), Dynamic, Flags, Params, Result);
-    assert(hr != S_FALSE);
-    return hr;
+    /* the property is answered with a result: S_FALSE would leave the caller's variant untouched */
+    return hr == S_FALSE ? E_FAIL : hr;
 }
 
 HRESULT

@@ -1055,7 +1055,8 @@ Document::OpenWindow(BSTR Url, BSTR Name, BSTR Features, bool Replace, IHTMLWind
     BSTR Display = nullptr, Context = nullptr;
     HRESULT hr;
 
-    assert(Result && !*Result);
+    if (!Result || *Result)
+        return E_POINTER;
     if (!Target.empty())
         TranslateHostUrl(Target);
     hr = CreateUri(Utf8ToWide(m_Url.substr(0, m_Url.find('#'))).c_str(), 0, 0, &Base);
