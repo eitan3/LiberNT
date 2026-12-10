@@ -1692,12 +1692,15 @@ START_TEST(DocumentBindCallback)
     ok(Moniker != NULL, "cannot create the URL moniker\n");
     hr = CreateBindCtx(0, &Context);
     ok(hr == S_OK, "CreateBindCtx returned %08lx\n", hr);
-    hr = RegisterBindStatusCallback(Context, &g_Caller.IBindStatusCallback, &Previous, 0);
-    ok(hr == S_OK, "RegisterBindStatusCallback returned %08lx\n", hr);
-    if (Previous)
-        IBindStatusCallback_Release(Previous);
-    hr = IBindCtx_RegisterObjectParam(Context, (LPOLESTR)SZ_HTML_CLIENTSITE_OBJECTPARAM, (IUnknown *)&g_Host.IOleClientSite);
-    ok(hr == S_OK, "RegisterObjectParam returned %08lx\n", hr);
+    if (Context)
+    {
+        hr = RegisterBindStatusCallback(Context, &g_Caller.IBindStatusCallback, &Previous, 0);
+        ok(hr == S_OK, "RegisterBindStatusCallback returned %08lx\n", hr);
+        if (Previous)
+            IBindStatusCallback_Release(Previous);
+        hr = IBindCtx_RegisterObjectParam(Context, (LPOLESTR)SZ_HTML_CLIENTSITE_OBJECTPARAM, (IUnknown *)&g_Host.IOleClientSite);
+        ok(hr == S_OK, "RegisterObjectParam returned %08lx\n", hr);
+    }
     IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
     IHTMLDocument2_QueryInterface(Document, &IID_IOleObject, (VOID **)&Object);
     ok(Persist && Object, "the document has no IPersistMoniker or IOleObject\n");
@@ -2167,11 +2170,13 @@ Release:
         IHTMLWindow2_Release(Child);
     if (Window)
         IHTMLWindow2_Release(Window);
-    IOleObject_SetClientSite(Object, NULL);
+    if (Object)
+    {
+        IOleObject_SetClientSite(Object, NULL);
+        IOleObject_Release(Object);
+    }
     if (OleDocument)
         IOleDocument_Release(OleDocument);
-    if (Object)
-        IOleObject_Release(Object);
     IHTMLDocument2_Release(Document);
 }
 

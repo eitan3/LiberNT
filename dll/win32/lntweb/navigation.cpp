@@ -1251,8 +1251,7 @@ Document::HostNavigate(const std::string &Target, BSTR Url, bool Replace)
         if (m_DocObjectService && SUCCEEDED(get_parentWindow(&Window)) && Window)
         {
             m_DocObjectService->FireNavigateComplete2(Window, 0);
-            if (m_DocObjectService)
-                m_DocObjectService->FireDocumentComplete(Window, 0);
+            m_DocObjectService->FireDocumentComplete(Window, 0);
             Window->Release();
         }
     }

@@ -40,14 +40,14 @@ namespace lntweb
 
 struct LoadJob
 {
-    HWND Hwnd;
-    LONG Sequence;
+    HWND Hwnd = nullptr;
+    LONG Sequence = 0;
     std::string Html;
     std::string Url;
     std::shared_ptr<Resources> Cache;
-    int Width;
-    int Height;
-    int Dpi;
+    int Width = 0;
+    int Height = 0;
+    int Dpi = 0;
 };
 
 struct View
@@ -1369,10 +1369,10 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             WakeDeferredRequests();
             for (;;)
             {
-                HWND Target = NULL;
+                HWND Target = nullptr;
                 LONG Sequence = 0;
                 void *Pending = NextParkedCall(&Target, &Sequence);
-                View *Other = Pending ? (View *)GetWindowLongPtrW(Target, GWLP_USERDATA) : NULL;
+                View *Other = Pending ? (View *)GetWindowLongPtrW(Target, GWLP_USERDATA) : nullptr;
 
                 if (!Pending)
                     break;
