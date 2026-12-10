@@ -7224,14 +7224,12 @@
                 return [...realAttributes(info.el)].some(a => a.name.toLowerCase() === info.alias.toLowerCase());
             if (info && info.ie8)
                 return info.ie8 === "expando" || (info.ie8 === "handler" ? typeof info.el[info.name] === "string" : !!info.specified);
-            /* a property attribute is specified only when the property has a value (dom.c: setAttribute of
-             * formaction on a button leaves it unspecified) */
-            if (info)
-            {
-                const Raw = attrRaw(this);
-                return typeof Raw === "string" && Raw !== "";
-            }
-            return !!this.ownerElement;
+            /* the node of a name the element has only as an attribute never stands for a value (dom.c:
+             * setAttribute of formaction on a button leaves it unspecified); every other node is specified
+             * when the element owns a property of that name */
+            if (info && info.only)
+                return false;
+            return info ? expandoProp(info.el, info.name) : !!this.ownerElement;
         }),
         "IHTMLDOMAttribute2.expando": value(function () { return attrExpando(this); }),
         "IHTMLDOMAttribute2.value": value(function () { return attrText(this); }, function (v) { setAttrRaw(this, String(v ?? "")); }),
