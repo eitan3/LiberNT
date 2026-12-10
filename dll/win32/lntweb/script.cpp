@@ -233,19 +233,28 @@ static SRWLOCK CompiledLock = SRWLOCK_INIT;
 static std::map<int, std::shared_ptr<const std::vector<uint8_t>>> CompiledCode;
 
 /* A synchronous request keeps the thread of the view waiting for the script. Requests of other scripts that
- * end meanwhile are handed to their handlers only when that wait is over: the waiting thread would otherwise
- * run their handlers inside the send (xhr.js: async XHR events are not dispatched during a send in another
- * context). */
+ * end meanwhile are handed to their handlers only when that wait is over, and the event calls that they sent
+ * before are held back until then: the waiting thread would otherwise run those handlers inside the send
+ * (xhr.js: async XHR events are not dispatched during a send in another context). */
+struct PendingHost;
+struct ParkedCall
+{
+    HWND View;
+    LONG Sequence;
+    PendingHost *Pending;
+};
 static SRWLOCK SyncRequestLock = SRWLOCK_INIT;
-static std::map<DWORD, LONG> SyncRequests;
+static std::map<DWORD, std::pair<LONG, HWND>> SyncRequests;
 static std::map<DWORD, LONG> HostWaits;
 static std::map<DWORD, std::vector<HANDLE>> DeferredWakes;
+static std::map<DWORD, std::vector<ParkedCall>> ParkedCalls;
 
 static void
-BeginSyncRequest(DWORD Thread)
+BeginSyncRequest(DWORD Thread, HWND View)
 {
     AcquireSRWLockExclusive(&SyncRequestLock);
-    SyncRequests[Thread]++;
+    SyncRequests[Thread].first++;
+    SyncRequests[Thread].second = View;
     ReleaseSRWLockExclusive(&SyncRequestLock);
 }
 
@@ -254,7 +263,7 @@ EndSyncRequest(DWORD Thread)
 {
     AcquireSRWLockExclusive(&SyncRequestLock);
     auto Entry = SyncRequests.find(Thread);
-    if (Entry != SyncRequests.end() && --Entry->second <= 0)
+    if (Entry != SyncRequests.end() && --Entry->second.first <= 0)
         SyncRequests.erase(Entry);
     ReleaseSRWLockExclusive(&SyncRequestLock);
 }
@@ -282,26 +291,28 @@ EnterHostWait()
 }
 
 static void
-LeaveHostWait()
+LeaveHostWait(HWND View)
 {
-    std::vector<HANDLE> Wake;
     DWORD Thread = GetCurrentThreadId();
+    bool Deferred;
 
     AcquireSRWLockExclusive(&SyncRequestLock);
     auto Wait = HostWaits.find(Thread);
     if (Wait != HostWaits.end() && --Wait->second <= 0)
         HostWaits.erase(Wait);
-    auto Deferred = DeferredWakes.find(Thread);
-    if (Deferred != DeferredWakes.end())
-    {
-        Wake.swap(Deferred->second);
-        DeferredWakes.erase(Deferred);
-    }
+    Deferred = DeferredWakes.find(Thread) != DeferredWakes.end() || ParkedCalls.find(Thread) != ParkedCalls.end();
     ReleaseSRWLockExclusive(&SyncRequestLock);
-    for (HANDLE Event : Wake)
+    /* the wait over, the host call is still returning to its caller: continue by a posted message, which no
+     * waiting host call runs */
+    if (Deferred && !PostMessageW(View, WM_LNTWEB_SYNC_DONE, 0, 0))
     {
-        SetEvent(Event);
-        CloseHandle(Event);
+        HWND Target;
+        LONG Sequence;
+        void *Pending;
+
+        WakeDeferredRequests();
+        while ((Pending = NextParkedCall(&Target, &Sequence)))
+            FinishParkedCall(Pending);
     }
 }
 
@@ -516,7 +527,7 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
     }
     DWORD Thread = GetWindowThreadProcessId(Self->View, nullptr);
 
-    BeginSyncRequest(Thread);
+    BeginSyncRequest(Thread, Self->View);
     if (Self->Host.Request)
     {
         Done = Self->Host.Request(Self->Host.Context, Method.c_str(), Url.c_str(), RequestHeaders.c_str(),
@@ -677,6 +688,7 @@ struct PendingHost
     ModalRequest Modal;
     volatile LONG Finished = 0;
     volatile LONG Refs = 2;
+    volatile LONG Parked = 0;
 };
 
 static void
@@ -691,7 +703,9 @@ HostReturned(HWND, UINT, ULONG_PTR Data, LRESULT)
 {
     PendingHost *Pending = (PendingHost *)Data;
 
-    InterlockedExchange(&Pending->Finished, 1);
+    /* a parked call is finished when the host thread runs it */
+    if (!Pending->Parked)
+        InterlockedExchange(&Pending->Finished, 1);
     ReleasePending(Pending);
 }
 
@@ -2072,7 +2086,7 @@ EvaluateScript(const std::shared_ptr<Script> &Engine, const std::string &Code, S
             break;
         PeekMessageW(&Message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
     }
-    LeaveHostWait();
+    LeaveHostWait(Engine->View);
     bool Completed = WaitForSingleObject(Request->Done, 0) == WAIT_OBJECT_0;
     CloseHandle(Request->Done);
     Request->Done = nullptr;
@@ -2080,6 +2094,78 @@ EvaluateScript(const std::shared_ptr<Script> &Engine, const std::string &Code, S
         return false;
     Result = Request->Result;
     return true;
+}
+
+void
+WakeDeferredRequests()
+{
+    std::vector<HANDLE> Wake;
+    DWORD Thread = GetCurrentThreadId();
+
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    auto Deferred = DeferredWakes.find(Thread);
+    if (Deferred != DeferredWakes.end())
+    {
+        Wake.swap(Deferred->second);
+        DeferredWakes.erase(Deferred);
+    }
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+    for (HANDLE Event : Wake)
+    {
+        SetEvent(Event);
+        CloseHandle(Event);
+    }
+}
+
+bool
+ParkForeignCall(HWND View, LONG Sequence, void *Pending)
+{
+    DWORD Thread = GetCurrentThreadId();
+    bool Parked = false;
+
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    auto Request = SyncRequests.find(Thread);
+    if (Request != SyncRequests.end() && Request->second.second != View && HostWaits.find(Thread) != HostWaits.end())
+    {
+        PendingHost *Call = (PendingHost *)Pending;
+
+        Call->Parked = 1;
+        InterlockedIncrement(&Call->Refs);
+        ParkedCalls[Thread].push_back({ View, Sequence, Call });
+        Parked = true;
+    }
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+    return Parked;
+}
+
+void *
+NextParkedCall(HWND *View, LONG *Sequence)
+{
+    DWORD Thread = GetCurrentThreadId();
+    PendingHost *Pending = nullptr;
+
+    AcquireSRWLockExclusive(&SyncRequestLock);
+    auto Parked = ParkedCalls.find(Thread);
+    if (Parked != ParkedCalls.end() && !Parked->second.empty())
+    {
+        *View = Parked->second.front().View;
+        *Sequence = Parked->second.front().Sequence;
+        Pending = Parked->second.front().Pending;
+        Parked->second.erase(Parked->second.begin());
+        if (Parked->second.empty())
+            ParkedCalls.erase(Parked);
+    }
+    ReleaseSRWLockExclusive(&SyncRequestLock);
+    return Pending;
+}
+
+void
+FinishParkedCall(void *Pending)
+{
+    PendingHost *Call = (PendingHost *)Pending;
+
+    InterlockedExchange(&Call->Finished, 1);
+    ReleasePending(Call);
 }
 
 }

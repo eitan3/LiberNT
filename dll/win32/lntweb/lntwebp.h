@@ -440,6 +440,10 @@ BOOL LoadView(HWND Window, const std::string &Html, const std::string &Url, bool
 void SetViewSink(HWND Window, ViewSink *Sink);
 std::shared_ptr<Script> ViewScript(HWND Window);
 void BeforeUnloadViewFrames(HWND Window);
+void WakeDeferredRequests();
+bool ParkForeignCall(HWND View, LONG Sequence, void *Pending);
+void *NextParkedCall(HWND *View, LONG *Sequence);
+void FinishParkedCall(void *Pending);
 LONG NextRenderStamp();
 int GetViewScroll(HWND Window);
 void SetViewScroll(HWND Window, int Y);
@@ -467,6 +471,7 @@ struct NavigateRequest
 #define WM_LNTWEB_CLOSE (WM_APP + 0x11A)
 #define WM_LNTWEB_WAKE (WM_APP + 0x11B)
 #define WM_LNTWEB_TIMER (WM_APP + 0x11C)
+#define WM_LNTWEB_SYNC_DONE (WM_APP + 0x11D)
 #define WM_LNTWEB_VISIBILITY (WM_APP + 0x130)
 
 extern HINSTANCE Module;

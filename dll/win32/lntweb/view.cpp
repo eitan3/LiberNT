@@ -1344,6 +1344,9 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_LNTWEB_EXTERNAL:
             if (Self && Self->Sink && (LONG)WParam == Self->Sequence)
             {
+                /* an event call of another view waits for the synchronous request that keeps this thread */
+                if (ParkForeignCall(Hwnd, (LONG)WParam, (void *)LParam))
+                    return 0;
                 WakeHost(Self);
                 Self->Sink->External(*(ExternalCall *)LParam);
             }
@@ -1360,6 +1363,23 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_LNTWEB_WAKE:
             if (Self)
                 Self->WakePosted = false;
+            return 0;
+
+        case WM_LNTWEB_SYNC_DONE:
+            WakeDeferredRequests();
+            for (;;)
+            {
+                HWND Target = NULL;
+                LONG Sequence = 0;
+                void *Pending = NextParkedCall(&Target, &Sequence);
+                View *Other = Pending ? (View *)GetWindowLongPtrW(Target, GWLP_USERDATA) : NULL;
+
+                if (!Pending)
+                    break;
+                if (Other && Other->Sink && Other->Sequence == Sequence)
+                    Other->Sink->External(*(ExternalCall *)Pending);
+                FinishParkedCall(Pending);
+            }
             return 0;
 
         case WM_LNTWEB_VISIBILITY:
