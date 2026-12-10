@@ -7161,7 +7161,13 @@
             return tagged(this.nodeType === 1 ? attrCollection(this) : realAttributes(this),
                           "IHTMLAttributeCollection,IHTMLAttributeCollection2,IHTMLAttributeCollection3,IHTMLAttributeCollection4");
         }),
-        "IHTMLDOMNode.insertBefore": method(function (node, ref) { return this.insertBefore(node, ref === undefined ? null : ref); }),
+        "IHTMLDOMNode.appendChild": method(function (node) { if (!node) failWith(0x80070057); return this.appendChild(node); }),
+        "IHTMLDOMNode.insertBefore": method(function (node, ref) {
+            if (!node)
+                failWith(0x80070057);
+            return this.insertBefore(node, ref === undefined ? null : ref);
+        }),
+        "IHTMLDOMNode.removeChild": method(function (node) { if (!node) failWith(0x80070057); return this.removeChild(node); }),
         "IHTMLDOMNode.removeNode": method(function () { if (this.parentNode) this.parentNode.removeChild(this); return this; }),
         "IHTMLDOMNode.swapNode": method(function (other) {
             const a = doc().createTextNode(""), b = doc().createTextNode("");
