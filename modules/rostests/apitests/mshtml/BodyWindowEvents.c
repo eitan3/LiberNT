@@ -113,10 +113,12 @@ START_TEST(BodyWindowEvents)
     IHTMLElement *Body = NULL, *Element = NULL;
     IHTMLDOMNode *Parent = NULL, *Node = NULL, *Returned = NULL;
     IDispatchEx *Dispex = NULL;
+    VARIANT Reference;
     BSTR Tag;
     HRESULT hr;
 
     CoInitialize(NULL);
+    VariantInit(&Reference);
     hr = CoCreateInstance(&CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, &IID_IHTMLDocument2, (VOID **)&Document);
     ok(hr == S_OK, "CoCreateInstance(CLSID_HTMLDocument) returned %08lx\n", hr);
     if (!Document)
@@ -153,6 +155,11 @@ START_TEST(BodyWindowEvents)
         Returned = (IHTMLDOMNode *)(ULONG_PTR)1;
         hr = IHTMLDOMNode_removeChild(Parent, NULL, &Returned);
         ok(hr == E_INVALIDARG && Returned == NULL, "removeChild without a node returned %08lx %p, expected E_INVALIDARG and NULL\n",
+           hr, Returned);
+        Returned = (IHTMLDOMNode *)(ULONG_PTR)1;
+        VariantInit(&Reference);
+        hr = IHTMLDOMNode_insertBefore(Parent, NULL, Reference, &Returned);
+        ok(hr == E_INVALIDARG && Returned == NULL, "insertBefore without a node returned %08lx %p, expected E_INVALIDARG and NULL\n",
            hr, Returned);
         Returned = NULL;
         hr = IHTMLDOMNode_appendChild(Parent, Node, &Returned);
