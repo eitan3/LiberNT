@@ -13,6 +13,7 @@
     const ieLayoutSource = g.__lntIeLayout || {};
     delete g.__lntIeLayout;
     let windowEvents = null, windowAttach = null, windowDetach = null;
+    const windowTargets = new WeakSet();
     const evt = target => target === g && windowEvents ? windowEvents : target;
 
     const console = {};
@@ -1010,6 +1011,11 @@
         windowEvents = { addEventListener: (...a) => window.addEventListener(...a),
                          removeEventListener: (...a) => window.removeEventListener(...a),
                          dispatchEvent: e => window.dispatchEvent(e) };
+        /* the DOM dispatches the events of the window on a target object of its own: that object is the window for the host */
+        const probeTarget = function () { windowTargets.add(this); };
+        window.addEventListener("__lntTargetProbe", probeTarget);
+        window.dispatchEvent(new g.Event("__lntTargetProbe"));
+        window.removeEventListener("__lntTargetProbe", probeTarget);
         g.addEventListener = (...a) => window.addEventListener(...a);
         g.removeEventListener = (...a) => window.removeEventListener(...a);
         g.dispatchEvent = e => window.dispatchEvent(e);
@@ -4838,7 +4844,7 @@
     };
     const isCollection = o => o !== null && typeof o === "object" && typeof o.length === "number" && typeof o.item === "function";
     g.__lntInterfaces = o => {
-        if (o === g)
+        if (o === g || windowTargets.has(o))
             return "#window";
         if (o === g.document)
             return "#document";
