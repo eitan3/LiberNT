@@ -7056,6 +7056,10 @@
                 return found || null;
             return [...realAttributes(this)].find(a => a.name.toLowerCase() === name.toLowerCase()) || virtualAttr(this, name);
         }),
+        "IHTMLElement6.getAttributeNode": method(function (name) {
+            /* only an attribute the element has: dom.c expects NULL for a property attribute that is not set */
+            return realAttrNode(this, String(name));
+        }),
         "IHTMLElement4.setAttributeNode": method(function (a) {
             if (!a || a.ownerElement)
                 failWith(0x80070057);
