@@ -525,6 +525,210 @@ static VOID TestExpandoAttribute(IHTMLDocument2 *Document)
     IDispatchEx_Release(Dispex);
 }
 
+/* The property calls of dom.c prop_tests: one variant in through IDispatchEx, one variant out */
+static HRESULT PutProperty(IHTMLElement *Element, LPCWSTR Name, VARIANT *Value)
+{
+    IDispatchEx *Dispatch = NULL;
+    DISPID Id = DISPID_UNKNOWN, Named = DISPID_PROPERTYPUT;
+    DISPPARAMS Params = { NULL, &Named, 1, 1 };
+    BSTR Property;
+    HRESULT hr;
+
+    Property = SysAllocString(Name);
+    hr = IHTMLElement_QueryInterface(Element, &IID_IDispatchEx, (VOID **)&Dispatch);
+    ok(hr == S_OK, "QueryInterface(IID_IDispatchEx) returned %08lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDispatchEx_GetDispID(Dispatch, Property, fdexNameCaseInsensitive, &Id);
+        ok(hr == S_OK, "GetDispID(%ls) returned %08lx\n", Name, hr);
+        if (SUCCEEDED(hr))
+        {
+            Params.rgvarg = Value;
+            hr = IDispatchEx_InvokeEx(Dispatch, Id, 0, DISPATCH_PROPERTYPUT, &Params, NULL, NULL, NULL);
+        }
+        IDispatchEx_Release(Dispatch);
+    }
+    SysFreeString(Property);
+    return hr;
+}
+
+static HRESULT GetProperty(IHTMLElement *Element, LPCWSTR Name, VARIANT *Value)
+{
+    IDispatchEx *Dispatch = NULL;
+    DISPID Id = DISPID_UNKNOWN;
+    DISPPARAMS Params = { 0 };
+    BSTR Property;
+    HRESULT hr;
+
+    VariantInit(Value);
+    Property = SysAllocString(Name);
+    hr = IHTMLElement_QueryInterface(Element, &IID_IDispatchEx, (VOID **)&Dispatch);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDispatchEx_GetDispID(Dispatch, Property, fdexNameCaseInsensitive, &Id);
+        if (SUCCEEDED(hr))
+            hr = IDispatchEx_InvokeEx(Dispatch, Id, 0, DISPATCH_PROPERTYGET, &Params, Value, NULL, NULL);
+        IDispatchEx_Release(Dispatch);
+    }
+    SysFreeString(Property);
+    return hr;
+}
+
+static HRESULT GetStringProperty(IHTMLElement *Element, LPCWSTR Name, BSTR *Text)
+{
+    VARIANT Value;
+    HRESULT hr;
+
+    *Text = NULL;
+    hr = GetProperty(Element, Name, &Value);
+    if (SUCCEEDED(hr) && V_VT(&Value) == VT_BSTR && V_BSTR(&Value))
+        *Text = SysAllocString(V_BSTR(&Value));
+    VariantClear(&Value);
+    return hr;
+}
+
+/* An attribute property of an element that does not have the attribute answers an empty string (a NULL BSTR)
+ * through the property and through getAttribute alike; a null variant put through IDispatchEx is a text "null"
+ * for a string property, 0 for the size of a basefont and an argument error for the clear of a pre; a size
+ * that is not a number is a type mismatch (dom.c prop_tests: b.cite, b.title, pre.clear, center.clear,
+ * basefont.size) */
+static VOID TestAttributePropertyDefaults(IHTMLDocument2 *Document)
+{
+    IHTMLElement *Element = NULL;
+    IHTMLPhraseElement2 *Phrase = NULL;
+    IHTMLBlockElement *Block = NULL;
+    VARIANT Value;
+    BSTR Tag, Text;
+    HRESULT hr;
+
+    Tag = SysAllocString(L"b");
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(b) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (!Element)
+        return;
+    hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLPhraseElement2, (VOID **)&Phrase);
+    ok(hr == S_OK, "QueryInterface(IID_IHTMLPhraseElement2) returned %08lx\n", hr);
+    Text = (BSTR)(ULONG_PTR)1;
+    if (Phrase)
+    {
+        hr = IHTMLPhraseElement2_get_cite(Phrase, &Text);
+        ok(hr == S_OK && Text == NULL, "cite of a b without one is %p (%08lx), expected an empty string\n", Text, hr);
+        IHTMLPhraseElement2_Release(Phrase);
+    }
+    VariantInit(&Value);
+    Tag = SysAllocString(L"cite");
+    hr = IHTMLElement_getAttribute(Element, Tag, 0, &Value);
+    ok(hr == S_OK && V_VT(&Value) == VT_BSTR && V_BSTR(&Value) == NULL,
+       "getAttribute(cite) of a b without it is vt %d %p (%08lx), expected an empty string\n", V_VT(&Value), V_BSTR(&Value), hr);
+    VariantClear(&Value);
+    SysFreeString(Tag);
+    V_VT(&Value) = VT_NULL;
+    hr = PutProperty(Element, L"title", &Value);
+    ok(hr == S_OK, "put of null into title returned %08lx\n", hr);
+    Text = NULL;
+    hr = GetStringProperty(Element, L"title", &Text);
+    ok(hr == S_OK && Text && !wcscmp(Text, L"null"), "title after a null put is \"%ls\" (%08lx), expected \"null\"\n",
+       Text ? Text : L"(null)", hr);
+    SysFreeString(Text);
+    V_VT(&Value) = VT_NULL;
+    hr = PutProperty(Element, L"cite", &Value);
+    ok(hr == S_OK, "put of null into cite returned %08lx\n", hr);
+    Text = NULL;
+    hr = GetStringProperty(Element, L"cite", &Text);
+    ok(hr == S_OK && Text && !wcscmp(Text, L"null"), "cite after a null put is \"%ls\" (%08lx), expected \"null\"\n",
+       Text ? Text : L"(null)", hr);
+    SysFreeString(Text);
+    IHTMLElement_Release(Element);
+
+    Tag = SysAllocString(L"pre");
+    Element = NULL;
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(pre) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (Element)
+    {
+        V_VT(&Value) = VT_NULL;
+        hr = PutProperty(Element, L"clear", &Value);
+        ok(hr == E_INVALIDARG, "put of null into clear of a pre returned %08lx, expected E_INVALIDARG\n", hr);
+        IHTMLElement_Release(Element);
+    }
+
+    Tag = SysAllocString(L"center");
+    Element = NULL;
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(center) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (Element)
+    {
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLBlockElement, (VOID **)&Block);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLBlockElement) returned %08lx\n", hr);
+        Text = (BSTR)(ULONG_PTR)1;
+        if (Block)
+        {
+            hr = IHTMLBlockElement_get_clear(Block, &Text);
+            ok(hr == S_OK && Text == NULL, "clear of a center without one is %p (%08lx), expected an empty string\n", Text, hr);
+            IHTMLBlockElement_Release(Block);
+        }
+        VariantInit(&Value);
+        Tag = SysAllocString(L"clear");
+        hr = IHTMLElement_getAttribute(Element, Tag, 0, &Value);
+        ok(hr == S_OK && V_VT(&Value) == VT_BSTR && V_BSTR(&Value) == NULL,
+           "getAttribute(clear) of a center without it is vt %d %p (%08lx), expected an empty string\n", V_VT(&Value), V_BSTR(&Value), hr);
+        VariantClear(&Value);
+        SysFreeString(Tag);
+        IHTMLElement_Release(Element);
+    }
+
+    Tag = SysAllocString(L"basefont");
+    Element = NULL;
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(basefont) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (Element)
+    {
+        static const struct
+        {
+            VARTYPE Type;
+            LPCWSTR Text;
+            HRESULT Result;
+            LONG Size;
+        }
+        Sizes[] =
+        {
+            { VT_NULL, NULL, S_OK, 0 },
+            { VT_BSTR, L"1.5", S_OK, 2 },
+            { VT_BSTR, L"abc", DISP_E_TYPEMISMATCH, 2 },
+            { VT_BSTR, L"", S_OK, 0 },
+        };
+        UINT i;
+
+        VariantInit(&Value);
+        hr = GetProperty(Element, L"size", &Value);
+        ok(hr == S_OK && V_VT(&Value) == VT_I4 && V_I4(&Value) == 3, "size of a basefont without one is vt %d %ld (%08lx), expected 3\n",
+           V_VT(&Value), V_VT(&Value) == VT_I4 ? V_I4(&Value) : 0, hr);
+        VariantClear(&Value);
+        for (i = 0; i < ARRAY_SIZE(Sizes); i++)
+        {
+            VariantInit(&Value);
+            V_VT(&Value) = Sizes[i].Type;
+            if (Sizes[i].Type == VT_BSTR)
+                V_BSTR(&Value) = SysAllocString(Sizes[i].Text);
+            hr = PutProperty(Element, L"size", &Value);
+            ok(hr == Sizes[i].Result, "put of %s into size of a basefont returned %08lx, expected %08lx\n",
+               Sizes[i].Type == VT_NULL ? "null" : wine_dbgstr_w(Sizes[i].Text), hr, Sizes[i].Result);
+            VariantClear(&Value);
+            VariantInit(&Value);
+            hr = GetProperty(Element, L"size", &Value);
+            ok(hr == S_OK && V_VT(&Value) == VT_I4 && V_I4(&Value) == Sizes[i].Size,
+               "size of a basefont after put %u is vt %d %ld (%08lx), expected %ld\n", i, V_VT(&Value),
+               V_VT(&Value) == VT_I4 ? V_I4(&Value) : 0, hr, Sizes[i].Size);
+            VariantClear(&Value);
+        }
+        IHTMLElement_Release(Element);
+    }
+}
+
 START_TEST(HTMLAttributeCollection)
 {
     IHTMLDocument2 *Document;
@@ -542,6 +746,7 @@ START_TEST(HTMLAttributeCollection)
         TestUnsetAttributeNode(Document);
         TestPropertyAttributeAfterSet(Document);
         TestExpandoAttribute(Document);
+        TestAttributePropertyDefaults(Document);
         TestElementByNameAfterReplace(Document);
         IHTMLDocument2_Release(Document);
     }
