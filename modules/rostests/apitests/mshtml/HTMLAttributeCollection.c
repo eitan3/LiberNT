@@ -300,6 +300,165 @@ static VOID TestUnsetAttributeNode(IHTMLDocument2 *Document)
     IHTMLElement_Release(Body);
 }
 
+/* document.all finds an element by id again after innerHTML replaced it with a new element of that id
+ * (dom.c test_textarea_element dereferences the result) */
+static IHTMLElement *ElementByName(IHTMLDocument2 *Document, LPCWSTR Id)
+{
+    IHTMLElementCollection *All = NULL;
+    IDispatch *Dispatch = NULL;
+    IHTMLElement *Element = NULL;
+    VARIANT Name, Index;
+    BSTR Text = SysAllocString(Id);
+
+    VariantInit(&Index);
+    V_VT(&Name) = VT_BSTR;
+    V_BSTR(&Name) = Text;
+    IHTMLDocument2_get_all(Document, &All);
+    if (All)
+    {
+        IHTMLElementCollection_item(All, Name, Index, &Dispatch);
+        IHTMLElementCollection_Release(All);
+    }
+    SysFreeString(Text);
+    if (Dispatch)
+    {
+        IDispatch_QueryInterface(Dispatch, &IID_IHTMLElement, (VOID **)&Element);
+        IDispatch_Release(Dispatch);
+    }
+    return Element;
+}
+
+static VOID TestElementByNameAfterReplace(IHTMLDocument2 *Document)
+{
+    IHTMLElement *Body = NULL, *Parent = NULL, *Element = NULL;
+    BSTR Html;
+    HRESULT hr;
+
+    hr = IHTMLDocument2_get_body(Document, &Body);
+    ok(hr == S_OK && Body != NULL, "get_body returned %08lx %p\n", hr, Body);
+    if (!Body)
+        return;
+    Html = SysAllocString(L"<div id=parentdiv></div>");
+    hr = IHTMLElement_put_innerHTML(Body, Html);
+    ok(hr == S_OK, "put_innerHTML returned %08lx\n", hr);
+    SysFreeString(Html);
+    Parent = ElementByName(Document, L"parentdiv");
+    ok(Parent != NULL, "document.all.item(parentdiv) found no element\n");
+    if (!Parent)
+    {
+        IHTMLElement_Release(Body);
+        return;
+    }
+    Html = SysAllocString(L"<form id=fid><textarea id=ta></textarea></form>");
+    hr = IHTMLElement_put_innerHTML(Parent, Html);
+    ok(hr == S_OK, "put_innerHTML returned %08lx\n", hr);
+    SysFreeString(Html);
+    Element = ElementByName(Document, L"ta");
+    ok(Element != NULL, "document.all.item(ta) found no element\n");
+    if (Element)
+    {
+        /* dom.c reads the form of the textarea before it replaces the content */
+        IHTMLTextAreaElement *TextArea = NULL;
+
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLTextAreaElement, (VOID **)&TextArea);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLTextAreaElement) returned %08lx\n", hr);
+        if (TextArea)
+        {
+            IHTMLFormElement *Form = NULL;
+
+            hr = IHTMLTextAreaElement_get_form(TextArea, &Form);
+            ok(hr == S_OK && Form != NULL, "get_form returned %08lx %p\n", hr, Form);
+            if (Form)
+                IHTMLFormElement_Release(Form);
+            IHTMLTextAreaElement_Release(TextArea);
+        }
+    }
+    if (Element)
+        IHTMLElement_Release(Element);
+    Html = SysAllocString(L"<textarea id=ta></textarea>");
+    hr = IHTMLElement_put_innerHTML(Parent, Html);
+    ok(hr == S_OK, "put_innerHTML again returned %08lx\n", hr);
+    SysFreeString(Html);
+    Element = ElementByName(Document, L"ta");
+    ok(Element != NULL, "document.all.item(ta) found no element after innerHTML replaced it (dom.c test_textarea_element)\n");
+    if (Element)
+        IHTMLElement_Release(Element);
+    IHTMLElement_Release(Parent);
+    IHTMLElement_Release(Body);
+}
+
+/* After setAttribute of a property attribute the element does not really have (a button's formaction), the
+ * attribute collection still answers the property node: no value, not specified (dom.c expects this) */
+static VOID TestPropertyAttributeAfterSet(IHTMLDocument2 *Document)
+{
+    IHTMLElementCollection *All = NULL;
+    IHTMLAttributeCollection *Collection = NULL;
+    IHTMLAttributeCollection2 *Collection2 = NULL;
+    IHTMLDOMAttribute *Attribute = NULL;
+    IHTMLElement *Element = NULL;
+    IDispatch *Dispatch = NULL;
+    VARIANT Name, Index, Value;
+    VARIANT_BOOL Specified = VARIANT_TRUE;
+    HRESULT hr;
+
+    VariantInit(&Index);
+    V_VT(&Name) = VT_BSTR;
+    V_BSTR(&Name) = SysAllocString(L"b");
+    IHTMLDocument2_get_all(Document, &All);
+    if (All)
+    {
+        IHTMLElementCollection_item(All, Name, Index, &Dispatch);
+        IHTMLElementCollection_Release(All);
+    }
+    SysFreeString(V_BSTR(&Name));
+    if (Dispatch)
+    {
+        IDispatch_QueryInterface(Dispatch, &IID_IHTMLElement, (VOID **)&Element);
+        IDispatch_Release(Dispatch);
+    }
+    ok(Element != NULL, "no button in the page\n");
+    if (!Element)
+        return;
+    V_VT(&Name) = VT_BSTR;
+    V_BSTR(&Name) = SysAllocString(L"formaction");
+    V_VT(&Value) = VT_BSTR;
+    V_BSTR(&Value) = SysAllocString(L"x.htm");
+    hr = IHTMLElement_setAttribute(Element, V_BSTR(&Name), Value, 0);
+    ok(hr == S_OK, "setAttribute(formaction) returned %08lx\n", hr);
+    VariantClear(&Value);
+    IHTMLElement_Release(Element);
+
+    Collection = Attributes(Document, L"button");
+    ok(Collection != NULL, "no attribute collection of the button\n");
+    if (!Collection)
+    {
+        SysFreeString(V_BSTR(&Name));
+        return;
+    }
+    hr = IHTMLAttributeCollection_QueryInterface(Collection, &IID_IHTMLAttributeCollection2, (VOID **)&Collection2);
+    ok(hr == S_OK, "QueryInterface(IID_IHTMLAttributeCollection2) returned %08lx\n", hr);
+    if (Collection2)
+    {
+        Attribute = NULL;
+        hr = IHTMLAttributeCollection2_getNamedItem(Collection2, V_BSTR(&Name), &Attribute);
+        ok(hr == S_OK && Attribute != NULL, "getNamedItem(formaction) after setAttribute returned %08lx %p\n", hr, Attribute);
+        if (Attribute)
+        {
+            VariantInit(&Value);
+            hr = IHTMLDOMAttribute_get_nodeValue(Attribute, &Value);
+            ok(hr == S_OK && V_VT(&Value) == VT_NULL, "nodeValue of formaction after setAttribute is %d (%08lx), expected VT_NULL\n",
+               V_VT(&Value), hr);
+            VariantClear(&Value);
+            hr = IHTMLDOMAttribute_get_specified(Attribute, &Specified);
+            ok(hr == S_OK && Specified == VARIANT_FALSE, "specified of formaction after setAttribute is %x (%08lx), expected FALSE\n",
+               Specified, hr);
+            IHTMLDOMAttribute_Release(Attribute);
+        }
+        IHTMLAttributeCollection2_Release(Collection2);
+    }
+    SysFreeString(V_BSTR(&Name));
+}
+
 START_TEST(HTMLAttributeCollection)
 {
     IHTMLDocument2 *Document;
@@ -311,10 +470,12 @@ START_TEST(HTMLAttributeCollection)
         TestParsed(Document);
         IHTMLDocument2_Release(Document);
     }
-    Document = LoadPage("<html><head></head><body><p>plain</p></body></html>");
+    Document = LoadPage("<html><head></head><body><p>plain</p><button id=b>x</button></body></html>");
     if (Document)
     {
         TestUnsetAttributeNode(Document);
+        TestPropertyAttributeAfterSet(Document);
+        TestElementByNameAfterReplace(Document);
         IHTMLDocument2_Release(Document);
     }
     OleUninitialize();
