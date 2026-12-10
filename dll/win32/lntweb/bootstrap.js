@@ -7670,7 +7670,7 @@
         try { return run(); } catch (e) { invalid(); }
     };
     const databindingAttr = name => value(function () {
-        return String(this.localName).toLowerCase() === "option" ? null : this.getAttribute(name);
+        return String(this.localName).toLowerCase() === "option" || !this.hasAttribute(name) ? null : this.getAttribute(name);
     }, function (v) { this.setAttribute(name, String(v ?? "")); });
     const nullableAttr = name => value(function () {
         const v = isElement(this) ? this.getAttribute(name) : null;
@@ -7691,7 +7691,7 @@
         this.setAttribute(name, String(Math.trunc(+v)));
     });
     const lengthAttr = name => value(function () {
-        const v = this.getAttribute(name);
+        const v = this.hasAttribute(name) ? this.getAttribute(name) : null;
         return typed(8, v === null ? null : v.replace(/px$/i, ""));
     }, function (v) {
         if (v === null || v === undefined || v === "")
@@ -8550,7 +8550,7 @@
     });
     const ALIGN_KEYWORDS = { left: "left", center: "center", right: "right", middle: "center" };
     const VALIGN_KEYWORDS = { top: "top", middle: "middle", bottom: "bottom", baseline: "baseline", center: "middle" };
-    const keywordAttr = (name, keywords) => value(function () { return this.getAttribute(name); }, function (v) {
+    const keywordAttr = (name, keywords) => value(function () { return this.hasAttribute(name) ? this.getAttribute(name) : null; }, function (v) {
         const text = v === null || v === undefined ? "" : String(v);
         if (text === "") {
             this.removeAttribute(name);
@@ -8729,7 +8729,7 @@
         "IHTMLElement5.role": value(function () { return this.getAttribute("role"); }, function (v) { this.setAttribute("role", String(v ?? "")); }),
         "IHTMLElement5.ariaLevel": value(function () { return parseInt(this.getAttribute("aria-level"), 10) || 0; },
                                          function (v) { this.setAttribute("aria-level", String(v)); }),
-        "IHTMLDivElement.align": value(function () { return this.getAttribute("align"); }, function (v) {
+        "IHTMLDivElement.align": value(function () { return this.hasAttribute("align") ? this.getAttribute("align") : null; }, function (v) {
             if (!["left", "center", "right", "justify"].includes(String(v).toLowerCase()))
                 failWith(0x80070057);
             this.setAttribute("align", String(v).toLowerCase());
@@ -8783,7 +8783,7 @@
         "IHTMLBaseFontElement.face": stringAttr("face"),
         "IHTMLBaseElement.target": stringAttr("target"),
         "IHTMLDDElement.noWrap": boolAttr("nowrap"),
-        "IHTMLHRElement.width": value(function () { return typed(8, this.getAttribute("width")); }, function (v) {
+        "IHTMLHRElement.width": value(function () { return typed(8, this.hasAttribute("width") ? this.getAttribute("width") : null); }, function (v) {
             if (v === null) {
                 this.removeAttribute("width");
                 return;
@@ -8803,7 +8803,7 @@
                 failWith(formsE_INVALIDARG);
             this.setAttribute("width", String(parseInt(m[1], 10)) + m[2]);
         }),
-        "IHTMLHRElement.size": value(function () { return typed(8, this.getAttribute("size")); }, function (v) {
+        "IHTMLHRElement.size": value(function () { return typed(8, this.hasAttribute("size") ? this.getAttribute("size") : null); }, function (v) {
             if (v === null || v === undefined || v === "") {
                 this.removeAttribute("size");
                 return;
@@ -8819,7 +8819,7 @@
             const n = parseInt(this.getAttribute("start"), 10);
             return isNaN(n) ? 1 : n;
         }, function (v) { this.setAttribute("start", String(Math.trunc(+v))); }),
-        "IHTMLOListElement.type": value(function () { return this.getAttribute("type"); }, function (v) {
+        "IHTMLOListElement.type": value(function () { return this.hasAttribute("type") ? this.getAttribute("type") : null; }, function (v) {
             if (!["1", "a", "A", "i", "I"].includes(String(v)))
                 failWith(formsE_INVALIDARG);
             this.setAttribute("type", String(v));
@@ -9321,7 +9321,7 @@
         "IHTMLLinkElement.disabled": boolAttr("disabled"),
     });
     const attrNameOf = (el, name) => [...realAttributes(el)].map(a => a.name).find(n => n.toLowerCase() === name) || name;
-    const dimensionAttr = name => value(function () { return typed(8, this.getAttribute(name)); }, function (v) {
+    const dimensionAttr = name => value(function () { return typed(8, this.hasAttribute(name) ? this.getAttribute(name) : null); }, function (v) {
         if (v === null || v === undefined || v === "") {
             this.removeAttribute(name);
             return;

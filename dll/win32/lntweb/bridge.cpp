@@ -795,7 +795,8 @@ public:
             V_BOOL(Destination) = SysStringLen(V_BSTR(Source)) ? VARIANT_TRUE : VARIANT_FALSE;
             return S_OK;
         }
-        return DISP_E_TYPEMISMATCH;
+        /* a number out of the member's range keeps its own error (dom.c put_tests: ol.start) */
+        return Status == DISP_E_OVERFLOW ? Status : DISP_E_TYPEMISMATCH;
     }
 
 private:
