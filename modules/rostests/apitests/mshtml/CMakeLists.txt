@@ -18,6 +18,7 @@ list(APPEND SOURCE
     HTMLTableElement.c
     HTMLDocument.c
     HTMLStyleSheetImports.c
+    XMLHttpRequestSync.c
     testlist.c)
 
 add_executable(mshtml_apitest ${SOURCE})
