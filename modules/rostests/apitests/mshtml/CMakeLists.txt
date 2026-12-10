@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    BodyWindowEvents.c
     DocumentCaller.c
     DocumentCommands.c
     DocumentEventsTail.c

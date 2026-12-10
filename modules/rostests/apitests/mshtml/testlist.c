@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_DocumentActivateMe(void);
+extern void func_BodyWindowEvents(void);
 extern void func_DocumentAggregation(void);
 extern void func_DocumentBeforeUnload(void);
 extern void func_DocumentBindCallback(void);
@@ -57,6 +58,7 @@ extern void func_XMLHttpRequestSync(void);
 const struct test winetest_testlist[] =
 {
     { "DocumentActivateMe", func_DocumentActivateMe },
+    { "BodyWindowEvents", func_BodyWindowEvents },
     { "DocumentAggregation", func_DocumentAggregation },
     { "DocumentBeforeUnload", func_DocumentBeforeUnload },
     { "DocumentBindCallback", func_DocumentBindCallback },
