@@ -963,6 +963,13 @@ Document::NavigateTask()
     m_NextBody = std::move(m_PendingBody);
     m_NextContentType = std::move(m_PendingContentType);
     m_PendingPost = false;
+    {
+        ScriptValue Ignored;
+
+        RunHook("__lntBeforeUnload()", Ignored);
+        if (m_View)
+            BeforeUnloadViewFrames(m_View);
+    }
     m_BindMode = BindMode::Navigated;
     LoadMoniker(Moniker, nullptr);
     m_BindMode = BindMode::Load;
