@@ -1879,6 +1879,49 @@ START_TEST(DocumentWrite)
     ok(hr == S_OK, "close returned %08lx\n", hr);
     GetReadyState(Document, &State);
     ok(State == READYSTATE_COMPLETE, "readyState after close is %d, expected 4\n", (INT)State);
+
+    /* open on a document that was loaded with a document type (dom.c test_doc_open loads its page first) */
+    LoadFromStreamText(Document, "<!DOCTYPE html><html><head><title>loaded</title></head><body></body></html>");
+    WaitReadyState(Document, READYSTATE_INTERACTIVE, "stream load with a document type");
+    {
+        IHTMLDocument3 *Document3 = NULL;
+        IDispatch *Opened = NULL;
+        IHTMLElement *Element = NULL;
+        VARIANT Arg;
+
+        VariantInit(&Arg);
+        V_VT(&Arg) = VT_ERROR;
+        hr = IHTMLDocument2_QueryInterface(Document, &IID_IHTMLDocument3, (VOID **)&Document3);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLDocument3) returned %08lx\n", hr);
+        hr = IHTMLDocument2_open(Document, NULL, Arg, Arg, Arg, &Opened);
+        ok(hr == S_OK, "open after a stream load with a document type returned %08lx\n", hr);
+        ok(Opened != NULL, "open returned no dispatch\n");
+        if (Opened)
+            IDispatch_Release(Opened);
+        if (Document3)
+        {
+            hr = IHTMLDocument3_get_documentElement(Document3, &Element);
+            ok(hr == S_OK && Element == NULL, "documentElement after open is %p (%08lx), expected NULL\n", Element, hr);
+            if (Element)
+                IHTMLElement_Release(Element);
+        }
+        Array = MakeWriteArray(L"<p>test</p>");
+        hr = IHTMLDocument2_write(Document, Array);
+        ok(hr == S_OK, "write after open returned %08lx\n", hr);
+        SafeArrayDestroy(Array);
+        if (Document3)
+        {
+            Element = NULL;
+            hr = IHTMLDocument3_get_documentElement(Document3, &Element);
+            ok(hr == S_OK && Element != NULL, "documentElement after write is %p (%08lx), expected an element\n", Element, hr);
+            if (Element)
+                IHTMLElement_Release(Element);
+            IHTMLDocument3_Release(Document3);
+        }
+        hr = IHTMLDocument2_close(Document);
+        ok(hr == S_OK, "close after open returned %08lx\n", hr);
+        WaitReadyState(Document, READYSTATE_COMPLETE, "close after open with a document type");
+    }
     IHTMLDocument2_Release(Document);
     HeapFree(GetProcessHeap(), 0, Sink);
     PumpMessages();
