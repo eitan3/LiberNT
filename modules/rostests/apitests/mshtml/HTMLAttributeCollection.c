@@ -12,6 +12,7 @@
 #include <apitest.h>
 #include <objbase.h>
 #include <oleauto.h>
+#include <dispex.h>
 #include <mshtml.h>
 #include <mshtmdid.h>
 
@@ -459,6 +460,71 @@ static VOID TestPropertyAttributeAfterSet(IHTMLDocument2 *Document)
     SysFreeString(V_BSTR(&Name));
 }
 
+/* An expando property set through IDispatchEx is a specified attribute node that carries its value (dom.c:
+ * dispprop), whatever the rules for names the element has only as an attribute are */
+static VOID TestExpandoAttribute(IHTMLDocument2 *Document)
+{
+    IHTMLElementCollection *All = NULL;
+    IHTMLElement4 *Element4 = NULL;
+    IDispatchEx *Dispex = NULL;
+    IDispatch *Dispatch = NULL;
+    IHTMLDOMAttribute *Attribute = NULL;
+    DISPPARAMS Params;
+    VARIANT Name, Index, Value, Result;
+    DISPID Id = DISPID_UNKNOWN, Named = DISPID_PROPERTYPUT;
+    BSTR Text;
+    VARIANT_BOOL Specified = VARIANT_FALSE;
+    HRESULT hr;
+
+    VariantInit(&Index);
+    V_VT(&Name) = VT_BSTR;
+    V_BSTR(&Name) = SysAllocString(L"b");
+    IHTMLDocument2_get_all(Document, &All);
+    if (All)
+    {
+        IHTMLElementCollection_item(All, Name, Index, &Dispatch);
+        IHTMLElementCollection_Release(All);
+    }
+    SysFreeString(V_BSTR(&Name));
+    if (Dispatch)
+    {
+        IDispatch_QueryInterface(Dispatch, &IID_IDispatchEx, (VOID **)&Dispex);
+        IDispatch_QueryInterface(Dispatch, &IID_IHTMLElement4, (VOID **)&Element4);
+        IDispatch_Release(Dispatch);
+    }
+    ok(Dispex != NULL && Element4 != NULL, "no IDispatchEx and IHTMLElement4 of the button: %p %p\n", Dispex, Element4);
+    if (!Dispex || !Element4)
+        return;
+    Text = SysAllocString(L"dispprop");
+    hr = IDispatchEx_GetDispID(Dispex, Text, fdexNameEnsure | fdexNameCaseSensitive, &Id);
+    ok(hr == S_OK, "GetDispID(dispprop) returned %08lx\n", hr);
+    Params.rgvarg = &Value;
+    Params.rgdispidNamedArgs = &Named;
+    Params.cArgs = 1;
+    Params.cNamedArgs = 1;
+    V_VT(&Value) = VT_I4;
+    V_I4(&Value) = 100;
+    hr = IDispatchEx_InvokeEx(Dispex, Id, 0, DISPATCH_PROPERTYPUT, &Params, NULL, NULL, NULL);
+    ok(hr == S_OK, "put of dispprop returned %08lx\n", hr);
+    Attribute = NULL;
+    hr = IHTMLElement4_getAttributeNode(Element4, Text, &Attribute);
+    ok(hr == S_OK && Attribute != NULL, "getAttributeNode(dispprop) returned %08lx %p\n", hr, Attribute);
+    SysFreeString(Text);
+    if (Attribute)
+    {
+        VariantInit(&Result);
+        hr = IHTMLDOMAttribute_get_nodeValue(Attribute, &Result);
+        ok(hr == S_OK && V_VT(&Result) == VT_I4 && V_I4(&Result) == 100, "nodeValue of dispprop is %ld (%08lx), expected 100\n",
+           V_VT(&Result) == VT_I4 ? V_I4(&Result) : 0, hr);
+        VariantClear(&Result);
+        hr = IHTMLDOMAttribute_get_specified(Attribute, &Specified);
+        ok(hr == S_OK && Specified == VARIANT_TRUE, "specified of dispprop is %x (%08lx), expected TRUE\n", Specified, hr);
+        IHTMLDOMAttribute_Release(Attribute);
+    }
+    IHTMLElement4_Release(Element4);
+    IDispatchEx_Release(Dispex);
+}
+
 START_TEST(HTMLAttributeCollection)
 {
     IHTMLDocument2 *Document;
@@ -475,6 +541,7 @@ START_TEST(HTMLAttributeCollection)
     {
         TestUnsetAttributeNode(Document);
         TestPropertyAttributeAfterSet(Document);
+        TestExpandoAttribute(Document);
         TestElementByNameAfterReplace(Document);
         IHTMLDocument2_Release(Document);
     }
