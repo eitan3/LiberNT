@@ -7029,6 +7029,10 @@
                     return (flags & 2) && typeof found !== "string" ? String(found) : found;
             }
             const v = this.getAttribute(name);
+            /* an attribute that is also a string property of the element answers an empty string while the
+             * element does not have it, as the property does (dom.c prop_tests: b.cite, b.title, center.clear) */
+            if (!this.hasAttribute(name) && propertyAttribute(this, name))
+                return typed(8, null);
             return v === null ? null : v;
         }),
         "IHTMLElement.setAttribute": method(function (name, v, flags = 0) {
@@ -8559,7 +8563,17 @@
     const sectionRows = el => [...el.children].filter(c => c.localName === "tr");
     const CLEAR_KEYWORDS = { left: "left", right: "right", all: "all", both: "both", none: "none" };
     const PARA_ALIGN_KEYWORDS = { left: "left", center: "center", right: "right", justify: "justify" };
-    const clearAttr = value(function () { return this.getAttribute("clear"); }, function (v) {
+    /* attribute names that are also string properties of an element */
+    const PROPERTY_ATTRIBUTES = new Set(["cite", "datetime", "clear", "width", "align", "color", "size", "face", "title"]);
+    const propertyAttribute = (el, name) => {
+        const lower = name.toLowerCase();
+        if (!PROPERTY_ATTRIBUTES.has(lower))
+            return false;
+        const ifaces = ["IHTMLElement", "IHTMLElement2"].concat(TAGS[el.localName] || []);
+        return ifaces.some(iface => Object.prototype.hasOwnProperty.call(compat, iface + "." + lower)
+                                   || Object.prototype.hasOwnProperty.call(compat, iface + "." + name));
+    };
+    const clearAttr = value(function () { return this.hasAttribute("clear") ? this.getAttribute("clear") : null; }, function (v) {
         if (v === "") {
             this.removeAttribute("clear");
             return;
@@ -8828,7 +8842,8 @@
     });
     Object.assign(compat, {
         "IHTMLElement.id": stringAttr("id"),
-        "IHTMLElement.title": stringAttr("title"),
+        "IHTMLElement.title": value(function () { return isElement(this) && this.hasAttribute("title") ? this.getAttribute("title") : null; },
+                                   function (v) { if (isElement(this)) this.setAttribute("title", v === undefined ? "" : String(v)); }),
         "IHTMLElement.className": nullableAttr("class"),
         "IHTMLElement.lang": nullableAttr("lang"),
         "IHTMLElement.language": nullableAttr("language"),

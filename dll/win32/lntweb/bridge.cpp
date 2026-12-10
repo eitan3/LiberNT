@@ -713,6 +713,29 @@ SelectFunction(ITypeInfo *Info, DISPID Id, WORD Flags, bool *MethodOnly)
     return Best;
 }
 
+static bool
+NumericType(VARTYPE Type)
+{
+    switch (Type)
+    {
+        case VT_I1:
+        case VT_I2:
+        case VT_I4:
+        case VT_I8:
+        case VT_UI1:
+        case VT_UI2:
+        case VT_UI4:
+        case VT_UI8:
+        case VT_INT:
+        case VT_UINT:
+        case VT_R4:
+        case VT_R8:
+            return true;
+        default:
+            return false;
+    }
+}
+
 class ArgumentConverter
 {
 public:
@@ -746,6 +769,20 @@ public:
         {
             V_VT(Destination) = Type;
             V_UNKNOWN(Destination) = nullptr;
+            return S_OK;
+        }
+        /* a null variant becomes the text "null" for a string, and zero for a number, as does an empty text
+         * for a number (dom.c prop_tests: b.title, i.cite, basefont.size, pre.clear, ol.start) */
+        if (V_VT(Source) == VT_NULL && Type == VT_BSTR)
+        {
+            V_VT(Destination) = VT_BSTR;
+            V_BSTR(Destination) = SysAllocString(L"null");
+            return V_BSTR(Destination) ? S_OK : E_OUTOFMEMORY;
+        }
+        if ((V_VT(Source) == VT_NULL || (V_VT(Source) == VT_BSTR && V_BSTR(Source) && !*V_BSTR(Source))) &&
+            NumericType(Type))
+        {
+            V_VT(Destination) = Type;
             return S_OK;
         }
         Status = VariantChangeType(Destination, Source, 0, Type);
