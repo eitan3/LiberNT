@@ -56,7 +56,7 @@ static std::string
 WideBytes(const std::string &Bytes)
 {
     size_t Length = 0, Count = Bytes.size() / sizeof(WCHAR);
-    const WCHAR *Text = (const WCHAR *)Bytes.data();
+    const WCHAR *Text = reinterpret_cast<const WCHAR *>(Bytes.data());
 
     while (Length < Count && Text[Length])
         Length++;
@@ -2112,7 +2112,7 @@ DroppedUrl(IDataObject *Data, std::wstring &Url)
 
     if (ReadGlobal(Data, CF_HDROP, Bytes) && Bytes.size() > sizeof(DROPFILES))
     {
-        const DROPFILES *Files = (const DROPFILES *)Bytes.data();
+        const DROPFILES *Files = reinterpret_cast<const DROPFILES *>(Bytes.data());
         WCHAR Link[L_MAX_URL_LENGTH];
         DWORD Size = ARRAYSIZE(Link);
         std::wstring Path;
@@ -2302,7 +2302,7 @@ Document::GetClipboardData(DWORD, IDataObject **Data)
     if (!Snapshot)
         return E_OUTOFMEMORY;
     std::wstring Wide = Utf8ToWide(Text.Text);
-    Snapshot->Add(CF_UNICODETEXT, std::string((const char *)Wide.c_str(), (Wide.size() + 1) * sizeof(WCHAR)));
+    Snapshot->Add(CF_UNICODETEXT, std::string(reinterpret_cast<const char *>(Wide.c_str()), (Wide.size() + 1) * sizeof(WCHAR)));
     int Count = WideCharToMultiByte(CP_ACP, 0, Wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
     std::string Ansi(Count > 0 ? Count : 1, '\0');
     if (Count > 0)
@@ -2361,7 +2361,7 @@ Document::SetColorScheme(LOGPALETTE *Palette)
     if (!Palette || !Palette->palNumEntries)
         return E_INVALIDARG;
     size_t Size = FIELD_OFFSET(LOGPALETTE, palPalEntry) + Palette->palNumEntries * sizeof(PALETTEENTRY);
-    m_Palette.assign((const BYTE *)Palette, (const BYTE *)Palette + Size);
+    m_Palette.assign(reinterpret_cast<const BYTE *>(Palette), reinterpret_cast<const BYTE *>(Palette) + Size);
     return S_OK;
 }
 

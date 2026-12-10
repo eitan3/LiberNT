@@ -399,6 +399,8 @@ class ScriptObject : public IDispatchEx, public IMarkupContainer, public IConnec
 public:
     ScriptObject(Document *Owner, double Handle, std::vector<std::string> &&Interfaces);
     virtual ~ScriptObject();
+    ScriptObject(const ScriptObject &) = delete;
+    ScriptObject &operator=(const ScriptObject &) = delete;
 
     STDMETHODIMP QueryInterface(REFIID Iid, void **Object) override;
     STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }

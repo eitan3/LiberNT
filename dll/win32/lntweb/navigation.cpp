@@ -770,7 +770,7 @@ Document::NavigateExternal(LoadCallback *Callback, PCWSTR ContentType, const std
             hr = CreateUri(Wide.c_str(), Uri_CREATE_ALLOW_IMPLICIT_FILE_SCHEME, 0, &Uri);
             if (SUCCEEDED(hr))
             {
-                ((IWebBrowserPriv2IE9 *)Private)->NavigateWithBindCtx2(Uri, &Flags, nullptr, nullptr, nullptr, Context,
+                reinterpret_cast<IWebBrowserPriv2IE9 *>(Private)->NavigateWithBindCtx2(Uri, &Flags, nullptr, nullptr, nullptr, Context,
                                                                       nullptr, 0);
                 Uri->Release();
             }
@@ -783,7 +783,7 @@ Document::NavigateExternal(LoadCallback *Callback, PCWSTR ContentType, const std
             V_VT(&Address) = VT_BSTR;
             V_BSTR(&Address) = SysAllocString(Wide.c_str());
             if (V_BSTR(&Address))
-                ((IWebBrowserPriv *)Private)->NavigateWithBindCtx(&Address, &Flags, nullptr, nullptr, nullptr, Context,
+                reinterpret_cast<IWebBrowserPriv *>(Private)->NavigateWithBindCtx(&Address, &Flags, nullptr, nullptr, nullptr, Context,
                                                                   nullptr);
             VariantClear(&Address);
             Private->Release();
@@ -1239,7 +1239,8 @@ Document::HostNavigate(const std::string &Target, BSTR Url, bool Replace)
         return S_OK;
     }
     AddRef();
-    m_DocObjectService->FireBeforeNavigate2(nullptr, Wide.c_str(), 0x40, nullptr, nullptr, 0, nullptr, TRUE, &Cancel);
+    if (m_DocObjectService)
+        m_DocObjectService->FireBeforeNavigate2(nullptr, Wide.c_str(), 0x40, nullptr, nullptr, 0, nullptr, TRUE, &Cancel);
     if (!Cancel && Fragment)
     {
         IHTMLWindow2 *Window = nullptr;

@@ -131,7 +131,7 @@ FetchResource(const std::wstring &Url, PSTR *Data, SIZE_T *Length)
     if (Slash != std::wstring::npos)
     {
         Type = Module.substr(Slash + 1);
-        Module = Module.substr(0, Slash);
+        Module.resize(Slash);
     }
     if (Module.empty() || Name.empty())
         return FALSE;
@@ -330,9 +330,9 @@ DecodeText(const std::string &Data)
     if (Data.size() >= 3 && !memcmp(Data.data(), "\xEF\xBB\xBF", 3))
         return Data.substr(3);
     if (Data.size() >= 2 && !memcmp(Data.data(), "\xFF\xFE", 2))
-        return WideToUtf8(std::wstring((const wchar_t *)(Data.data() + 2), (Data.size() - 2) / sizeof(wchar_t)));
+        return WideToUtf8(std::wstring(reinterpret_cast<const wchar_t *>(Data.data() + 2), (Data.size() - 2) / sizeof(wchar_t)));
     if (Data.size() >= 2 && !(Data.size() % sizeof(wchar_t)) && Data[0] && !Data[1])
-        return WideToUtf8(std::wstring((const wchar_t *)Data.data(), Data.size() / sizeof(wchar_t)));
+        return WideToUtf8(std::wstring(reinterpret_cast<const wchar_t *>(Data.data()), Data.size() / sizeof(wchar_t)));
     return Data;
 }
 
@@ -994,7 +994,7 @@ TypedElementId(Document *Owner, TypedNames &Typed, const std::vector<std::string
             if (*Character != L'-')
                 Plain += *Character;
         }
-        Alias = &Plain[0];
+        Alias = Plain.data();
         if (SUCCEEDED(Typed.Lookup(Interfaces, &Alias, 1, Id)) && AriaMember(Typed.Owner(*Id)))
             return S_OK;
         *Id = DISPID_UNKNOWN;
@@ -2341,9 +2341,11 @@ Document::LoadCompleted()
         {
             BOOL Error = FALSE;
 
-            m_DocObjectService->IsErrorUrl(Utf8ToWide(m_Url).c_str(), &Error);
             if (m_DocObjectService)
+            {
+                m_DocObjectService->IsErrorUrl(Utf8ToWide(m_Url).c_str(), &Error);
                 m_DocObjectService->FireDocumentComplete(Window, 0);
+            }
             Window->Release();
         }
         if (SUCCEEDED(static_cast<IHTMLDocument2 *>(this)->get_activeElement(&Active)))
@@ -4856,13 +4858,13 @@ Document::Literal(const VARIANT &Value)
                 return "globalThis";
             if (SUCCEEDED(V_UNKNOWN(Source)->QueryInterface(IID_LntWebObject, (void **)&Object)))
             {
-                Text = "__lntDeref(" + NumberLiteral(static_cast<ScriptObject *>((IDispatch *)Object)->Handle()) + ")";
+                Text = "__lntDeref(" + NumberLiteral(reinterpret_cast<ScriptObject *>(static_cast<IDispatch *>(Object))->Handle()) + ")";
                 Object->Release();
                 return Text;
             }
             if (SUCCEEDED(V_UNKNOWN(Source)->QueryInterface(IID_LntWebCallback, (void **)&Object)))
             {
-                Text = "__lntDeref(" + NumberLiteral(static_cast<ScriptCallback *>((IDispatch *)Object)->Reference()) + ")";
+                Text = "__lntDeref(" + NumberLiteral(reinterpret_cast<ScriptCallback *>(static_cast<IDispatch *>(Object))->Reference()) + ")";
                 Object->Release();
                 return Text;
             }
@@ -4912,14 +4914,14 @@ Document::FromVariant(const VARIANT &Value)
             if (SUCCEEDED(V_UNKNOWN(Source)->QueryInterface(IID_LntWebObject, (void **)&Object)))
             {
                 Result.Type = ScriptValue::Kind::Object;
-                Result.Number = static_cast<ScriptObject *>((IDispatch *)Object)->Handle();
+                Result.Number = reinterpret_cast<ScriptObject *>(static_cast<IDispatch *>(Object))->Handle();
                 Object->Release();
                 break;
             }
             if (SUCCEEDED(V_UNKNOWN(Source)->QueryInterface(IID_LntWebCallback, (void **)&Object)))
             {
                 Result.Type = ScriptValue::Kind::Function;
-                Result.Number = static_cast<ScriptCallback *>((IDispatch *)Object)->Reference();
+                Result.Number = reinterpret_cast<ScriptCallback *>(static_cast<IDispatch *>(Object))->Reference();
                 Object->Release();
                 break;
             }
