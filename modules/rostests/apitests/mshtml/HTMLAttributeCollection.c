@@ -729,6 +729,206 @@ static VOID TestAttributePropertyDefaults(IHTMLDocument2 *Document)
     }
 }
 
+/* A string attribute property of an element without the attribute answers an empty string through every
+ * typed interface that has it, and again after a put that clears it; a number that does not fit is an
+ * overflow (dom.c: div align, hr width and size, ol type and start, col and tbody align, iframe margins and
+ * size, dataFld) */
+static VOID TestUnsetElementProperties(IHTMLDocument2 *Document)
+{
+    IHTMLElement *Element = NULL;
+    IHTMLDivElement *Div = NULL;
+    IHTMLHRElement *Rule = NULL;
+    IHTMLOListElement *List = NULL;
+    IHTMLTableCol *Column = NULL;
+    IHTMLTableSection *Section = NULL;
+    IHTMLFrameBase *FrameBase = NULL;
+    IHTMLIFrameElement2 *Frame = NULL;
+    IHTMLDatabinding *Binding = NULL;
+    VARIANT Value;
+    BSTR Tag, Text;
+    LONG Start = -1;
+    HRESULT hr;
+
+#define check_bstr_null(read, what) \
+    do { \
+        Text = (BSTR)(ULONG_PTR)1; \
+        hr = read; \
+        ok(hr == S_OK && Text == NULL, what " is %p (%08lx), expected an empty string\n", Text, hr); \
+    } while (0)
+#define check_variant_bstr_null(read, what) \
+    do { \
+        VariantInit(&Value); \
+        hr = read; \
+        ok(hr == S_OK && V_VT(&Value) == VT_BSTR && V_BSTR(&Value) == NULL, \
+           what " is vt %d %p (%08lx), expected an empty string\n", V_VT(&Value), V_BSTR(&Value), hr); \
+        VariantClear(&Value); \
+    } while (0)
+
+    Tag = SysAllocString(L"div");
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(div) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (Element)
+    {
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLDivElement, (VOID **)&Div);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLDivElement) returned %08lx\n", hr);
+        if (Div)
+        {
+            check_bstr_null(IHTMLDivElement_get_align(Div, &Text), "align of a div without one");
+            IHTMLDivElement_Release(Div);
+        }
+        IHTMLElement_Release(Element);
+    }
+
+    Tag = SysAllocString(L"hr");
+    Element = NULL;
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(hr) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (Element)
+    {
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLHRElement, (VOID **)&Rule);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLHRElement) returned %08lx\n", hr);
+        if (Rule)
+        {
+            check_variant_bstr_null(IHTMLHRElement_get_width(Rule, &Value), "width of an hr without one");
+            check_variant_bstr_null(IHTMLHRElement_get_size(Rule, &Value), "size of an hr without one");
+            V_VT(&Value) = VT_NULL;
+            hr = IHTMLHRElement_put_size(Rule, Value);
+            ok(hr == S_OK, "put of null into size of an hr returned %08lx\n", hr);
+            check_variant_bstr_null(IHTMLHRElement_get_size(Rule, &Value), "size of an hr after a null put");
+            IHTMLHRElement_Release(Rule);
+        }
+        IHTMLElement_Release(Element);
+    }
+
+    Tag = SysAllocString(L"ol");
+    Element = NULL;
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(ol) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (Element)
+    {
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLOListElement, (VOID **)&List);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLOListElement) returned %08lx\n", hr);
+        if (List)
+        {
+            check_bstr_null(IHTMLOListElement_get_type(List, &Text), "type of an ol without one");
+            IHTMLOListElement_Release(List);
+        }
+        VariantInit(&Value);
+        V_VT(&Value) = VT_BSTR;
+        V_BSTR(&Value) = SysAllocString(L"");
+        hr = PutProperty(Element, L"start", &Value);
+        ok(hr == S_OK, "put of an empty text into start of an ol returned %08lx\n", hr);
+        VariantClear(&Value);
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLOListElement, (VOID **)&List);
+        if (List)
+        {
+            Start = -1;
+            hr = IHTMLOListElement_get_start(List, &Start);
+            ok(hr == S_OK && Start == 0, "start of an ol after an empty put is %ld (%08lx), expected 0\n", Start, hr);
+            IHTMLOListElement_Release(List);
+        }
+        VariantInit(&Value);
+        V_VT(&Value) = VT_BSTR;
+        V_BSTR(&Value) = SysAllocString(L"99999999999");
+        hr = PutProperty(Element, L"start", &Value);
+        ok(hr == DISP_E_OVERFLOW, "put of 99999999999 into start of an ol returned %08lx, expected DISP_E_OVERFLOW\n", hr);
+        VariantClear(&Value);
+        IHTMLElement_Release(Element);
+    }
+
+    Tag = SysAllocString(L"col");
+    Element = NULL;
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(col) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (Element)
+    {
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLTableCol, (VOID **)&Column);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLTableCol) returned %08lx\n", hr);
+        if (Column)
+        {
+            check_bstr_null(IHTMLTableCol_get_align(Column, &Text), "align of a col without one");
+            Text = SysAllocString(L"");
+            hr = IHTMLTableCol_put_align(Column, Text);
+            ok(hr == S_OK, "put of an empty text into align of a col returned %08lx\n", hr);
+            SysFreeString(Text);
+            check_bstr_null(IHTMLTableCol_get_align(Column, &Text), "align of a col after an empty put");
+            IHTMLTableCol_Release(Column);
+        }
+        IHTMLElement_Release(Element);
+    }
+
+    Tag = SysAllocString(L"tbody");
+    Element = NULL;
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(tbody) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (Element)
+    {
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLTableSection, (VOID **)&Section);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLTableSection) returned %08lx\n", hr);
+        if (Section)
+        {
+            check_bstr_null(IHTMLTableSection_get_align(Section, &Text), "align of a tbody without one");
+            Text = SysAllocString(L"");
+            hr = IHTMLTableSection_put_align(Section, Text);
+            ok(hr == S_OK, "put of an empty text into align of a tbody returned %08lx\n", hr);
+            SysFreeString(Text);
+            check_bstr_null(IHTMLTableSection_get_align(Section, &Text), "align of a tbody after an empty put");
+            IHTMLTableSection_Release(Section);
+        }
+        IHTMLElement_Release(Element);
+    }
+
+    Tag = SysAllocString(L"iframe");
+    Element = NULL;
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(iframe) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (Element)
+    {
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLFrameBase, (VOID **)&FrameBase);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLFrameBase) returned %08lx\n", hr);
+        if (FrameBase)
+        {
+            check_variant_bstr_null(IHTMLFrameBase_get_marginHeight(FrameBase, &Value), "marginHeight of an iframe without one");
+            check_variant_bstr_null(IHTMLFrameBase_get_marginWidth(FrameBase, &Value), "marginWidth of an iframe without one");
+            IHTMLFrameBase_Release(FrameBase);
+        }
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLIFrameElement2, (VOID **)&Frame);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLIFrameElement2) returned %08lx\n", hr);
+        if (Frame)
+        {
+            check_variant_bstr_null(IHTMLIFrameElement2_get_height(Frame, &Value), "height of an iframe without one");
+            check_variant_bstr_null(IHTMLIFrameElement2_get_width(Frame, &Value), "width of an iframe without one");
+            IHTMLIFrameElement2_Release(Frame);
+        }
+        IHTMLElement_Release(Element);
+    }
+
+    Tag = SysAllocString(L"a");
+    Element = NULL;
+    hr = IHTMLDocument2_createElement(Document, Tag, &Element);
+    ok(hr == S_OK && Element != NULL, "createElement(a) returned %08lx %p\n", hr, Element);
+    SysFreeString(Tag);
+    if (Element)
+    {
+        hr = IHTMLElement_QueryInterface(Element, &IID_IHTMLDatabinding, (VOID **)&Binding);
+        ok(hr == S_OK, "QueryInterface(IID_IHTMLDatabinding) returned %08lx\n", hr);
+        if (Binding)
+        {
+            check_bstr_null(IHTMLDatabinding_get_dataFld(Binding, &Text), "dataFld of an a without one");
+            IHTMLDatabinding_Release(Binding);
+        }
+        IHTMLElement_Release(Element);
+    }
+#undef check_bstr_null
+#undef check_variant_bstr_null
+}
+
 START_TEST(HTMLAttributeCollection)
 {
     IHTMLDocument2 *Document;
@@ -747,6 +947,7 @@ START_TEST(HTMLAttributeCollection)
         TestPropertyAttributeAfterSet(Document);
         TestExpandoAttribute(Document);
         TestAttributePropertyDefaults(Document);
+        TestUnsetElementProperties(Document);
         TestElementByNameAfterReplace(Document);
         IHTMLDocument2_Release(Document);
     }
