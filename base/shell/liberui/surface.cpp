@@ -497,7 +497,10 @@ BOOL Surface::OnAnimationFrame(ULONGLONG now)
             m_OffsetY = 0.0f;
             m_Opacity = 1.0f;
             if (m_Shadow)
+            {
+                m_Shadow->m_OffsetY = 0.0f;
                 m_Shadow->SetOpacity(1.0f);
+            }
             return backdrop;
         }
     }

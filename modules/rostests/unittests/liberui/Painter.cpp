@@ -768,6 +768,51 @@ static void TestTooltipHides()
     delete root;
 }
 
+static void TestShadowOffset()
+{
+    Surface surface;
+    StackPanel *root = new StackPanel(Orientation::Horizontal, 0);
+    FillWidget *fill = new FillWidget(0xFFFF0000);
+    ThemeTokens tokens;
+    ULONGLONG now = AnimationClock::Now();
+
+    fill->SetSize(80, 60);
+    root->AddChild(fill);
+    ok(surface.Create(NULL, L"LiberUI shadow offset test", WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
+       "surface created\n");
+    surface.SetDpi(96);
+    surface.SetTokens(&tokens);
+    surface.SetRoot(root);
+    surface.SetPosition(-1500, -1500, 80, 60);
+    surface.SetElevation(LIBER_ELEVATION_E32, 8.0f);
+    surface.Render(now);
+    ShowWindow(surface.Window(), SW_SHOWNOACTIVATE);
+    surface.Render(now);
+    Surface *shadow = surface.ShadowSurface();
+    ok(shadow && shadow->Window(), "an elevation creates a shadow window\n");
+
+    surface.TransitionOut(24.0f, 150);
+    if (shadow && shadow->Window() && surface.IsTransitioning())
+    {
+        ULONGLONG start = AnimationClock::Now();
+
+        surface.OnAnimationFrame(start + 75);
+        ok(surface.OffsetY() > 0.0f && shadow->OffsetY() > 0.0f, "the shadow follows the drop: %f %f\n",
+           surface.OffsetY(), shadow->OffsetY());
+        surface.OnAnimationFrame(start + 1000);
+        ok(!IsWindowVisible(surface.Window()) && surface.OffsetY() == 0.0f && shadow->OffsetY() == 0.0f,
+           "an exit leaves the shadow at its place: %f %f\n", surface.OffsetY(), shadow->OffsetY());
+    }
+    else if (shadow && shadow->Window())
+    {
+        skip("client area animations are off\n");
+    }
+
+    surface.SetRoot(NULL);
+    surface.Destroy();
+    delete root;
+}
+
 static void TestShadow()
 {
     Surface surface;
@@ -911,6 +956,7 @@ START_TEST(Painter)
     TestGpuSurface();
     TestGpuPainter();
     TestShadow();
+    TestShadowOffset();
     TestMaterial();
     TestBackdrop();
     TestTooltip();
