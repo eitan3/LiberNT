@@ -40,14 +40,20 @@ void Label::SetText(LPCWSTR text)
     if (!lstrcmpW(m_Text, text ? text : L""))
         return;
     CopyText(m_Text, _countof(m_Text), text);
+    InvalidateLayout();
     Invalidate();
 }
 
 SIZE Label::MeasureOverride(SIZE available)
 {
-    const LIBER_TYPE_STYLE &ramp = LiberTypeRamp[m_Style];
-    LONG estimate = (LONG)(lstrlenW(m_Text) * ramp.Size * 55 / 100);
-    SIZE size = { estimate < available.cx ? estimate : available.cx, ramp.LineHeight };
+    float width = (m_Flags & TextWrap) && available.cx > 0 && available.cx < LayoutInfinite ? (float)available.cx : 0.0f;
+    SIZE size = MeasureText(m_Text, m_Style, width);
+
+    /* The text engine is missing: fall back to the old estimate */
+    if (size.cx <= 0 && m_Text[0])
+        size.cx = (LONG)(lstrlenW(m_Text) * LiberTypeRamp[m_Style].Size * 55 / 100);
+    if (available.cx < LayoutInfinite && size.cx > available.cx)
+        size.cx = available.cx;
     return size;
 }
 

@@ -27,6 +27,18 @@ public:
     UINT Count;
 };
 
+class CountingHost : public IWidgetHost
+{
+public:
+    CountingHost() : Layouts(0) {}
+    void InvalidateRect(const RECT &) {}
+    void RequestLayout() { Layouts++; }
+    void SetCapture(Widget *) {}
+    void OnFocusChanged(Widget *) {}
+    void OnWidgetRemoved(Widget *) {}
+    UINT Layouts;
+};
+
 static void Place(Widget &widget, LONG left, LONG top, LONG right, LONG bottom)
 {
     SIZE available = { right - left, bottom - top };
@@ -163,6 +175,46 @@ static void TestLabelWidth()
     text = MeasureText(L"WWWW%", LIBER_TYPE_CAPTION, 0.0f);
     ok(text.cx > 0 && label->Bounds().right - label->Bounds().left >= text.cx,
        "a caption label is as wide as its text: %ld < %ld\n", label->Bounds().right - label->Bounds().left, text.cx);
+    Place(panel, 0, 0, 20, 100);
+    ok(label->Bounds().right - label->Bounds().left <= 20, "a label stays inside a narrow slot: %ld\n",
+       label->Bounds().right - label->Bounds().left);
+    Shutdown();
+}
+
+static void TestLabelRelayout()
+{
+    StackPanel panel(Orientation::Horizontal, 0);
+    Label *label = new Label(L"50%", LIBER_TYPE_CAPTION, LIBER_COLOR_TEXT1, TextLeft);
+    CountingHost host;
+    UINT before;
+
+    panel.AddChild(label);
+    panel.SetHost(&host);
+    before = host.Layouts;
+    label->SetText(L"100%");
+    ok(host.Layouts == before + 1, "a new label text requests a layout: %u\n", host.Layouts - before);
+    label->SetText(L"100%");
+    ok(host.Layouts == before + 1, "the same label text does not: %u\n", host.Layouts - before);
+    panel.SetHost(NULL);
+}
+
+static void TestWrappingLabel()
+{
+    StackPanel panel(Orientation::Vertical, 0);
+    Label *label = new Label(L"A long message that needs several lines when the panel is narrow", LIBER_TYPE_BODY,
+                             LIBER_COLOR_TEXT1, TextLeft | TextWrap);
+
+    if (!Startup())
+    {
+        skip("DirectWrite is not available\n");
+        return;
+    }
+    panel.AddChild(label);
+    Place(panel, 0, 0, 120, 400);
+    ok(label->Bounds().bottom - label->Bounds().top >= 2 * LiberTypeRamp[LIBER_TYPE_BODY].LineHeight,
+       "a wrapping label is as tall as its lines: %ld\n", label->Bounds().bottom - label->Bounds().top);
+    ok(label->Bounds().right - label->Bounds().left <= 120, "a wrapping label stays inside its width: %ld\n",
+       label->Bounds().right - label->Bounds().left);
     Shutdown();
 }
 
@@ -370,6 +422,8 @@ START_TEST(Controls)
     TestTiles();
     TestLabel();
     TestLabelWidth();
+    TestLabelRelayout();
+    TestWrappingLabel();
     TestButtons();
     TestSelection();
     TestTextField();
