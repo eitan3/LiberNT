@@ -146,6 +146,26 @@ static void TestLabel()
     ok(!label.IsHitTestable(), "labels pass hits through\n");
 }
 
+static void TestLabelWidth()
+{
+    StackPanel panel(Orientation::Horizontal, 0);
+    Label *label = new Label(L"WWWW%", LIBER_TYPE_CAPTION, LIBER_COLOR_TEXT1, TextLeft);
+    SIZE text;
+
+    /* The text engine decides how wide a label is, not a count of its characters. */
+    if (!Startup())
+    {
+        skip("DirectWrite is not available\n");
+        return;
+    }
+    panel.AddChild(label);
+    Place(panel, 0, 0, 400, 100);
+    text = MeasureText(L"WWWW%", LIBER_TYPE_CAPTION, 0.0f);
+    ok(text.cx > 0 && label->Bounds().right - label->Bounds().left >= text.cx,
+       "a caption label is as wide as its text: %ld < %ld\n", label->Bounds().right - label->Bounds().left, text.cx);
+    Shutdown();
+}
+
 static void TestButtons()
 {
     StackPanel root(Orientation::Vertical, 0);
@@ -349,6 +369,7 @@ START_TEST(Controls)
     TestSlider();
     TestTiles();
     TestLabel();
+    TestLabelWidth();
     TestButtons();
     TestSelection();
     TestTextField();
