@@ -43,10 +43,10 @@
 #include "spatialaudioclient.h"
 
 #include "mmdevapi_private.h"
-#include "devenum_notif.h"
 #include "devpkey.h"
 #ifdef __REACTOS__
-#include "cfgmgr32.h"
+#include <libernt/mmdevdefault.h>
+#include "ks.h"
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
@@ -139,15 +139,6 @@ static inline IPropertyBagImpl *impl_from_IPropertyBag(IPropertyBag *iface)
 {
     return CONTAINING_RECORD(iface, IPropertyBagImpl, IPropertyBag_iface);
 }
-
-#ifdef __REACTOS__
-/* The three device notifications of IMMNotificationClient, one per verdict of the diff, sent to the registered clients as notify_clients sends the default's (R7-01) */
-static void notify_device(enum notif_change change, const MMDevice *device);
-static void notify_clients(EDataFlow flow, ERole role, const WCHAR *id);
-static HRESULT WINAPI MMDevEnum_GetDevice(IMMDeviceEnumerator *iface, const WCHAR *name, IMMDevice **device);
-static inline MMDevice *impl_from_IMMDevice(IMMDevice *iface);
-static CRITICAL_SECTION g_notif_lock;
-#endif
 
 #ifndef __REACTOS__
 static HRESULT DeviceTopology_Create(IMMDevice *device, IDeviceTopology **ppv);
@@ -565,17 +556,6 @@ static const WCHAR *find_product_name_override(const WCHAR *device_id)
  * If GUID is null, a random guid will be assigned
  * and the device will be created
  */
-/* The endpoint's id as IMMDevice_GetId hands it out */
-static void MMDevice_FormatId(const MMDevice *This, WCHAR *str)
-{
-    const GUID *id = &This->devguid;
-
-    wsprintfW(str, L"{0.0.%u.00000000}.{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
-              This->flow, id->Data1, id->Data2, id->Data3,
-              id->Data4[0], id->Data4[1], id->Data4[2], id->Data4[3],
-              id->Data4[4], id->Data4[5], id->Data4[6], id->Data4[7]);
-}
-
 static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DWORD state, BOOL setdefault)
 {
     HKEY key, root;
@@ -617,7 +597,6 @@ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DW
     cur->flow = flow;
     cur->state = state;
     cur->devguid = *id;
-    cur->named = TRUE;
 
     StringFromGUID2(&cur->devguid, guidstr, ARRAY_SIZE(guidstr));
 
@@ -965,20 +944,11 @@ end:
 #ifdef __REACTOS__
 static void reactos_refresh_devices(EDataFlow flow)
 {
-    struct notif_before *before;
-    struct default_snapshot snapshot;
-    MMDevice *device;
-    EDataFlow first, last;
-    struct refresh_iter iter;
-    UINT count = 0, i;
-
     if (!drvs.module && !reactos_ensure_driver())
         return;
 
     EnterCriticalSection(&g_devices_lock);
     if (flow == eRender || flow == eCapture)
-        first = last = flow;
-    else
     {
         load_driver_devices(flow);
     }
@@ -1170,6 +1140,7 @@ static HRESULT WINAPI MMDevice_GetId(IMMDevice *iface, WCHAR **itemid)
 {
     MMDevice *This = impl_from_IMMDevice(iface);
     WCHAR *str;
+    GUID *id = &This->devguid;
 
     TRACE("(%p)->(%p)\n", This, itemid);
     if (!itemid)
@@ -1177,7 +1148,10 @@ static HRESULT WINAPI MMDevice_GetId(IMMDevice *iface, WCHAR **itemid)
     *itemid = str = CoTaskMemAlloc(56 * sizeof(WCHAR));
     if (!str)
         return E_OUTOFMEMORY;
-    MMDevice_FormatId(This, str);
+    wsprintfW(str, L"{0.0.%u.00000000}.{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
+              This->flow, id->Data1, id->Data2, id->Data3,
+              id->Data4[0], id->Data4[1], id->Data4[2], id->Data4[3],
+              id->Data4[4], id->Data4[5], id->Data4[6], id->Data4[7]);
     TRACE("returning %s\n", wine_dbgstr_w(str));
     return S_OK;
 }
@@ -1538,61 +1512,6 @@ static HRESULT get_default_endpoint(IMMDeviceEnumerator *iface, EDataFlow flow, 
         return E_NOTFOUND;
     IMMDevice_AddRef(*device);
     return S_OK;
-#endif
-}
-
-static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *iface, EDataFlow flow, ERole role, IMMDevice **device)
-{
-    MMDevEnumImpl *This = impl_from_IMMDeviceEnumerator(iface);
-    HRESULT hr;
-
-    TRACE("(%p)->(%u,%u,%p)\n", This, flow, role, device);
-
-    if (!device)
-        return E_POINTER;
-
-    if((flow != eRender && flow != eCapture) ||
-            (role != eConsole && role != eMultimedia && role != eCommunications)){
-        WARN("Unknown flow (%u) or role (%u)\n", flow, role);
-        return E_INVALIDARG;
-    }
-
-#ifdef __REACTOS__
-    reactos_refresh_devices(flow);
-    EnterCriticalSection(&g_devices_lock);
-#endif
-    hr = get_default_endpoint(iface, flow, role, device);
-#ifdef __REACTOS__
-    LeaveCriticalSection(&g_devices_lock);
-#endif
-    return hr;
-}
-
-static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *iface, EDataFlow flow, ERole role, IMMDevice **device)
-{
-    MMDevEnumImpl *This = impl_from_IMMDeviceEnumerator(iface);
-    HRESULT hr;
-
-    TRACE("(%p)->(%u,%u,%p)\n", This, flow, role, device);
-
-    if (!device)
-        return E_POINTER;
-
-    if((flow != eRender && flow != eCapture) ||
-            (role != eConsole && role != eMultimedia && role != eCommunications)){
-        WARN("Unknown flow (%u) or role (%u)\n", flow, role);
-        return E_INVALIDARG;
-    }
-
-#ifdef __REACTOS__
-    reactos_refresh_devices(flow);
-    EnterCriticalSection(&g_devices_lock);
-#endif
-    hr = get_default_endpoint(iface, flow, role, device);
-#ifdef __REACTOS__
-    LeaveCriticalSection(&g_devices_lock);
-#endif
-    return hr;
 }
 
 static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *iface, EDataFlow flow, ERole role, IMMDevice **device)
@@ -1970,7 +1889,7 @@ static DWORD WINAPI notif_thread_proc(void *user)
 
     g_notif_thread = NULL;
 
-    return 1;
+    return 0;
 }
 
 #ifdef __REACTOS__
@@ -2036,6 +1955,7 @@ static DWORD WINAPI jack_thread_proc(void *user)
 static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEnumerator *iface, IMMNotificationClient *client)
 {
     MMDevEnumImpl *This = impl_from_IMMDeviceEnumerator(iface);
+    struct NotificationClientWrapper *wrapper;
 
     TRACE("(%p)->(%p)\n", This, client);
 
@@ -2053,16 +1973,7 @@ static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEn
 
     EnterCriticalSection(&g_notif_lock);
 
-    if (notif_clients_register(&g_notif_clients, client))
-    {
-        if(!g_notif_thread){
-            g_notif_thread = CreateThread(NULL, 0, notif_thread_proc, NULL, 0, NULL);
-            if(!g_notif_thread)
-                ERR("CreateThread failed: %lu\n", GetLastError());
-        }
-        /* a jack's change wakes the refresh that tells the clients (LEG-1) */
-        if (!g_jack_thread)
-            g_jack_thread = CreateThread(NULL, 0, jack_thread_proc, NULL, 0, NULL);
+    list_add_tail(&g_notif_clients, &wrapper->entry);
 
     if(!g_notif_thread){
         g_notif_thread = CreateThread(NULL, 0, notif_thread_proc, NULL, 0, &g_notif_thread_id);
@@ -2086,13 +1997,13 @@ static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEn
 
     LeaveCriticalSection(&g_notif_lock);
 
-    return E_OUTOFMEMORY;
+    return S_OK;
 }
 
 static HRESULT WINAPI MMDevEnum_UnregisterEndpointNotificationCallback(IMMDeviceEnumerator *iface, IMMNotificationClient *client)
 {
     MMDevEnumImpl *This = impl_from_IMMDeviceEnumerator(iface);
-    BOOLEAN found;
+    struct NotificationClientWrapper *wrapper;
 
     TRACE("(%p)->(%p)\n", This, client);
 
@@ -2105,9 +2016,10 @@ static HRESULT WINAPI MMDevEnum_UnregisterEndpointNotificationCallback(IMMDevice
         if(wrapper->client == client){
             list_remove(&wrapper->entry);
             wrapper->removed = TRUE;
+            wrapper->ref++;
             while(wrapper->busy && !is_notif_thread())
                 SleepConditionVariableCS(&g_notif_idle, &g_notif_lock, INFINITE);
-            if(!wrapper->ref)
+            if(!--wrapper->ref)
                 free(wrapper);
             LeaveCriticalSection(&g_notif_lock);
             return S_OK;
@@ -2116,7 +2028,7 @@ static HRESULT WINAPI MMDevEnum_UnregisterEndpointNotificationCallback(IMMDevice
 
     LeaveCriticalSection(&g_notif_lock);
 
-    return found ? S_OK : E_NOTFOUND;
+    return E_NOTFOUND;
 }
 
 static const IMMDeviceEnumeratorVtbl MMDevEnumVtbl =
