@@ -191,6 +191,8 @@ void Widget::SetEnabled(BOOL enabled)
 SIZE Widget::Measure(SIZE available)
 {
     SIZE inner, content, result;
+    IWidgetHost *host = Host();
+    FontSet *outer;
 
     if (!IsVisible())
     {
@@ -198,6 +200,7 @@ SIZE Widget::Measure(SIZE available)
         return m_Desired;
     }
 
+    outer = UseMeasureFonts(host ? host->MeasureFonts() : NULL);
     inner.cx = ClampSize(available.cx - m_Margin.Left - m_Margin.Right);
     inner.cy = ClampSize(available.cy - m_Margin.Top - m_Margin.Bottom);
     if (m_Fixed.cx >= 0)
@@ -220,6 +223,7 @@ SIZE Widget::Measure(SIZE available)
     result.cx = ClampSize(content.cx + m_Margin.Left + m_Margin.Right);
     result.cy = ClampSize(content.cy + m_Margin.Top + m_Margin.Bottom);
     m_Desired = result;
+    UseMeasureFonts(outer);
     return result;
 }
 

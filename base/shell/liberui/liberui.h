@@ -284,6 +284,7 @@ private:
 BOOL Startup();
 void Shutdown();
 SIZE MeasureText(LPCWSTR text, LIBER_TYPE style, float maxWidth);
+FontSet *UseMeasureFonts(FontSet *fonts);
 
 class Widget;
 
@@ -298,6 +299,7 @@ public:
     virtual void OnFocusChanged(Widget *widget) = 0;
     virtual void OnWidgetRemoved(Widget *widget) = 0;
     virtual void RequestFrames(UINT durationMs) { UNREFERENCED_PARAMETER(durationMs); }
+    virtual FontSet *MeasureFonts() { return NULL; }
 
 protected:
     ~IWidgetHost() {}
@@ -960,6 +962,7 @@ public:
     void OnWidgetRemoved(Widget *widget);
     void RequestFrames(UINT durationMs);
     Surface *TooltipSurface() const { return m_Tooltip; }
+    FontSet *MeasureFonts() { return &m_Fonts; }
 
 protected:
     virtual LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);

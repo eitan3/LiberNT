@@ -218,6 +218,63 @@ static void TestWrappingLabel()
     Shutdown();
 }
 
+static void TestSurfaceFont()
+{
+    static const LPCWSTR Families[] = { L"Courier New",      L"Liberation Mono",  L"Consolas",          L"DejaVu Sans Mono",
+                                        L"Tahoma",           L"Liberation Sans",  L"Arial",             L"Times New Roman",
+                                        L"Liberation Serif", L"DejaVu Sans",      L"Microsoft Sans Serif" };
+    static const WCHAR Text[] = L"WmWm i1lI. 1234 Tfb";
+    Surface surface;
+    StackPanel *root = new StackPanel(Orientation::Vertical, 0);
+    Button *button = new Button(Text, NULL, ButtonKind::Standard, LIBER_CONTROL_MD, FALSE);
+    LONG plain;
+    BOOL measured = FALSE;
+    LPCWSTR family = NULL;
+    UINT tried = 0;
+    SIZE_T i;
+
+    if (!Startup())
+    {
+        skip("DirectWrite is not available\n");
+        return;
+    }
+    root->AddChild(button);
+    ok(surface.Create(NULL, L"LiberUI surface font test", WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE), "surface created\n");
+    surface.SetDpi(96);
+    surface.SetRoot(root);
+    surface.SetPosition(-2000, -2000, 400, 100);
+    surface.Render(0);
+    plain = button->Desired().cx;
+    ok(plain > 25 && plain < 400, "the control is measured under the default font: %ld\n", plain);
+
+    for (i = 0; i < _countof(Families) && !measured; i++)
+    {
+        surface.Fonts().SetFamily(Families[i]);
+        if (surface.Fonts().UsesFallback())
+            continue;
+        tried++;
+        button->InvalidateLayout();
+        surface.Render(0);
+        measured = button->Desired().cx != plain;
+        if (measured)
+            family = Families[i];
+    }
+    if (!tried)
+    {
+        skip("no other font family is installed\n");
+    }
+    else
+    {
+        ok(measured, "a control is measured with its surface's font, not the default: %ld under %ls, %ld under the default\n",
+           button->Desired().cx, family ? family : Families[i - 1], plain);
+    }
+
+    surface.SetRoot(NULL);
+    surface.Destroy();
+    delete root;
+    Shutdown();
+}
+
 static void TestButtons()
 {
     StackPanel root(Orientation::Vertical, 0);
@@ -424,6 +481,7 @@ START_TEST(Controls)
     TestLabelWidth();
     TestLabelRelayout();
     TestWrappingLabel();
+    TestSurfaceFont();
     TestButtons();
     TestSelection();
     TestTextField();

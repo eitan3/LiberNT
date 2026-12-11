@@ -26,6 +26,7 @@ static LONG g_StartupCount;
 static HMODULE g_DWriteModule;
 static IDWriteFactory *g_DWrite;
 static FontSet *g_MeasureFonts;
+static FontSet *g_MeasureFontsCurrent;
 
 BOOL Startup()
 {
@@ -230,7 +231,15 @@ SIZE MeasureText(LPCWSTR text, LIBER_TYPE style, float maxWidth)
     LUI_ASSERT(g_StartupCount > 0 || !g_MeasureFonts);
     if (!g_MeasureFonts && g_DWrite)
         g_MeasureFonts = new FontSet();
-    return MeasureTextDip(g_MeasureFonts, text, style, maxWidth);
+    return MeasureTextDip(g_MeasureFontsCurrent ? g_MeasureFontsCurrent : g_MeasureFonts, text, style, maxWidth);
+}
+
+FontSet *UseMeasureFonts(FontSet *fonts)
+{
+    FontSet *previous = g_MeasureFontsCurrent;
+
+    g_MeasureFontsCurrent = fonts;
+    return previous;
 }
 
 class GlyphRasterizer : public IDWriteTextRenderer
