@@ -399,6 +399,7 @@ public:
         ZeroMemory(m_Order, sizeof(m_Order));
         m_OrderCount = 0;
         m_DragIndex = -1;
+        m_RefreshDeferred = FALSE;
         ZeroMemory(m_Cells, sizeof(m_Cells));
         ZeroMemory(&m_Layout, sizeof(m_Layout));
         m_PlateRoot = NULL;
@@ -477,6 +478,7 @@ private:
     WCHAR m_Order[LIBER_DOCK_ORDER_MAX][MAX_PATH];
     UINT m_OrderCount;
     int m_DragIndex;
+    BOOL m_RefreshDeferred;
     CLiberPanel *m_DockRoot;
     StackPanel *m_TrayRoot;
     CSystemPill *m_Pill;
@@ -1015,11 +1017,18 @@ BOOL CLiberDock::IsForeground(const LIBER_DOCK_ENTRY &entry, HWND foreground)
 
 void CLiberDock::Refresh()
 {
-    HWND foreground = GetForegroundWindow();
-    LIBER_DOCK_ENTRY *previous = (LIBER_DOCK_ENTRY *)LocalAlloc(LPTR, sizeof(m_Entries));
+    HWND foreground;
+    LIBER_DOCK_ENTRY *previous;
     UINT previousCount = m_Count;
     BOOL same;
 
+    if (m_DragIndex >= 0)
+    {
+        m_RefreshDeferred = TRUE;
+        return;
+    }
+    foreground = GetForegroundWindow();
+    previous = (LIBER_DOCK_ENTRY *)LocalAlloc(LPTR, sizeof(m_Entries));
     if (!previous)
         return;
     CopyMemory(previous, m_Entries, sizeof(m_Entries));
@@ -1303,6 +1312,11 @@ void CLiberDock::DragEnd()
     LPCWSTR merged[LIBER_DOCK_ORDER_MAX];
     SetOrder(merged, LiberDock_MergeOrder(keys, m_Count, order, m_OrderCount, merged, LIBER_DOCK_ORDER_MAX));
     SaveOrder();
+    if (m_RefreshDeferred)
+    {
+        m_RefreshDeferred = FALSE;
+        SetTimer(m_hwndSink, LIBER_TIMER_REFRESH, LIBER_REFRESH_DELAY, NULL);
+    }
 }
 
 void CLiberDock::CellHover(int index, BOOL inside)
