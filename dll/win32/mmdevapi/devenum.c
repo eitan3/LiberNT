@@ -828,7 +828,7 @@ BOOL reactos_user_device_format(EDataFlow flow, const char *device, WAVEFORMATEX
 }
 
 /*
- * Windows keeps the driver's default format in PKEY_AudioEngine_OEMFormat and
+ * Windows keeps an INF-supplied default format in PKEY_AudioEngine_OEMFormat and
  * the format the endpoint runs at in PKEY_AudioEngine_DeviceFormat, which the
  * user changes on the device's Advanced page: only set it when it holds no PCM
  * format (missing, or the float mix format earlier builds stored there).
@@ -851,7 +851,17 @@ static HRESULT set_format(MMDevice *dev)
     pv.vt = VT_BLOB;
     pv.blob.cbSize = sizeof(fmt);
     pv.blob.pBlobData = (BYTE *)&fmt;
-    MMDevice_SetPropValue(&dev->devguid, dev->flow, &PKEY_AudioEngine_OEMFormat, &pv);
+    MMDevice_SetPropValue(&dev->devguid, dev->flow, &PKEY_LiberNT_DriverFormat, &pv);
+
+    /* Earlier builds stored the driver's format as PKEY_AudioEngine_OEMFormat, which no INF supplied */
+    PropVariantInit(&current);
+    if (SUCCEEDED(MMDevice_GetPropValue(&dev->devguid, dev->flow, &PKEY_AudioEngine_OEMFormat, &current)) &&
+        current.vt == VT_BLOB && current.blob.cbSize == sizeof(fmt) && !memcmp(current.blob.pBlobData, &fmt, sizeof(fmt)))
+    {
+        PROPVARIANT empty = { VT_EMPTY };
+        MMDevice_SetPropValue(&dev->devguid, dev->flow, &PKEY_AudioEngine_OEMFormat, &empty);
+    }
+    PropVariantClear(&current);
 
     PropVariantInit(&current);
     if (SUCCEEDED(MMDevice_GetPropValue(&dev->devguid, dev->flow, &PKEY_AudioEngine_DeviceFormat, &current)) &&

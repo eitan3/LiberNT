@@ -27,6 +27,10 @@
 #define MMDEV_DEFAULT_KEY L"Software\\Wine\\Drivers\\wdmaud.drv"
 #define MMDEV_FORMATS_KEY MMDEV_DEFAULT_KEY L"\\Formats"
 
+/* LiberNT-private endpoint property: the driver's default format, which Restore Defaults returns to when no INF supplies PKEY_AudioEngine_OEMFormat */
+static const PROPERTYKEY PKEY_LiberNT_DriverFormat =
+    { { 0xfe039416, 0x9855, 0x4b8a, { 0x8e, 0x58, 0x4a, 0x22, 0x1c, 0x94, 0x66, 0x71 } }, 0 };
+
 static __inline LPCWSTR
 MMDevDefaultValueName(EDataFlow Flow, ERole Role)
 {

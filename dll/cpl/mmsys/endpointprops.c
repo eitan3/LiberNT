@@ -240,8 +240,12 @@ ReadFormats(IMMDevice *pDevice, IPropertyStore *pProps, PENDPOINT_PROPS Props)
     if (Props->CurrentFormat < 0 && SUCCEEDED(IPropertyStore_GetValue(pProps, &DeviceFormatKey, &Value)))
         Props->CurrentFormat = Value.vt == VT_BLOB ? FindFormat(Props, Value.blob.pBlobData, Value.blob.cbSize) : -1;
     PropVariantClear(&Value);
-    if (SUCCEEDED(IPropertyStore_GetValue(pProps, &OemFormatKey, &Value)))
-        Props->DefaultFormat = Value.vt == VT_BLOB ? FindFormat(Props, Value.blob.pBlobData, Value.blob.cbSize) : -1;
+    if (SUCCEEDED(IPropertyStore_GetValue(pProps, &OemFormatKey, &Value)) && Value.vt == VT_BLOB)
+        Props->DefaultFormat = FindFormat(Props, Value.blob.pBlobData, Value.blob.cbSize);
+    PropVariantClear(&Value);
+    if (Props->DefaultFormat < 0 && SUCCEEDED(IPropertyStore_GetValue(pProps, &PKEY_LiberNT_DriverFormat, &Value)) &&
+        Value.vt == VT_BLOB)
+        Props->DefaultFormat = FindFormat(Props, Value.blob.pBlobData, Value.blob.cbSize);
     PropVariantClear(&Value);
 }
 
