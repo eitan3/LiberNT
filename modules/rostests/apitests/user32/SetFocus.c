@@ -20,6 +20,15 @@ static HWND GetMainThreadFocus(void)
     return gui.hwndFocus;
 }
 
+/* Waits until the main thread's focus is the expected window. The key the calling thread sent with
+ * keybd_event is delivered through the system and handled by the dialog's message loop in the main thread;
+ * that takes as long as the system needs, so a fixed wait is too short now and then. */
+static void WaitForMainThreadFocus(HWND expected)
+{
+    while (GetMainThreadFocus() != expected)
+        SwitchToThread();
+}
+
 static unsigned __stdcall thread_proc_0(void *arg)
 {
     HWND hwnd = arg;
@@ -44,25 +53,25 @@ static unsigned __stdcall thread_proc_0(void *arg)
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, psh1), TRUE);
     keybd_event(VK_TAB, 0, 0, 0);
     keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    WaitForMainThreadFocus(GetDlgItem(hwnd, IDOK));
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, IDOK), TRUE);
     keybd_event(VK_TAB, 0, 0, 0);
     keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    WaitForMainThreadFocus(GetDlgItem(hwnd, IDCANCEL));
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, IDCANCEL), TRUE);
     keybd_event(VK_TAB, 0, 0, 0);
     keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    WaitForMainThreadFocus(GetDlgItem(hwnd, psh1));
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, psh1), TRUE);
     keybd_event(VK_TAB, 0, 0, 0);
     keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    WaitForMainThreadFocus(GetDlgItem(hwnd, IDOK));
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, IDOK), TRUE);
@@ -102,19 +111,19 @@ static unsigned __stdcall thread_proc_2(void *arg)
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, IDCANCEL), TRUE);
     keybd_event(VK_TAB, 0, 0, 0);
     keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    WaitForMainThreadFocus(GetDlgItem(hwnd, psh1));
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, psh1), TRUE);
     keybd_event(VK_TAB, 0, 0, 0);
     keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    WaitForMainThreadFocus(GetDlgItem(hwnd, IDOK));
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, IDOK), TRUE);
     keybd_event(VK_TAB, 0, 0, 0);
     keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    WaitForMainThreadFocus(GetDlgItem(hwnd, IDCANCEL));
 
     PostMessageA(hwnd, WM_COMMAND, psh4, 0);
     return 0;
