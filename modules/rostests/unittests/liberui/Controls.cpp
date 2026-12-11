@@ -383,6 +383,22 @@ static void TestTextField()
     search->SetText(L"term");
     ok(search->OnKeyDown(VK_ESCAPE) && search->Text()[0] == 0, "escape clears a search box\n");
     ok(!field->OnKeyDown(VK_ESCAPE), "escape is left to a text field's owner\n");
+
+    field->SetText(L"abc");
+    input.SetFocus(field);
+    ok(input.KeyDown(VK_LEFT, FALSE) && input.Focus() == field, "Left is handled and keeps the focus\n");
+    ok(field->OnChar(L'X') && !wcscmp(field->Text(), L"abXc"), "typing inserts at the caret: %ls\n", field->Text());
+    ok(field->OnKeyDown(VK_DELETE) && !wcscmp(field->Text(), L"abX"), "Delete removes the character after the caret: %ls\n",
+       field->Text());
+    ok(field->OnKeyDown(VK_HOME) && field->OnChar(L'Y') && !wcscmp(field->Text(), L"YabX"), "Home puts the caret at the start: %ls\n",
+       field->Text());
+    ok(field->OnKeyDown(VK_END) && field->OnKeyDown(VK_RIGHT) && field->OnChar(L'Z') && !wcscmp(field->Text(), L"YabXZ"),
+       "End puts the caret at the end, where Right stays: %ls\n", field->Text());
+    ok(field->OnChar(L'\b') && !wcscmp(field->Text(), L"YabX"), "backspace removes before the caret: %ls\n", field->Text());
+    ok(field->OnKeyDown(VK_HOME) && field->OnKeyDown(VK_LEFT) && !field->OnChar(L'\b') && !wcscmp(field->Text(), L"YabX"),
+       "Left stays at the start, where backspace does nothing: %ls\n", field->Text());
+    ok(input.KeyDown(VK_RIGHT, FALSE) && input.Focus() == field && field->OnChar(L'Q') && !wcscmp(field->Text(), L"YQabX"),
+       "Right moves the caret and keeps the focus: %ls\n", field->Text());
     for (UINT i = 0; i < 200; i++)
         field->OnChar(L'a');
     ok(lstrlenW(field->Text()) == 127, "a field stops at its capacity: %d\n", lstrlenW(field->Text()));

@@ -395,7 +395,7 @@ void RadioButton::PaintOverride(PaintContext &context)
     }
 }
 
-TextField::TextField(LPCWSTR placeholder, TextFieldKind kind) : m_Kind(kind), m_Length(0)
+TextField::TextField(LPCWSTR placeholder, TextFieldKind kind) : m_Kind(kind), m_Length(0), m_Caret(0)
 {
     CopyLabel(m_Placeholder, _countof(m_Placeholder), placeholder);
     m_Text[0] = 0;
@@ -407,23 +407,32 @@ void TextField::SetText(LPCWSTR text)
 {
     CopyLabel(m_Text, _countof(m_Text), text);
     m_Length = (UINT)lstrlenW(m_Text);
+    m_Caret = m_Length;
     Invalidate();
+}
+
+void TextField::Erase(UINT at)
+{
+    MoveMemory(&m_Text[at], &m_Text[at + 1], (m_Length - at) * sizeof(WCHAR));
+    m_Length--;
 }
 
 BOOL TextField::OnChar(WCHAR ch)
 {
     if (ch == L'\b')
     {
-        if (!m_Length)
+        if (!m_Caret)
             return FALSE;
-        m_Text[--m_Length] = 0;
+        m_Caret--;
+        Erase(m_Caret);
     }
     else if (ch >= L' ' && ch != 0x7F)
     {
         if (m_Length + 1 >= _countof(m_Text))
             return FALSE;
-        m_Text[m_Length++] = ch;
-        m_Text[m_Length] = 0;
+        MoveMemory(&m_Text[m_Caret + 1], &m_Text[m_Caret], (m_Length - m_Caret + 1) * sizeof(WCHAR));
+        m_Text[m_Caret++] = ch;
+        m_Length++;
     }
     else
     {
@@ -441,6 +450,45 @@ BOOL TextField::OnKeyDown(UINT vk)
         SetText(L"");
         Raise(ControlValueChanged);
         return TRUE;
+    }
+    switch (vk)
+    {
+        case VK_LEFT:
+            if (m_Caret)
+            {
+                m_Caret--;
+                Invalidate();
+            }
+            return TRUE;
+        case VK_RIGHT:
+            if (m_Caret < m_Length)
+            {
+                m_Caret++;
+                Invalidate();
+            }
+            return TRUE;
+        case VK_DELETE:
+            if (m_Caret < m_Length)
+            {
+                Erase(m_Caret);
+                Invalidate();
+                Raise(ControlValueChanged);
+            }
+            return TRUE;
+        case VK_HOME:
+            if (m_Caret)
+            {
+                m_Caret = 0;
+                Invalidate();
+            }
+            return TRUE;
+        case VK_END:
+            if (m_Caret != m_Length)
+            {
+                m_Caret = m_Length;
+                Invalidate();
+            }
+            return TRUE;
     }
     return FALSE;
 }
@@ -496,7 +544,10 @@ void TextField::PaintOverride(PaintContext &context)
         context.Painter.Text(m_Placeholder, text, LIBER_TYPE_BODY, tokens.Color(LIBER_COLOR_TEXT3), TextMiddle | TextEllipsis);
     if (focused)
     {
-        float caret = rc.X + left + (shown[0] ? (float)TextWidth(shown, LIBER_TYPE_BODY) : 0.0f) + 1.0f;
+        WCHAR prefix[_countof(shown)];
+
+        CopyLabel(prefix, min(m_Caret + 1, _countof(prefix)), shown);
+        float caret = rc.X + left + (shown[0] ? (float)TextWidth(prefix, LIBER_TYPE_BODY) : 0.0f) + 1.0f;
         RectF bar = { min(caret, rc.X + rc.Width - 12.0f), rc.Y + 8.0f, 1.0f, rc.Height - 16.0f };
         context.Painter.FillRect(bar, tokens.Color(LIBER_COLOR_TEXT1));
     }

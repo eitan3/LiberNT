@@ -729,10 +729,13 @@ protected:
     void PaintOverride(PaintContext &context);
 
 private:
+    void Erase(UINT at);
+
     WCHAR m_Placeholder[64];
     WCHAR m_Text[128];
     TextFieldKind m_Kind;
     UINT m_Length;
+    UINT m_Caret;
 };
 
 class SegmentedControl : public Control
