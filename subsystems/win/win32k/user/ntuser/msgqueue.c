@@ -1378,9 +1378,9 @@ co_MsqSendMessage(PTHREADINFO ptirec,
       PVOID Copy;
       SIZE_T Size;
       NTSTATUS CaptureStatus = IntCaptureSentLParam(Msg, wParam, lParam, &Copy, &Size);
-      if (!NT_SUCCESS(CaptureStatus))
+      if (!NT_SUCCESS(CaptureStatus) && CaptureStatus != STATUS_INSUFFICIENT_RESOURCES)
       {
-         ERR("MsqSendMessage(): Not enough memory to copy the parameters\n");
+         ERR("MsqSendMessage(): The parameters could not be copied: 0x%x\n", CaptureStatus);
          /* The message is not on a list yet: FreeUserMessage would unlink it and fail the list check */
          ExFreeToPagedLookasideList(pgSendMsgLookasideList, Message);
          ASSERT(UserIsEnteredExclusive());
