@@ -158,7 +158,7 @@ static void TestKeyboard()
     ok(input.Focus() == cells[3], "Left skips the non-focusable cell\n");
     input.KeyDown(VK_UP, FALSE);
     ok(input.Focus() == cells[0], "Up a row\n");
-    ok(!input.KeyDown(VK_LEFT, FALSE) || input.Focus() != cells[0], "Left at the start of the grid\n");
+    ok(!input.KeyDown(VK_LEFT, FALSE) && input.Focus() == cells[0], "Left at the start of the grid keeps the focus there\n");
     input.SetFocus(cells[0]);
     input.KeyDown(VK_UP, FALSE);
     ok(input.Focus() == top, "Up out of the grid reaches the stack\n");
