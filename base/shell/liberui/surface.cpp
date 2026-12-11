@@ -778,7 +778,7 @@ BOOL Surface::Render(ULONGLONG now)
 
     if (RenderPass(now, &lost))
         return TRUE;
-    if (!lost || !RecreateGpu())
+    if ((!lost && m_Gpu) || !RecreateGpu())
         return FALSE;
     return RenderPass(now, &lost);
 }
@@ -786,11 +786,12 @@ BOOL Surface::Render(ULONGLONG now)
 BOOL Surface::RecreateGpu()
 {
     LUI_ASSERT(!m_Recovering);
-    if (!m_hwnd || !m_Gpu || m_Recovering)
+    if (!m_hwnd || m_Recovering)
         return FALSE;
 
     m_Recovering = TRUE;
-    GpuDestroy(m_Gpu);
+    if (m_Gpu)
+        GpuDestroy(m_Gpu);
     m_Gpu = GpuCreate();
     if (m_Gpu && !GpuAttach(m_Gpu, m_hwnd))
     {
