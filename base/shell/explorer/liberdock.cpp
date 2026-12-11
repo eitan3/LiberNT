@@ -438,6 +438,8 @@ private:
     void BuildTheme();
     void ClearEntries();
     void Refresh();
+    void Activate(HWND hwnd);
+    void RefreshWindow(HWND hwnd);
     void Place();
     void PlaceBands(const RECT *prcMonitor);
     void OrderTray(BOOL reversed);
@@ -645,6 +647,8 @@ BOOL CALLBACK CLiberDock::PinProc(PCWSTR pszShortcut, PCWSTR pszTarget, PCWSTR p
     return TRUE;
 }
 
+static HICON WindowIcon(HWND hwnd);
+
 BOOL CALLBACK CLiberDock::WindowProc(HWND hwnd, LPARAM lParam)
 {
     CLiberDock *self = (CLiberDock *)lParam;
@@ -683,14 +687,66 @@ BOOL CALLBACK CLiberDock::WindowProc(HWND hwnd, LPARAM lParam)
     entry.hwnd = hwnd;
     entry.cWindows = 1;
     GetWindowTextW(hwnd, entry.szTitle, _countof(entry.szTitle));
-    DWORD_PTR result = 0;
-    if (SendMessageTimeoutW(hwnd, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG, 100, &result) && result)
-        entry.hIcon = (HICON)result;
-    if (!entry.hIcon)
-        entry.hIcon = (HICON)GetClassLongPtrW(hwnd, GCLP_HICON);
-    if (!entry.hIcon)
-        entry.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    entry.hIcon = WindowIcon(hwnd);
     return TRUE;
+}
+
+static HICON WindowIcon(HWND hwnd)
+{
+    DWORD_PTR result = 0;
+    HICON icon = NULL;
+
+    if (SendMessageTimeoutW(hwnd, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG, 100, &result) && result)
+        icon = (HICON)result;
+    if (!icon)
+        icon = (HICON)GetClassLongPtrW(hwnd, GCLP_HICON);
+    if (!icon)
+        icon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    return icon;
+}
+
+void CLiberDock::Activate(HWND hwnd)
+{
+    DWORD pid = 0;
+
+    for (UINT i = 0; i < m_Count; i++)
+    {
+        DWORD entryPid = 0;
+
+        if (hwnd && m_Entries[i].hwnd && m_Entries[i].hwnd != hwnd && GetWindowThreadProcessId(hwnd, &pid) &&
+            GetWindowThreadProcessId(m_Entries[i].hwnd, &entryPid) && pid == entryPid)
+        {
+            m_Entries[i].hwnd = hwnd;
+            GetWindowTextW(hwnd, m_Entries[i].szTitle, _countof(m_Entries[i].szTitle));
+            break;
+        }
+    }
+    SetCellContents();
+    RenderDock(AnimationClock::Now());
+}
+
+void CLiberDock::RefreshWindow(HWND hwnd)
+{
+    for (UINT i = 0; i < m_Count; i++)
+    {
+        LIBER_DOCK_ENTRY &entry = m_Entries[i];
+        WCHAR szTitle[_countof(entry.szTitle)];
+        HICON hIcon = entry.hIcon;
+
+        if (entry.hwnd != hwnd)
+            continue;
+        GetWindowTextW(hwnd, szTitle, _countof(szTitle));
+        if (!entry.bOwnsIcon)
+            hIcon = WindowIcon(hwnd);
+        if (hIcon != entry.hIcon || lstrcmpW(szTitle, entry.szTitle))
+        {
+            entry.hIcon = hIcon;
+            StringCchCopyW(entry.szTitle, _countof(entry.szTitle), szTitle);
+            SetCellContents();
+            RenderDock(AnimationClock::Now());
+        }
+        break;
+    }
 }
 
 static HRESULT LaunchSource(LPCWSTR pszSource)
@@ -1458,9 +1514,13 @@ LRESULT CALLBACK CLiberDock::SinkProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         {
             case HSHELL_WINDOWCREATED:
             case HSHELL_WINDOWDESTROYED:
-            case HSHELL_WINDOWACTIVATED:
-            case HSHELL_REDRAW:
                 SetTimer(hwnd, LIBER_TIMER_REFRESH, LIBER_REFRESH_DELAY, NULL);
+                break;
+            case HSHELL_WINDOWACTIVATED:
+                self->Activate((HWND)lParam);
+                break;
+            case HSHELL_REDRAW:
+                self->RefreshWindow((HWND)lParam);
                 break;
         }
         return 0;
