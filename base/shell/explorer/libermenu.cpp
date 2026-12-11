@@ -7,6 +7,8 @@
 
 #include "precomp.h"
 
+#include <windowsx.h>
+
 #include "experience.h"
 #include "libershell.h"
 
@@ -82,48 +84,45 @@ private:
     LIBER_MENU_ITEM m_Item;
 };
 
+static BOOL g_LiberMenuOutside;
+static POINT g_LiberMenuOutsidePt;
+
 class CLiberMenuSurface : public Surface
 {
 public:
-    CLiberMenuSurface() : m_Done(FALSE) {}
+    CLiberMenuSurface() : m_Done(FALSE), m_Tracking(FALSE) {}
     BOOL m_Done;
+    BOOL m_Tracking;
 
 protected:
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
     {
+        LRESULT result;
+
         if ((msg == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE) || (msg == WM_KEYDOWN && wParam == VK_ESCAPE))
         {
             m_Done = TRUE;
             return 0;
         }
-        return Surface::HandleMessage(msg, wParam, lParam);
+        if (m_Tracking)
+        {
+            POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            RECT rc;
+
+            if (GetWindowRect(Window(), &rc) && ClientToScreen(Window(), &pt) && LiberMenu_DismissesOn(msg, pt, &rc))
+            {
+                m_Done = TRUE;
+                g_LiberMenuOutside = TRUE;
+                g_LiberMenuOutsidePt = pt;
+                return 0;
+            }
+        }
+        result = Surface::HandleMessage(msg, wParam, lParam);
+        if (m_Tracking && !m_Done && msg == WM_LBUTTONUP && GetCapture() != Window())
+            ::SetCapture(Window());
+        return result;
     }
 };
-
-static CLiberMenuSurface *g_pTrackedMenu;
-static BOOL g_LiberMenuOutside;
-static POINT g_LiberMenuOutsidePt;
-
-static LRESULT CALLBACK LiberMenuMouseHook(int code, WPARAM wParam, LPARAM lParam)
-{
-    if (code == HC_ACTION && g_pTrackedMenu && !g_pTrackedMenu->m_Done && g_pTrackedMenu->Window())
-    {
-        const MSLLHOOKSTRUCT *info = (const MSLLHOOKSTRUCT *)lParam;
-        RECT rc;
-
-        if (GetWindowRect(g_pTrackedMenu->Window(), &rc) && LiberMenu_DismissesOn((UINT)wParam, info->pt, &rc))
-        {
-            HWND hit = WindowFromPoint(info->pt);
-            g_pTrackedMenu->m_Done = TRUE;
-            g_LiberMenuOutside = TRUE;
-            g_LiberMenuOutsidePt = info->pt;
-            PostMessageW(g_pTrackedMenu->Window(), WM_NULL, 0, 0);
-            if (hit && GetWindowThreadProcessId(hit, NULL) == GetCurrentThreadId())
-                return 1;
-        }
-    }
-    return CallNextHookEx(NULL, code, wParam, lParam);
-}
 
 class CLiberMenu final : public IControlListener
 {
@@ -181,22 +180,17 @@ UINT CLiberMenu::Track(const LIBER_MENU_ITEM *items, UINT count, POINT anchor)
     ShowWindow(m_Surface.Window(), SW_SHOW);
     m_Surface.TransitionIn(4.0f, LIBER_DUR_NORMAL);
     SetForegroundWindow(m_Surface.Window());
-
-    ATLASSERT(g_pTrackedMenu == NULL);
-    g_pTrackedMenu = &m_Surface;
+    SetCapture(m_Surface.Window());
+    m_Surface.m_Tracking = TRUE;
     g_LiberMenuOutside = FALSE;
-    HHOOK hook = SetWindowsHookExW(WH_MOUSE_LL, LiberMenuMouseHook, GetModuleHandleW(NULL), 0);
-    if (!hook)
-        ERR("Liber menu mouse hook failed: %lu\n", GetLastError());
     while (!m_Surface.m_Done && IsWindow(m_Surface.Window()) && GetMessageW(&msg, NULL, 0, 0) > 0)
     {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    if (hook)
-        UnhookWindowsHookEx(hook);
-    ATLASSERT(g_pTrackedMenu == &m_Surface);
-    g_pTrackedMenu = NULL;
+    m_Surface.m_Tracking = FALSE;
+    if (GetCapture() == m_Surface.Window())
+        ReleaseCapture();
     if (msg.message == WM_QUIT)
         PostQuitMessage((int)msg.wParam);
     m_Surface.SetRoot(NULL);
