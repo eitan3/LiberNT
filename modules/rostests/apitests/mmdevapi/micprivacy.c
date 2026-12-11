@@ -75,17 +75,18 @@ static BOOL
 SetConsent(LPCWSTR Key, LPCWSTR Value)
 {
     HKEY hKey;
-    BOOL Ok;
+    LSTATUS Error;
 
     if (Value)
         return SetValue(HKEY_CURRENT_USER, Key, L"Value", REG_SZ, Value, (lstrlenW(Value) + 1) * sizeof(WCHAR));
-    Ok = !RegOpenKeyExW(HKEY_CURRENT_USER, Key, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &hKey);
-    if (Ok)
-    {
-        RegDeleteValueW(hKey, L"Value");
-        RegCloseKey(hKey);
-    }
-    return Ok;
+    Error = RegOpenKeyExW(HKEY_CURRENT_USER, Key, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &hKey);
+    if (Error == ERROR_FILE_NOT_FOUND)
+        return TRUE;
+    if (Error)
+        return FALSE;
+    Error = RegDeleteValueW(hKey, L"Value");
+    RegCloseKey(hKey);
+    return Error == ERROR_SUCCESS || Error == ERROR_FILE_NOT_FOUND;
 }
 
 static BOOL
