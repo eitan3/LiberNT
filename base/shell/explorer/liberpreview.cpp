@@ -221,7 +221,7 @@ private:
 class CLiberPreview final : public IControlListener
 {
 public:
-    CLiberPreview() : m_Root(NULL), m_Count(0), m_Sink(NULL), m_Generation(0)
+    CLiberPreview() : m_Root(NULL), m_Count(0), m_Sink(NULL), m_Generation(0), m_Pending(NULL)
     {
         ZeroMemory(m_Columns, sizeof(m_Columns));
     }
@@ -340,6 +340,8 @@ private:
         LIBER_PREVIEW_CAPTURE *capture = (LIBER_PREVIEW_CAPTURE *)lParam;
         BOOL current = self && (ULONG)wParam == self->m_Generation;
         ATLASSERT(capture && capture->Count <= LIBER_PREVIEW_MAX);
+        if (self && self->m_Pending == capture)
+            self->m_Pending = NULL;
         for (UINT i = 0; i < capture->Count; i++)
         {
             if (current && self->Adopt(capture->Windows[i], capture->Thumbs[i], capture->Sizes[i]))
@@ -370,6 +372,8 @@ private:
 
     void StartCapture()
     {
+        if (m_Pending)
+            return;
         if (!m_Sink)
         {
             WNDCLASSW wc = {};
@@ -392,9 +396,14 @@ private:
             capture->Windows[i] = m_Columns[i]->Window();
         HANDLE thread = CreateThread(NULL, 0, CaptureThread, capture, 0, NULL);
         if (thread)
+        {
             CloseHandle(thread);
+            m_Pending = capture;
+        }
         else
+        {
             delete capture;
+        }
     }
 
     void Clear()
@@ -415,6 +424,7 @@ private:
     UINT m_Count;
     HWND m_Sink;
     ULONG m_Generation;
+    LIBER_PREVIEW_CAPTURE *m_Pending;
 };
 
 static CLiberPreview *g_pLiberPreview;
