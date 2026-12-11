@@ -85,6 +85,7 @@ enum class PageId
     Update,
     Search,
     Legacy,
+    DefaultApp,
     Count
 };
 
@@ -418,6 +419,7 @@ void BuildFonts(PageBuilder &page);
 void BuildApps(PageBuilder &page);
 void BuildInstalledApps(PageBuilder &page);
 void BuildDefaultApps(PageBuilder &page);
+void BuildDefaultApp(PageBuilder &page);
 void BuildStartup(PageBuilder &page);
 void BuildAccounts(PageBuilder &page);
 void BuildSignIn(PageBuilder &page);

@@ -438,6 +438,10 @@
 #define IDS_RIGHT_OF_MAIN              919
 #define IDS_BELOW_MAIN                 920
 #define IDS_RESTART_DISPLAYS           921
+#define IDS_DEFAULTS_FOR_APPS          922
+#define IDS_MAKE_DEFAULT_BROWSER       923
+#define IDS_SET_DEFAULT_APP            924
+#define IDS_APP_DEFAULT_TYPES          925
 #define IDS_PAGE_MICROPHONE            1100
 #define IDS_APP_PERMISSIONS            1101
 #define IDS_MICROPHONE_DESC            1102
