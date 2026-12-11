@@ -311,6 +311,7 @@ IntGetWindowSnapEdge(PWND Wnd)
 {
     UINT Side;
     RECT wa;
+    PMONITOR Monitor;
 
     if (Wnd->ExStyle2 & WS_EX2_VERTICALLYMAXIMIZEDLEFT)
         Side = HTLEFT;
@@ -321,7 +322,11 @@ IntGetWindowSnapEdge(PWND Wnd)
     /* FIXME: no field holds a quarter snap, so it is read from the rect; a minimized quarter restores as a half */
     if (Wnd->style & WS_MINIMIZE)
         return Side;
-    UserSystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0); /* FIXME: MultiMon of PWND */
+    Monitor = UserMonitorFromRect(&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+    if (Monitor)
+        wa = Monitor->rcWork;
+    else
+        UserSystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0);
     return UserSnapEdgeFromRect(Side, &Wnd->rcWindow, &wa);
 }
 
