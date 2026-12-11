@@ -705,15 +705,15 @@ static void test_ddi10_0_only_umd(HMODULE self_mod)
     ok(g_mock.flush_calls == 1, "Flush calls=%u\n", g_mock.flush_calls);
 
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, NULL, NULL);
-    ID3D11BlendState_Release(blend);
-    ID3D11DepthStencilView_Release(dsv);
-    ID3D11ShaderResourceView_Release(srv);
-    ID3D11RenderTargetView_Release(rtv);
-    ID3D11Texture2D_Release(ds_tex);
-    ID3D11Texture2D_Release(tex2);
-    ID3D11Texture2D_Release(tex);
-    ID3D11DeviceContext_Release(ctx);
-    ID3D11Device_Release(device);
+    if (blend) { ID3D11BlendState_Release(blend); blend = NULL; }
+    if (dsv) { ID3D11DepthStencilView_Release(dsv); dsv = NULL; }
+    if (srv) { ID3D11ShaderResourceView_Release(srv); srv = NULL; }
+    if (rtv) { ID3D11RenderTargetView_Release(rtv); rtv = NULL; }
+    if (ds_tex) { ID3D11Texture2D_Release(ds_tex); ds_tex = NULL; }
+    if (tex2) { ID3D11Texture2D_Release(tex2); tex2 = NULL; }
+    if (tex) { ID3D11Texture2D_Release(tex); tex = NULL; }
+    if (ctx) { ID3D11DeviceContext_Release(ctx); ctx = NULL; }
+    if (device) { ID3D11Device_Release(device); device = NULL; }
 
     ok(g_mock.destroy_resource_calls == 3, "expected 3 DestroyResource calls, got %u\n", g_mock.destroy_resource_calls);
     ok(g_mock.destroy_rtv_calls == 1, "expected 1 DestroyRTV call, got %u\n", g_mock.destroy_rtv_calls);
@@ -806,11 +806,11 @@ static void test_ddi10_1_only_umd(HMODULE self_mod)
             "CreateShaderResourceView(CubeArray) failed: hr=0x%08lx cubes=%u\n",
             (ULONG)hr, g_mock.last_srv_num_cubes);
 
-    ID3D11ShaderResourceView_Release(cube_srv);
-    ID3D11Texture2D_Release(cube_tex);
-    ID3D11BlendState_Release(blend);
-    ID3D11DeviceContext_Release(ctx);
-    ID3D11Device_Release(device);
+    if (cube_srv) { ID3D11ShaderResourceView_Release(cube_srv); cube_srv = NULL; }
+    if (cube_tex) { ID3D11Texture2D_Release(cube_tex); cube_tex = NULL; }
+    if (blend) { ID3D11BlendState_Release(blend); blend = NULL; }
+    if (ctx) { ID3D11DeviceContext_Release(ctx); ctx = NULL; }
+    if (device) { ID3D11Device_Release(device); device = NULL; }
     ok(g_mock.destroy_device_calls == 1 && g_mock.close_adapter_calls == 1,
             "10.1 teardown mismatch: destroy=%u close=%u\n",
             g_mock.destroy_device_calls, g_mock.close_adapter_calls);
