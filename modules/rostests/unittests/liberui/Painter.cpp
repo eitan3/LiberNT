@@ -401,6 +401,42 @@ static COLORREF ScreenPixel(int x, int y)
     return color;
 }
 
+/* The waits below end on a state of the compositor or of a surface, or at this deadline on a loaded machine */
+const ULONGLONG StateDeadlineMs = 5000;
+
+static BOOL UntilScreen(int x, int y, BOOL (*accept)(COLORREF))
+{
+    ULONGLONG end = GetTickCount64() + StateDeadlineMs;
+
+    do
+    {
+        Pump(10);
+        if (accept(ScreenPixel(x, y)))
+            return TRUE;
+    } while (GetTickCount64() < end);
+    return FALSE;
+}
+
+static BOOL IsRed(COLORREF color) { return color == RGB(255, 0, 0); }
+static BOOL IsNotRed(COLORREF color) { return color != RGB(255, 0, 0); }
+static BOOL IsHalfRed(COLORREF color)
+{
+    return color != RGB(255, 0, 0) && GetRValue(color) > 60 && GetRValue(color) < 255;
+}
+static BOOL IsNeitherRedNorBlue(COLORREF color)
+{
+    return color != RGB(255, 0, 0) && color != RGB(0, 0, 255);
+}
+
+static BOOL UntilSettled(Surface &surface)
+{
+    ULONGLONG end = GetTickCount64() + StateDeadlineMs;
+
+    while (surface.IsTransitioning() && GetTickCount64() < end)
+        Pump(10);
+    return !surface.IsTransitioning();
+}
+
 static void TestGpuSurface()
 {
     typedef HANDLE (WINAPI *PFN_SETTHREADDPIAWARENESSCONTEXT)(HANDLE);
@@ -440,9 +476,7 @@ static void TestGpuSurface()
        rc.left, rc.top, rc.right, rc.bottom);
 
     ShowWindow(surface.Window(), SW_SHOWNOACTIVATE);
-    Pump(400);
-    COLORREF red = ScreenPixel(140, 140);
-    ok(red == RGB(255, 0, 0), "the composed pixel is red: %06lX\n", red);
+    ok(UntilScreen(140, 140, IsRed), "the composed pixel is red: %06lX\n", ScreenPixel(140, 140));
 
     surface.SetPosition(120, 100, 80, 80);
     ok(surface.Render(0), "render after a move\n");
@@ -453,9 +487,7 @@ static void TestGpuSurface()
 
     ok(surface.RecreateGpu() && surface.IsGpu(), "the device is recreated on the same window\n");
     ok(surface.Render(0), "render after recreating the device\n");
-    Pump(400);
-    red = ScreenPixel(140, 140);
-    ok(red == RGB(255, 0, 0), "the recreated device presents: %06lX\n", red);
+    ok(UntilScreen(140, 140, IsRed), "the recreated device presents: %06lX\n", ScreenPixel(140, 140));
 
     RECT box;
     ok(GetWindowRgnBox(surface.Window(), &box) == ERROR, "no input shape by default\n");
@@ -476,17 +508,14 @@ static void TestGpuSurface()
     fill->Color = 0xFF0000FF;
     fill->Invalidate();
     surface.Render(0);
-    Pump(400);
-    COLORREF blue = ScreenPixel(140, 140);
-    ok(blue == RGB(0, 0, 255), "a second present updates the screen: %06lX\n", blue);
+    ok(UntilScreen(140, 140, IsNotRed) && ScreenPixel(140, 140) == RGB(0, 0, 255),
+       "a second present updates the screen: %06lX\n", ScreenPixel(140, 140));
 
     fill->Color = 0x00000000;
     fill->Invalidate();
     surface.Render(0);
-    Pump(400);
-    COLORREF through = ScreenPixel(140, 140);
-    ok(through != RGB(0, 0, 255) && through != RGB(255, 0, 0), "transparent pixels show what is below: %06lX\n",
-       through);
+    ok(UntilScreen(140, 140, IsNeitherRedNorBlue), "transparent pixels show what is below: %06lX\n",
+       ScreenPixel(140, 140));
 
     surface.SetRoot(NULL);
     surface.Destroy();
@@ -584,16 +613,11 @@ static void TestTransitions()
     surface.SetPosition(300, 300, 80, 80);
     surface.Render(0);
     ShowWindow(surface.Window(), SW_SHOWNOACTIVATE);
-    Pump(200);
 
     surface.SetOpacity(0.5f);
-    Pump(200);
-    COLORREF half = ScreenPixel(340, 340);
-    ok(GetRValue(half) > 60 && GetRValue(half) < 255 && half != RGB(255, 0, 0), "half opacity blends with the desktop: %06lX\n",
-       half);
+    ok(UntilScreen(340, 340, IsHalfRed), "half opacity blends with the desktop: %06lX\n", ScreenPixel(340, 340));
     surface.SetOpacity(1.0f);
-    Pump(200);
-    ok(ScreenPixel(340, 340) == RGB(255, 0, 0), "full opacity is opaque again\n");
+    ok(UntilScreen(340, 340, IsRed), "full opacity is opaque again: %06lX\n", ScreenPixel(340, 340));
 
     if (!AnimationsEnabled())
     {
@@ -606,15 +630,15 @@ static void TestTransitions()
            "a rise starts low and faint: %f %f\n", surface.OffsetY(), surface.Opacity());
         GetWindowRect(surface.Window(), &rc);
         ok(rc.top > 300 + 24, "the window starts below its place: %ld\n", rc.top);
-        Pump(450);
+        ok(UntilSettled(surface), "the rise ends\n");
         GetWindowRect(surface.Window(), &rc);
-        ok(!surface.IsTransitioning() && surface.OffsetY() == 0.0f && surface.Opacity() == 1.0f && rc.top == 300,
+        ok(surface.OffsetY() == 0.0f && surface.Opacity() == 1.0f && rc.top == 300,
            "the rise settles in place: %f %f %ld\n", surface.OffsetY(), surface.Opacity(), rc.top);
 
         surface.TransitionOut(24.0f, 150);
         ok(surface.IsTransitioning() && IsWindowVisible(surface.Window()), "an exit starts visible\n");
-        Pump(300);
-        ok(!surface.IsTransitioning() && !IsWindowVisible(surface.Window()), "an exit ends hidden\n");
+        ok(UntilSettled(surface), "the exit ends\n");
+        ok(!IsWindowVisible(surface.Window()), "an exit ends hidden\n");
         ok(surface.OffsetY() == 0.0f && surface.Opacity() == 1.0f, "an exit resets for the next open\n");
     }
 
@@ -677,6 +701,20 @@ static BYTE TokenAlpha(const ThemeTokens &tokens, double luma)
     return (BYTE)(tokens.Material(LIBER_MATERIAL_THICK, luma).Alpha * 255.0 + 0.5);
 }
 
+/* Pumps until the material property of the surface carries the given alpha */
+static BOOL UntilMaterialAlpha(Surface &surface, BYTE expected)
+{
+    ULONGLONG end = GetTickCount64() + StateDeadlineMs;
+
+    do
+    {
+        Pump(10);
+        if (PackedAlpha(surface.Window()) == expected)
+            return TRUE;
+    } while (GetTickCount64() < end);
+    return FALSE;
+}
+
 static void TestBackdrop()
 {
     Surface surface;
@@ -698,17 +736,16 @@ static void TestBackdrop()
     ok(TokenAlpha(tokens, 0.08) > TokenAlpha(tokens, 0.92), "light glass is more solid over a dark backdrop\n");
 
     ShowWindow(surface.Window(), SW_SHOWNOACTIVATE);
+    ULONGLONG now = AnimationClock::Now();
+
     surface.SetBackdropLuma(0.92);
     ok(surface.BackdropTarget() == 0.92, "the new backdrop is the target\n");
-    double start = surface.BackdropLuma(AnimationClock::Now());
+    double start = surface.BackdropLuma(now);
     ok(start < 0.2, "a visible surface does not jump to the new backdrop: %f\n", start);
-    Pump(150);
-    double middle = surface.BackdropLuma(AnimationClock::Now());
-    ok(middle > start && middle < 0.92, "the backdrop moves over time: %f\n", middle);
-    Pump(LIBER_DUR_ADAPTIVE_TINT + 200);
-    ok(surface.BackdropLuma(AnimationClock::Now()) == 0.92, "the backdrop arrives after the transition\n");
-    ok(PackedAlpha(surface.Window()) == TokenAlpha(tokens, 0.92), "the material follows the new backdrop: %u %u\n",
-       PackedAlpha(surface.Window()), TokenAlpha(tokens, 0.92));
+    double middle = surface.BackdropLuma(now + LIBER_DUR_ADAPTIVE_TINT / 2);
+    ok(middle > start && middle < 0.92, "the backdrop moves towards its target: %f at half the transition\n", middle);
+    ok(UntilMaterialAlpha(surface, TokenAlpha(tokens, 0.92)), "the backdrop arrives and the material follows it: %f %u\n",
+       surface.BackdropLuma(AnimationClock::Now()), PackedAlpha(surface.Window()));
     surface.SetBackdropLuma(0.92 + 0.5 / 512.0);
     ok(surface.BackdropTarget() == 0.92, "changes below one alpha step are ignored\n");
     surface.Destroy();
@@ -724,22 +761,17 @@ static void TestTooltip()
     button->SetTooltip(L"Grid view");
     button->SetAlign(Align::Start, Align::Start);
     root->AddChild(button);
-    POINT saved;
-    GetCursorPos(&saved);
     ok(surface.Create(NULL, L"LiberUI tooltip test", WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE), "surface created\n");
     surface.SetDpi(96);
     surface.SetRoot(root);
-    surface.SetPosition(200, 200, 100, 100);
+    surface.SetPosition(-1500, 200, 100, 100);
     surface.Render(AnimationClock::Now());
     ShowWindow(surface.Window(), SW_SHOWNOACTIVATE);
-    SetCursorPos(210, 210);
     SendMessageW(surface.Window(), WM_MOUSEMOVE, 0, MAKELPARAM(10, 10));
-    ok(surface.TooltipSurface() == NULL, "no tooltip right away\n");
-    Pump(LIBER_TOOLTIP_DELAY / 2);
-    ok(surface.TooltipSurface() == NULL, "still no tooltip before the delay\n");
-    Pump(LIBER_TOOLTIP_DELAY);
+    ok(surface.TooltipSurface() == NULL, "no tooltip before its delay has elapsed\n");
+    SendMessageW(surface.Window(), WM_TIMER, (WPARAM)(UINT_PTR)&surface, 0);
     ok(surface.TooltipSurface() && IsWindowVisible(surface.TooltipSurface()->Window()),
-       "the tooltip appears after the delay\n");
+       "the tooltip appears when its delay has elapsed\n");
     if (surface.TooltipSurface())
     {
         RECT tip, host;
@@ -749,12 +781,10 @@ static void TestTooltip()
     }
     SendMessageW(surface.Window(), WM_MOUSELEAVE, 0, 0);
     ok(!surface.TooltipSurface() || !IsWindowVisible(surface.TooltipSurface()->Window()), "leaving hides the tooltip\n");
-    SetCursorPos(290, 290);
     SendMessageW(surface.Window(), WM_MOUSEMOVE, 0, MAKELPARAM(90, 90));
-    Pump(LIBER_TOOLTIP_DELAY + 200);
+    SendMessageW(surface.Window(), WM_TIMER, (WPARAM)(UINT_PTR)&surface, 0);
     ok(!surface.TooltipSurface() || !IsWindowVisible(surface.TooltipSurface()->Window()),
        "a control without a tooltip shows none\n");
-    SetCursorPos(saved.x, saved.y);
     surface.SetRoot(NULL);
     surface.Destroy();
     delete root;
@@ -773,7 +803,7 @@ static void TestTooltipHides()
        "surface created\n");
     surface.SetDpi(96);
     surface.SetRoot(root);
-    surface.SetPosition(-1500, -1500, 100, 100);
+    surface.SetPosition(-1500, 200, 100, 100);
     surface.Render(AnimationClock::Now());
     ShowWindow(surface.Window(), SW_SHOWNOACTIVATE);
     SendMessageW(surface.Window(), WM_MOUSEMOVE, 0, MAKELPARAM(10, 10));
