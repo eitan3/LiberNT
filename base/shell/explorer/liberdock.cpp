@@ -48,18 +48,6 @@ static BOOL ImagePathOf(HWND hwnd, LPWSTR pszPath, DWORD cchPath)
     return bOk && cch > 0;
 }
 
-struct LIBER_DOCK_ENTRY
-{
-    WCHAR szTarget[MAX_PATH];
-    WCHAR szSource[MAX_PATH];
-    HWND hwnd;
-    HICON hIcon;
-    BOOL bOwnsIcon;
-    BOOL bPinned;
-    UINT cWindows;
-    WCHAR szTitle[128];
-};
-
 class CLiberDock;
 
 class CDockCell : public Widget, public IAnimationClient
@@ -1055,8 +1043,7 @@ void CLiberDock::Refresh()
     {
         for (UINT i = 0; i < m_Count; i++)
         {
-            if (!previous[i].bOwnsIcon && !m_Entries[i].bOwnsIcon)
-                previous[i].hIcon = m_Entries[i].hIcon;
+            LiberDock_KeepIcon(&previous[i], &m_Entries[i]);
             previous[i].cWindows = m_Entries[i].cWindows;
             StringCchCopyW(previous[i].szTitle, _countof(previous[i].szTitle), m_Entries[i].szTitle);
         }

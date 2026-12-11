@@ -284,6 +284,17 @@ VOID LiberDock_Fit(LIBER_DOCK_METRICS *pMetrics, UINT cells, int trayWidthDip, i
     pMetrics->PadY = (base.Height - cell) / 2;
 }
 
+VOID LiberDock_KeepIcon(LIBER_DOCK_ENTRY *previous, LIBER_DOCK_ENTRY *next)
+{
+    ATLASSERT(previous && next);
+    if (previous->bOwnsIcon)
+        return;
+    previous->hIcon = next->hIcon;
+    previous->bOwnsIcon = next->bOwnsIcon;
+    next->hIcon = NULL;
+    next->bOwnsIcon = FALSE;
+}
+
 VOID LiberDock_Layout(const RECT *prcMonitor, UINT dpi, UINT cells, int trayWidthDip, LIBER_DOCK_METRICS *pMetrics,
                       LIBER_DOCK_LAYOUT *pLayout)
 {

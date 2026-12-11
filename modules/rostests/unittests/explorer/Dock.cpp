@@ -561,6 +561,36 @@ static void TestFit()
        "a dock that fits keeps its cell: %d %d %d\n", metrics.Cell, metrics.Icon, metrics.PadY);
 }
 
+static void TestKeepIcon()
+{
+    LIBER_DOCK_ENTRY previous, next;
+
+    ZeroMemory(&previous, sizeof(previous));
+    ZeroMemory(&next, sizeof(next));
+
+    next.hIcon = (HICON)1;
+    next.bOwnsIcon = TRUE;
+    LiberDock_KeepIcon(&previous, &next);
+    ok(previous.hIcon == (HICON)1 && previous.bOwnsIcon && !next.hIcon && !next.bOwnsIcon,
+       "an entry without an icon takes the one its target yields: %p %d %p %d\n", previous.hIcon, previous.bOwnsIcon,
+       next.hIcon, next.bOwnsIcon);
+
+    previous.hIcon = (HICON)2;
+    previous.bOwnsIcon = FALSE;
+    next.hIcon = (HICON)3;
+    LiberDock_KeepIcon(&previous, &next);
+    ok(previous.hIcon == (HICON)3 && !previous.bOwnsIcon && !next.hIcon,
+       "a borrowed icon follows the window's: %p %d\n", previous.hIcon, previous.bOwnsIcon);
+
+    previous.hIcon = (HICON)4;
+    previous.bOwnsIcon = TRUE;
+    next.hIcon = (HICON)5;
+    next.bOwnsIcon = TRUE;
+    LiberDock_KeepIcon(&previous, &next);
+    ok(previous.hIcon == (HICON)4 && previous.bOwnsIcon && next.hIcon == (HICON)5 && next.bOwnsIcon,
+       "an owned icon stays and the new one is left to be freed: %p %p\n", previous.hIcon, next.hIcon);
+}
+
 static void TestPlacementFlyouts()
 {
     static const struct
@@ -1416,6 +1446,7 @@ START_TEST(Dock)
     TestPlacement();
     TestPlacementMirror();
     TestFit();
+    TestKeepIcon();
     TestPlacementFlyouts();
     TestRecentHelpers();
     TestCalendarGrid();

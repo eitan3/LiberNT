@@ -56,8 +56,21 @@ typedef struct _LIBER_DOCK_LAYOUT
     int TrayBlock;
 } LIBER_DOCK_LAYOUT;
 
+typedef struct _LIBER_DOCK_ENTRY
+{
+    WCHAR szTarget[MAX_PATH];
+    WCHAR szSource[MAX_PATH];
+    HWND hwnd;
+    HICON hIcon;
+    BOOL bOwnsIcon;
+    BOOL bPinned;
+    UINT cWindows;
+    WCHAR szTitle[128];
+} LIBER_DOCK_ENTRY;
+
 VOID LiberDock_Metrics(UINT style, UINT placement, BOOL touched, LIBER_DOCK_METRICS *pMetrics);
 VOID LiberDock_Fit(LIBER_DOCK_METRICS *pMetrics, UINT cells, int trayWidthDip, int monitorWidthDip);
+VOID LiberDock_KeepIcon(LIBER_DOCK_ENTRY *previous, LIBER_DOCK_ENTRY *next);
 
 BOOL LiberDock_IsTaskWindow(HWND hwnd);
 VOID LiberDock_Layout(const RECT *prcMonitor, UINT dpi, UINT cells, int trayWidthDip, LIBER_DOCK_METRICS *pMetrics,
