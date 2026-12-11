@@ -747,8 +747,9 @@ BOOL Surface::RenderPass(ULONGLONG now, BOOL *lost)
         tokens = &fallback;
 
     RECT dirty = m_Dirty;
-    RECT px = { MulDiv(dirty.left, (int)m_Dpi, 96) - 1, MulDiv(dirty.top, (int)m_Dpi, 96) - 1,
-                MulDiv(dirty.right, (int)m_Dpi, 96) + 1, MulDiv(dirty.bottom, (int)m_Dpi, 96) + 1 };
+    int outset = max(1, ScaleToDpi(LIBER_PAINT_OUTSET, (int)m_Dpi));
+    RECT px = { MulDiv(dirty.left, (int)m_Dpi, 96) - outset, MulDiv(dirty.top, (int)m_Dpi, 96) - outset,
+                MulDiv(dirty.right, (int)m_Dpi, 96) + outset, MulDiv(dirty.bottom, (int)m_Dpi, 96) + outset };
     RECT all = { 0, 0, m_SizePx.cx, m_SizePx.cy };
     IntersectRect(&px, &px, &all);
     {

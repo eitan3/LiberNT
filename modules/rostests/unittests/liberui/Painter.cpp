@@ -813,6 +813,40 @@ static void TestShadowOffset()
     delete root;
 }
 
+static void TestDirtyOutset()
+{
+    static DWORD px[64 * 64];
+    Surface surface;
+    StackPanel *root = new StackPanel(Orientation::Vertical, 0);
+    CheckBox *box = new CheckBox(NULL);
+    ThemeTokens tokens;
+    Thickness pad = { 10, 10, 10, 10 };
+
+    root->SetPadding(pad);
+    root->AddChild(box);
+    ok(surface.Create(NULL, L"LiberUI dirty outset test", WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE), "surface created\n");
+    surface.SetDpi(96);
+    surface.SetTokens(&tokens);
+    surface.SetRoot(root);
+    surface.SetPosition(-2000, -2000, 60, 60);
+    box->SetAlign(Align::Start, Align::Start);
+    box->SetState(StateFocused, TRUE);
+    ok(surface.Render(0) && surface.ReadPixels(px, 60 * 4), "the focused control rendered\n");
+    int cy = (box->Bounds().top + box->Bounds().bottom) / 2;
+    ok(box->Bounds().left == 10 && ArgbA(px[cy * 60 + 8]) > 0,
+       "its focus ring reaches the pixel 2 px outside it: (%ld,%ld,%ld,%ld) %08lX\n", box->Bounds().left,
+       box->Bounds().top, box->Bounds().right, box->Bounds().bottom, px[cy * 60 + 8]);
+
+    box->SetState(StateFocused, FALSE);
+    ok(surface.HasDirty() && EqualRect(&surface.Dirty(), &box->Bounds()), "losing the focus dirties the control's bounds\n");
+    ok(surface.Render(0) && surface.ReadPixels(px, 60 * 4), "the dirty rectangle rendered\n");
+    ok(ArgbA(px[cy * 60 + 8]) == 0, "the ring outside the control's bounds is cleared with it: %08lX\n", px[cy * 60 + 8]);
+
+    surface.SetRoot(NULL);
+    surface.Destroy();
+    delete root;
+}
+
 static void TestShadow()
 {
     Surface surface;
@@ -955,6 +989,7 @@ START_TEST(Painter)
     TestSurface();
     TestGpuSurface();
     TestGpuPainter();
+    TestDirtyOutset();
     TestShadow();
     TestShadowOffset();
     TestMaterial();

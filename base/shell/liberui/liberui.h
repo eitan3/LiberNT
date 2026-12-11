@@ -869,6 +869,8 @@ private:
 };
 
 #define LIBER_TOOLTIP_DELAY 450
+/* A focus ring lies 2 DIP outside its control with a 2 DIP stroke */
+const int LIBER_PAINT_OUTSET = 3;
 
 class InputRouter
 {
