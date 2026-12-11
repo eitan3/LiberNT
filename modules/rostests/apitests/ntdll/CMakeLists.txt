@@ -171,6 +171,8 @@ list(APPEND SOURCE
     NtQuerySystemEnvironmentValue.c
     NtQueryLicenseValue.c
     NtQuerySystemInformation.c
+    NativeProcessorArchitecture.c
+    SystemMemoryStatistics.c
     NtQuerySystemMemoryInformation.c
     NtQueryValueKey.c
     NtQueryVolumeInformationFile.c
@@ -196,6 +198,7 @@ list(APPEND SOURCE
     NtWriteFileNonCached.c
     NtWriteVirtualMemory.c
     NtdllDefWindowProc.c
+    PsAttributeProbe.c
     probelib.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
