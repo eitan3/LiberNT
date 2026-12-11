@@ -20,41 +20,70 @@ static DWORD WINAPI PresentThread(void *argument)
     struct present_call *call = static_cast<struct present_call *>(argument);
 
     call->hr = call->chain->Present(call->interval, call->flags);
+    call->chain->Release();
     return 0;
 }
 
-static BOOL PresentBeforeSignal(struct present_call *call, ID3D12Fence *fence, UINT64 value, UINT frame)
+/* The call is the thread's: it holds its own reference on the chain until Present has returned */
+static struct present_call *StartPresent(IDXGISwapChain3 *chain, UINT interval, UINT flags, HANDLE *thread)
 {
+    struct present_call *call = static_cast<struct present_call *>(HeapAlloc(GetProcessHeap(), 0, sizeof(*call)));
+
+    *thread = NULL;
+    if (!call)
+        return NULL;
+    call->chain = chain;
+    chain->AddRef();
+    call->interval = interval;
+    call->flags = flags;
+    call->hr = E_FAIL;
+    *thread = CreateThread(NULL, 0, PresentThread, call, 0, NULL);
+    if (!*thread)
+    {
+        chain->Release();
+        HeapFree(GetProcessHeap(), 0, call);
+        return NULL;
+    }
+    return call;
+}
+
+static BOOL PresentBeforeSignal(IDXGISwapChain3 *chain, UINT interval, UINT flags, ID3D12Fence *fence, UINT64 value,
+                                UINT frame, HRESULT *result)
+{
+    struct present_call *call;
     HANDLE thread;
     BOOL returned;
     HRESULT hr;
 
-    call->hr = E_FAIL;
-    thread = CreateThread(NULL, 0, PresentThread, call, 0, NULL);
-    ok(thread != NULL, "Frame %u: CreateThread: %lu\n", frame, GetLastError());
-    if (!thread)
+    *result = E_FAIL;
+    call = StartPresent(chain, interval, flags, &thread);
+    ok(call != NULL, "Frame %u: CreateThread: %lu\n", frame, GetLastError());
+    if (!call)
     {
         fence->Signal(value);
         return FALSE;
     }
     returned = WaitForSingleObject(thread, D3D12_TEST_BUDGET) == WAIT_OBJECT_0;
     ok(returned, "Frame %u: Present(%u, %#x) waited for a fence only the caller signals after it returns\n", frame,
-       call->interval, call->flags);
+       interval, flags);
     ok(fence->GetCompletedValue() < value, "Frame %u: fence completed at %I64u before the CPU signaled it\n", frame,
        fence->GetCompletedValue());
     hr = fence->Signal(value);
     ok(hr == S_OK, "Frame %u: Signal %#lx\n", frame, hr);
     if (!returned)
-        ok(WaitForSingleObject(thread, D3D12_TEST_BUDGET) == WAIT_OBJECT_0,
-           "Frame %u: Present never returned after the signal\n", frame);
+        ok(WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0, "Frame %u: Present never returned after the signal\n",
+           frame);
+    WaitForSingleObject(thread, INFINITE);
     CloseHandle(thread);
+    *result = call->hr;
+    HeapFree(GetProcessHeap(), 0, call);
     return returned;
 }
 
 static void TestGatedFrames(struct d3d12_test_context *context, IDXGISwapChain3 *chain, UINT interval, UINT flags,
                             UINT frames)
 {
-    struct present_call call = { chain, interval, flags, E_FAIL };
+    HRESULT result = E_FAIL;
     ID3D12Fence *fence = NULL;
     UINT index, frame;
     HRESULT hr;
@@ -70,10 +99,10 @@ static void TestGatedFrames(struct d3d12_test_context *context, IDXGISwapChain3 
         index = chain->GetCurrentBackBufferIndex();
         hr = context->queue->Wait(fence, frame);
         ok(hr == S_OK, "Frame %u: Wait %#lx\n", frame, hr);
-        PresentBeforeSignal(&call, fence, frame, frame);
+        PresentBeforeSignal(chain, interval, flags, fence, frame, frame, &result);
         ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_BUDGET),
            "Frame %u: the queue never drained\n", frame);
-        ok(call.hr == S_OK, "Frame %u: Present(%u, %#x) %#lx\n", frame, interval, flags, call.hr);
+        ok(result == S_OK, "Frame %u: Present(%u, %#x) %#lx\n", frame, interval, flags, result);
         ok(chain->GetCurrentBackBufferIndex() == (index + 1) % 2, "Frame %u: back buffer %u, expected %u\n", frame,
            chain->GetCurrentBackBufferIndex(), (index + 1) % 2);
     }
