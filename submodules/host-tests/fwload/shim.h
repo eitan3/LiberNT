@@ -13,6 +13,7 @@
 #include <string.h>
 #include <stddef.h>
 #include <stdarg.h>
+#include <assert.h>
 
 typedef int8_t INT8, *PINT8;
 typedef uint8_t UINT8, *PUINT8;
@@ -71,6 +72,9 @@ typedef ULONG* PULONG;
 
 #define RtlZeroMemory(Destination, Length)  memset((Destination), 0, (Length))
 #define RtlCopyMemory(Destination, Source, Length) memcpy((Destination), (Source), (Length))
+#ifndef ASSERT
+#define ASSERT(Expression) assert(Expression)
+#endif
 
 #ifndef TRUE
 #define TRUE 1

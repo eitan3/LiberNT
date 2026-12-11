@@ -84,6 +84,7 @@ typedef struct
     UCHAR ChannelCount;
     UCHAR NodeType;
     UCHAR UnsolCapable;
+    UCHAR InputAmp;
     UCHAR ConnectionCount;
     USHORT Connections[1];
 }NODE_CONTEXT, *PNODE_CONTEXT;

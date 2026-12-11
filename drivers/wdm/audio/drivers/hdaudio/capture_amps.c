@@ -72,6 +72,43 @@ HdaWidgetReachesPin(
     return FALSE;
 }
 
+static
+VOID
+HdaCaptureAmpUpstream(
+    _In_reads_(WidgetCount) const HDA_WIDGET* Widgets,
+    ULONG WidgetCount,
+    ULONG Converter,
+    UCHAR PinId,
+    _Inout_ PHDA_CAPTURE_AMP Amp)
+{
+    UCHAR Visited[HDA_WIDGETS_MAX];
+    ULONG Index = Converter, Next, Steps, C;
+
+    ASSERT(Converter < WidgetCount && !Widgets[Converter].InputAmp);
+    for (Steps = 0; Steps < WidgetCount && Widgets[Index].ConnectionCount == 1; Steps++)
+    {
+        Next = HdaWidgetIndex(Widgets, WidgetCount, (UCHAR)Widgets[Index].Connections[0]);
+        if (Next >= WidgetCount || Widgets[Next].Type == HDA_WIDGET_PIN_COMPLEX)
+            return;
+        Index = Next;
+        if (!Widgets[Index].InputAmp)
+            continue;
+        RtlZeroMemory(Visited, WidgetCount);
+        for (C = 0; C < Widgets[Index].ConnectionCount; C++)
+        {
+            Next = HdaWidgetIndex(Widgets, WidgetCount, (UCHAR)Widgets[Index].Connections[C]);
+            if (Next < WidgetCount &&
+                HdaWidgetReachesPin(Widgets, WidgetCount, (UCHAR)Next, PinId, Widgets[Converter].Digital, Visited))
+            {
+                Amp->Widget = Widgets[Index].Id;
+                Amp->Connection = (UCHAR)C;
+                return;
+            }
+        }
+        return;
+    }
+}
+
 ULONG
 HdaCaptureAmpsSelect(
     _In_reads_(WidgetCount) const HDA_WIDGET* Widgets,
@@ -99,6 +136,9 @@ HdaCaptureAmpsSelect(
                 continue;
             Selected[Found].Converter = Widgets[W].Id;
             Selected[Found].Connection = (UCHAR)C;
+            Selected[Found].Widget = Widgets[W].Id;
+            if (!Widgets[W].InputAmp)
+                HdaCaptureAmpUpstream(Widgets, WidgetCount, W, PinId, &Selected[Found]);
             Found++;
             break;
         }

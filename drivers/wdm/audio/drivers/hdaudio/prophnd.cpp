@@ -192,7 +192,8 @@ HdaGetCaptureAmps(
     OUT PULONG *Nids,
     OUT PULONG *Indices,
     OUT PULONG Count,
-    OUT PAMPLIFIER_CAPABILITIES Caps);
+    OUT PAMPLIFIER_CAPABILITIES Caps,
+    OUT PULONG Channels);
 
 /* The amplifiers a topology's volume and mute act on: the DACs' output amps, or the capture amps at the connection that reaches the jack */
 static
@@ -215,12 +216,7 @@ HdaGetTopologyAmps(
     /* A capture topology acts on the input amplifiers of the converters whose connection reaches its jack */
     if (Set->Input)
     {
-        Status = HdaGetCaptureAmps(Miniport, Node, &Set->Nids, &Set->Indices, &Set->Count, &Set->Caps);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        Context = Node->FindNodeId(Set->Nids[0]);
-        Set->Channels = (Context && Context->ChannelCount >= 2) ? 2 : 1;
-        return STATUS_SUCCESS;
+        return HdaGetCaptureAmps(Miniport, Node, &Set->Nids, &Set->Indices, &Set->Count, &Set->Caps, &Set->Channels);
     }
 
     Status = Node->GetNodesWithType(0x00, &Total, &Nodes);
@@ -261,7 +257,9 @@ HdaGetTopologyAmps(
  * directly or through a selector or a mixer, reaches the topology's jack
  * pin, at the connection that does (capture_amps.c HdaCaptureAmpsSelect, the
  * driver's own rule over the group's widgets): the input amp of a converter
- * at that connection carries the capture gain and mute (R1-10). The set is
+ * at that connection carries the capture gain and mute (R1-10), or, for a
+ * converter without one, the first input amp up its chain of single
+ * connections, short of the pin. The channels are the converter's. The set is
  * found once at the miniport's initialization (R1-12), so the walk is never
  * a request's. The caller frees Nids and Indices with TAG_HDAUDIO.
  */
@@ -273,13 +271,15 @@ HdaGetCaptureAmps(
     OUT PULONG *Nids,
     OUT PULONG *Indices,
     OUT PULONG Count,
-    OUT PAMPLIFIER_CAPABILITIES Caps)
+    OUT PAMPLIFIER_CAPABILITIES Caps,
+    OUT PULONG Channels)
 {
     PHDA_WIDGET Widgets = NULL;
     PHDA_CAPTURE_AMP Selected = NULL;
     PULONG FoundNids = NULL, FoundIndices = NULL;
     ULONG WidgetCount, SelectedCount, Found = 0, I;
     AMPLIFIER_CAPABILITIES Probe;
+    PNODE_CONTEXT Context;
     NTSTATUS Status;
 
     if (!Miniport->GetPinCount())
@@ -308,11 +308,15 @@ HdaGetCaptureAmps(
     /* a converter without an input amplifier at that connection makes no capture gain */
     for (I = 0; I < SelectedCount; I++)
     {
-        if (!NT_SUCCESS(Node->GetAmplifierDetails(Selected[I].Converter, 1, &Probe)))
+        if (!NT_SUCCESS(Node->GetAmplifierDetails(Selected[I].Widget, 1, &Probe)))
             continue;
         if (!Found)
+        {
             *Caps = Probe;
-        FoundNids[Found] = Selected[I].Converter;
+            Context = Node->FindNodeId(Selected[I].Converter);
+            *Channels = (Context && Context->ChannelCount >= 2) ? 2 : 1;
+        }
+        FoundNids[Found] = Selected[I].Widget;
         FoundIndices[Found] = Selected[I].Connection;
         Found++;
     }

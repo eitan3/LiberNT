@@ -22,9 +22,9 @@ extern "C" {
 
 /*
  * One widget as the selection sees it: its id, its widget type, whether it
- * is of the digital domain, and its connection list, the widgets a
+ * is of the digital domain, its connection list, the widgets a
  * converter, a mixer or a selector takes its input from, in the codec's
- * order.
+ * order, and whether it has an input amplifier (HDA 7.3.4.6, In Amp Present).
  */
 typedef struct _HDA_WIDGET
 {
@@ -33,13 +33,15 @@ typedef struct _HDA_WIDGET
     UCHAR Digital;
     UCHAR ConnectionCount;
     const USHORT* Connections;
+    UCHAR InputAmp;
 } HDA_WIDGET, *PHDA_WIDGET;
 
-/* One selected converter: the Audio Input converter, and the index of its connection that reaches the pin, the input amplifier the capture gain and mute are (HDA 7.3.4.1) */
+/* One selected converter: the Audio Input converter, and the input amplifier the capture gain and mute are (HDA 7.3.4.1): the one of Widget at its connection Connection that reaches the pin */
 typedef struct _HDA_CAPTURE_AMP
 {
     UCHAR Converter;
     UCHAR Connection;
+    UCHAR Widget;
 } HDA_CAPTURE_AMP, *PHDA_CAPTURE_AMP;
 
 /*

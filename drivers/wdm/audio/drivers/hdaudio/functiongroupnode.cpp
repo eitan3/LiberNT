@@ -222,6 +222,7 @@ CFunctionGroupNode::AddNode(ULONG NodeId)
     NodeContext->ChannelCount = ChannelCount;
     NodeContext->NodeType = NodeType;
     NodeContext->UnsolCapable = UnsolCapable;
+    NodeContext->InputAmp = (WidgetCaps & AC_WCAP_IN_AMP) ? 1 : 0;
     NodeContext->ConnectionCount = ConnectionCount;
 
     if (OverrideCount)
@@ -511,6 +512,7 @@ CFunctionGroupNode::GetWidgets(
         Widgets[Count].Digital = NodeContext->Digital;
         Widgets[Count].ConnectionCount = NodeContext->ConnectionCount;
         Widgets[Count].Connections = NodeContext->Connections;
+        Widgets[Count].InputAmp = NodeContext->InputAmp;
         Count++;
         Entry = Entry->Flink;
     }

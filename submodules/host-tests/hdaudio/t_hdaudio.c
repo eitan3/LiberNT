@@ -107,6 +107,28 @@ static const SELECT_CASE Cases[] =
     { "a connection to nothing", NID_PIN_MIC,
       { { NID_ADC1, 0x01, 0, 2, NULL }, { NID_PIN_MIC, 0x04, 0, 0, NULL } },
       { { NID_ADC1, 1 } } },
+    { "a converter without an input amp behind a selector with one", NID_PIN_MIC,
+      { { NID_ADC1, 0x01, 0, 1, NULL, 0 }, { NID_SEL1, 0x03, 0, 1, NULL, 1 }, { NID_SEL2, 0x03, 0, 2, NULL, 0 },
+        { NID_PIN_LINE, 0x04, 0, 0, NULL, 1 }, { NID_PIN_MIC, 0x04, 0, 0, NULL, 1 } },
+      { { NID_ADC1, 0, NID_SEL1 } } },
+    { "the amp ahead at its connection that reaches the jack", NID_PIN_MIC,
+      { { NID_ADC1, 0x01, 0, 1, NULL, 0 }, { NID_SEL1, 0x03, 0, 2, NULL, 1 }, { NID_PIN_LINE, 0x04, 0, 0, NULL, 1 },
+        { NID_PIN_MIC, 0x04, 0, 0, NULL, 1 } },
+      { { NID_ADC1, 1, NID_SEL1 } } },
+    { "a converter with its own input amp", NID_PIN_MIC,
+      { { NID_ADC1, 0x01, 0, 1, NULL, 1 }, { NID_SEL1, 0x03, 0, 1, NULL, 1 }, { NID_PIN_MIC, 0x04, 0, 0, NULL, 1 } },
+      { { NID_ADC1, 0, NID_ADC1 } } },
+    { "past a selector without an amp to the next one", NID_PIN_MIC,
+      { { NID_ADC1, 0x01, 0, 1, NULL, 0 }, { NID_SEL1, 0x03, 0, 1, NULL, 0 }, { NID_SEL2, 0x03, 0, 2, NULL, 1 },
+        { NID_PIN_LINE, 0x04, 0, 0, NULL, 1 }, { NID_PIN_MIC, 0x04, 0, 0, NULL, 1 } },
+      { { NID_ADC1, 1, NID_SEL2 } } },
+    { "not the pin's own amp", NID_PIN_MIC,
+      { { NID_ADC1, 0x01, 0, 1, NULL, 0 }, { NID_PIN_MIC, 0x04, 0, 0, NULL, 1 } },
+      { { NID_ADC1, 0, NID_ADC1 } } },
+    { "a selector of several inputs without an amp ends the way", NID_PIN_MIC,
+      { { NID_ADC1, 0x01, 0, 1, NULL, 0 }, { NID_SEL2, 0x03, 0, 2, NULL, 0 }, { NID_SEL1, 0x03, 0, 1, NULL, 1 },
+        { NID_PIN_LINE, 0x04, 0, 0, NULL, 1 }, { NID_PIN_MIC, 0x04, 0, 0, NULL, 1 } },
+      { { NID_ADC1, 0, NID_ADC1 } } },
 };
 
 /* The connection lists of the rows, by the widget they belong to: the rows above name the widgets, these name what each takes its input from */
@@ -122,6 +144,11 @@ static const USHORT ListSel1MicLine[] = { NID_PIN_MIC, NID_PIN_LINE };
 static const USHORT ListSel1Mic[] = { NID_PIN_MIC };
 static const USHORT ListMixPin[] = { NID_PIN_MIC };
 static const USHORT ListMixSel1Pin[] = { NID_SEL1, NID_PIN_MIC };
+static const USHORT ListAdc1Sel2[] = { NID_SEL2 };
+static const USHORT ListSel1Sel2[] = { NID_SEL2 };
+static const USHORT ListSel1LineMic[] = { NID_PIN_LINE, NID_PIN_MIC };
+static const USHORT ListSel2LineMic[] = { NID_PIN_LINE, NID_PIN_MIC };
+static const USHORT ListSel2Sel1Line[] = { NID_SEL1, NID_PIN_LINE };
 
 /* The connection list of each widget of a row, in the row's order */
 static const USHORT* const Lists[][12] =
@@ -138,6 +165,12 @@ static const USHORT* const Lists[][12] =
     { ListAdc1Line, NULL },
     { NULL, NULL },
     { ListAdc1Nothing, NULL },
+    { ListAdc1Sel, ListSel1Sel2, ListSel2LineMic, NULL, NULL },
+    { ListAdc1Sel, ListSel1LineMic, NULL, NULL },
+    { ListAdc1Sel, ListSel1Mic, NULL },
+    { ListAdc1Sel, ListSel1Sel2, ListSel2LineMic, NULL, NULL },
+    { ListAdc1Pin, NULL },
+    { ListAdc1Sel2, ListSel2Sel1Line, ListSel1Mic, NULL, NULL },
 };
 
 static
@@ -149,6 +182,7 @@ check_select(
     HDA_WIDGET Widgets[12];
     HDA_CAPTURE_AMP Selected[8];
     ULONG Count, I, J, Expected;
+    UCHAR Widget;
 
     memcpy(Widgets, Case->Widgets, sizeof(Widgets));
     for (I = 0; I < 12 && Widgets[I].Id != 0; I++)
@@ -171,6 +205,11 @@ check_select(
                     Selected[I].Converter, Case->Expected[I].Converter, Selected[I].Connection, Case->Expected[I].Connection);
         CHECK_EQ(Selected[I].Converter, Case->Expected[I].Converter);
         CHECK_EQ(Selected[I].Connection, Case->Expected[I].Connection);
+        Widget = Case->Expected[I].Widget ? Case->Expected[I].Widget : Case->Expected[I].Converter;
+        if (Selected[I].Widget != Widget)
+            fprintf(stderr, "  in the row '%s': pair %u: amp of widget %u, %u expected\n", Case->Name, (unsigned int)I,
+                    Selected[I].Widget, Widget);
+        CHECK_EQ(Selected[I].Widget, Widget);
     }
 }
 
