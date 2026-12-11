@@ -504,14 +504,48 @@ VOID LiberShell_FlyoutOrigin(const RECT *prcMonitor, UINT dpi, const RECT *prcAn
         pptTopLeft->y = prcMonitor->top + inset;
 }
 
-VOID LiberShell_PlaceFlyout(const RECT *prcAnchor, int widthPx, int heightPx, LIBER_FLYOUT_PLACE place,
-                            POINT *pptTopLeft)
+BOOL LiberShell_FlyoutMonitor(const RECT *prcAnchor, RECT *prcMonitor)
 {
     MONITORINFO mi = { sizeof(mi) };
 
     if (!GetMonitorInfoW(MonitorFromRect(prcAnchor, MONITOR_DEFAULTTONEAREST), &mi))
-        SetRect(&mi.rcMonitor, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-    LiberShell_FlyoutOrigin(&mi.rcMonitor, (UINT)ScreenDpi(), prcAnchor, widthPx, heightPx, place, pptTopLeft);
+        return FALSE;
+    *prcMonitor = mi.rcMonitor;
+    return TRUE;
+}
+
+VOID LiberShell_PlaceFlyout(const RECT *prcAnchor, int widthPx, int heightPx, LIBER_FLYOUT_PLACE place,
+                            POINT *pptTopLeft)
+{
+    RECT rcMonitor;
+
+    if (!LiberShell_FlyoutMonitor(prcAnchor, &rcMonitor))
+        SetRect(&rcMonitor, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    LiberShell_FlyoutOrigin(&rcMonitor, (UINT)ScreenDpi(), prcAnchor, widthPx, heightPx, place, pptTopLeft);
+}
+
+int LiberShell_StackRoom(const RECT *prcMonitor, UINT dpi, int lowerPx, int gapPx)
+{
+    ATLASSERT(prcMonitor && dpi != 0);
+    return prcMonitor->bottom - LiberUI::ScaleToDpi(g_TaskbarReserve + LIBER_FLYOUT_GAP, dpi) - lowerPx - gapPx -
+           (prcMonitor->top + LiberUI::ScaleToDpi(LIBER_FLYOUT_INSET, dpi));
+}
+
+VOID LiberShell_StackOrigin(const RECT *prcMonitor, UINT dpi, const RECT *prcAnchor, int widthPx, int upperPx,
+                            int gapPx, int lowerPx, LIBER_FLYOUT_PLACE place, POINT *pptUpper, POINT *pptLower)
+{
+    ATLASSERT(prcMonitor && prcAnchor && pptUpper && pptLower && place <= LIBER_FLYOUT_ANCHOR_LEFT);
+    LiberShell_FlyoutOrigin(prcMonitor, dpi, prcAnchor, widthPx, upperPx + gapPx + lowerPx, place, pptUpper);
+    pptLower->x = pptUpper->x;
+    pptLower->y = pptUpper->y + upperPx + gapPx;
+}
+
+UINT LiberShell_FitItems(int roomPx, int fixedPx, int itemPx, int gapPx)
+{
+    ATLASSERT(fixedPx >= 0 && itemPx > 0 && gapPx >= 0);
+    if (roomPx < fixedPx)
+        return 0;
+    return (UINT)(roomPx - fixedPx + gapPx) / (UINT)(itemPx + gapPx);
 }
 
 LIBER_FLYOUT_PLACE LiberShell_TrayFlyoutPlace(UINT placement)

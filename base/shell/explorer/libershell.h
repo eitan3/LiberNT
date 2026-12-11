@@ -189,6 +189,11 @@ VOID LiberShell_FlyoutOrigin(const RECT *prcMonitor, UINT dpi, const RECT *prcAn
                              LIBER_FLYOUT_PLACE place, POINT *pptTopLeft);
 VOID LiberShell_PlaceFlyout(const RECT *prcAnchor, int widthPx, int heightPx, LIBER_FLYOUT_PLACE place,
                             POINT *pptTopLeft);
+BOOL LiberShell_FlyoutMonitor(const RECT *prcAnchor, RECT *prcMonitor);
+int LiberShell_StackRoom(const RECT *prcMonitor, UINT dpi, int lowerPx, int gapPx);
+VOID LiberShell_StackOrigin(const RECT *prcMonitor, UINT dpi, const RECT *prcAnchor, int widthPx, int upperPx,
+                            int gapPx, int lowerPx, LIBER_FLYOUT_PLACE place, POINT *pptUpper, POINT *pptLower);
+UINT LiberShell_FitItems(int roomPx, int fixedPx, int itemPx, int gapPx);
 LIBER_FLYOUT_PLACE LiberShell_TrayFlyoutPlace(UINT placement);
 LIBER_FLYOUT_PLACE LiberShell_StartFlyoutPlace(UINT placement);
 

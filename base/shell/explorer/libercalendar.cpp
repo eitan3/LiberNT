@@ -18,6 +18,9 @@ using namespace LiberUI;
 #define LIBER_CAL_COLUMN    45
 #define LIBER_CAL_NOTIFS    3
 #define LIBER_CAL_CARD_H    98
+#define LIBER_CAL_NOTIF_PAD 12
+#define LIBER_CAL_NOTIF_GAP 2
+#define LIBER_CAL_NOTIF_HEAD 26
 
 enum
 {
@@ -267,6 +270,7 @@ private:
     void Build();
     void SyncNotifications();
     void SyncMonth();
+    void FitStack();
     void Place();
 
     CCalendarSurface m_Surface;
@@ -285,13 +289,20 @@ private:
     UINT m_Year;
     UINT m_MonthIndex;
     UINT m_FirstDay;
+    UINT m_VisibleCards;
 };
 
 static CLiberCalendar *g_pLiberCalendar;
 
+static void CalendarMonitor(const RECT *prcAnchor, RECT *prcMonitor)
+{
+    if (!LiberShell_FlyoutMonitor(prcAnchor, prcMonitor))
+        SetRect(prcMonitor, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+}
+
 CLiberCalendar::CLiberCalendar()
     : m_Root(NULL), m_Notifs(NULL), m_Empty(NULL), m_Clear(NULL), m_Today(NULL), m_Month(NULL), m_Year(0),
-      m_MonthIndex(0), m_FirstDay(0)
+      m_MonthIndex(0), m_FirstDay(0), m_VisibleCards(LIBER_CAL_NOTIFS)
 {
     ZeroMemory(m_Cards, sizeof(m_Cards));
     ZeroMemory(m_Weekdays, sizeof(m_Weekdays));
@@ -311,7 +322,7 @@ CLiberCalendar::~CLiberCalendar()
 
 void CLiberCalendar::Build()
 {
-    Thickness notifPad = { 12, 12, 12, 12 };
+    Thickness notifPad = { LIBER_CAL_NOTIF_PAD, LIBER_CAL_NOTIF_PAD, LIBER_CAL_NOTIF_PAD, LIBER_CAL_NOTIF_PAD };
     Thickness calPad = { 16, 16, 16, 16 };
     CGlassPanel *calendar = new CGlassPanel(0);
     m_Root = calendar;
@@ -323,7 +334,7 @@ void CLiberCalendar::Build()
     CRoundIconButton *prev = new CRoundIconButton(LCA_PREV, L"chevron_up_16_regular", 24, 16.0f);
     CRoundIconButton *next = new CRoundIconButton(LCA_NEXT, L"chevron_down_16_regular", 24, 16.0f);
 
-    m_Notifs = new CGlassPanel(2);
+    m_Notifs = new CGlassPanel(LIBER_CAL_NOTIF_GAP);
     m_Notifs->SetPadding(notifPad);
     Label *notifTitle = new Label(L"Notifications", LIBER_TYPE_BODY_STRONG, LIBER_COLOR_TEXT1, TextLeft | TextMiddle);
     notifTitle->SetAlign(Align::Start, Align::Center);
@@ -332,7 +343,7 @@ void CLiberCalendar::Build()
     m_Clear = new CTextButton(LCA_CLEAR, L"Clear all");
     m_Clear->SetAlign(Align::End, Align::Center);
     m_Clear->SetListener(this);
-    notifHead->SetSize(-1, 26);
+    notifHead->SetSize(-1, LIBER_CAL_NOTIF_HEAD);
     notifHead->AddChild(notifTitle);
     notifHead->AddChild(m_Clear);
     m_Notifs->AddChild(notifHead);
@@ -381,7 +392,8 @@ void CLiberCalendar::Build()
 
 void CLiberCalendar::SyncNotifications()
 {
-    UINT count = min(TrayNotifications_GetCount(), (UINT)LIBER_CAL_NOTIFS);
+    UINT total = TrayNotifications_GetCount();
+    UINT count = min(total, m_VisibleCards);
 
     for (UINT i = 0; i < LIBER_CAL_NOTIFS; i++)
     {
@@ -389,8 +401,8 @@ void CLiberCalendar::SyncNotifications()
         BOOL have = i < count && TrayNotifications_Get(i, &info);
         m_Cards[i]->Set(have ? &info : NULL, i == 0, i + 1 == count);
     }
-    m_Empty->SetVisible(count == 0);
-    m_Clear->SetVisible(count != 0);
+    m_Empty->SetVisible(total == 0);
+    m_Clear->SetVisible(total != 0);
 }
 
 void CLiberCalendar::SyncMonth()
@@ -426,21 +438,37 @@ void CLiberCalendar::SyncMonth()
     }
 }
 
+void CLiberCalendar::FitStack()
+{
+    SIZE available = { LIBER_CAL_WIDTH, LayoutInfinite };
+    RECT monitor;
+    UINT dpi = m_Surface.Dpi();
+
+    CalendarMonitor(&m_Anchor, &monitor);
+    m_VisibleCards = min((UINT)LIBER_CAL_NOTIFS,
+                         LiberShell_FitItems(LiberShell_StackRoom(&monitor, dpi, ScaleToDpi(m_Root->Measure(available).cy, dpi),
+                                                                   ScaleToDpi(LIBER_CAL_GAP, dpi)),
+                                             2 * LIBER_CAL_NOTIF_PAD + LIBER_CAL_NOTIF_HEAD, LIBER_CAL_CARD_H,
+                                             LIBER_CAL_NOTIF_GAP));
+}
+
 void CLiberCalendar::Place()
 {
     SIZE available = { LIBER_CAL_WIDTH, LayoutInfinite };
     SIZE size = m_Root->Measure(available);
     SIZE notifSize = m_Notifs->Measure(available);
+    RECT monitor;
     UINT dpi = m_Surface.Dpi();
-    POINT pt;
+    POINT upper, lower;
 
-    LiberShell_PlaceFlyout(&m_Anchor, ScaleToDpi(LIBER_CAL_WIDTH, dpi), ScaleToDpi(size.cy, dpi),
-                           LiberShell_TrayFlyoutPlace(LiberExperience_Placement()), &pt);
-    m_Surface.SetPosition(pt.x, pt.y, LIBER_CAL_WIDTH, size.cy);
-    m_Surface.RequestLayout();
-    m_NotifSurface.SetPosition(pt.x, pt.y - ScaleToDpi(LIBER_CAL_GAP + notifSize.cy, dpi), LIBER_CAL_WIDTH,
-                               notifSize.cy);
+    CalendarMonitor(&m_Anchor, &monitor);
+    LiberShell_StackOrigin(&monitor, dpi, &m_Anchor, ScaleToDpi(LIBER_CAL_WIDTH, dpi), ScaleToDpi(notifSize.cy, dpi),
+                           ScaleToDpi(LIBER_CAL_GAP, dpi), ScaleToDpi(size.cy, dpi),
+                           LiberShell_TrayFlyoutPlace(LiberExperience_Placement()), &upper, &lower);
+    m_NotifSurface.SetPosition(upper.x, upper.y, LIBER_CAL_WIDTH, notifSize.cy);
     m_NotifSurface.RequestLayout();
+    m_Surface.SetPosition(lower.x, lower.y, LIBER_CAL_WIDTH, size.cy);
+    m_Surface.RequestLayout();
 }
 
 BOOL CLiberCalendar::Open(const RECT *prcAnchor)
@@ -488,6 +516,7 @@ BOOL CLiberCalendar::Open(const RECT *prcAnchor)
         surfaces[i]->SetTokens(&m_Tokens);
         LiberShell_ApplyMaterial(surfaces[i], &m_Tokens, LIBER_MATERIAL_THICK, (float)LIBER_RADIUS_FLYOUT);
     }
+    FitStack();
     SyncNotifications();
     SyncMonth();
     Place();

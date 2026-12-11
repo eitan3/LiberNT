@@ -232,6 +232,31 @@ static void TestFlyoutOrigin()
     ok(pt.x == 12, "Start opens at the left of a left-aligned taskbar: %ld\n", pt.x);
 }
 
+static void TestStack()
+{
+    RECT monitor = { 0, 0, 1366, 768 }, narrow = { 0, 0, 1280, 720 };
+    RECT tray = { 1200, 700, 1354, 748 };
+    POINT single, upper, lower;
+    int room;
+
+    room = LiberShell_StackRoom(&monitor, 96, 376, 12);
+    ok(room == 288, "the room above a 376 px calendar on 1366x768: %d\n", room);
+    ok(LiberShell_FitItems(room, 50, 98, 2) == 2, "two cards fit there: %u\n", LiberShell_FitItems(room, 50, 98, 2));
+    ok(LiberShell_FitItems(LiberShell_StackRoom(&narrow, 96, 376, 12), 50, 98, 2) == 1, "one card fits on 1280x720\n");
+    ok(LiberShell_FitItems(49, 50, 98, 2) == 0 && LiberShell_FitItems(50, 50, 98, 2) == 0 &&
+           LiberShell_FitItems(148, 50, 98, 2) == 1 && LiberShell_FitItems(250, 50, 98, 2) == 2,
+       "a card counts only when it fits whole: %u %u %u\n", LiberShell_FitItems(49, 50, 98, 2),
+       LiberShell_FitItems(50, 50, 98, 2), LiberShell_FitItems(148, 50, 98, 2));
+
+    LiberShell_FlyoutOrigin(&monitor, 96, &tray, 348, 376, LIBER_FLYOUT_RIGHT, &single);
+    LiberShell_StackOrigin(&monitor, 96, &tray, 348, 250, 12, 376, LIBER_FLYOUT_RIGHT, &upper, &lower);
+    ok(lower.x == single.x && lower.y == single.y && upper.x == single.x && upper.y == single.y - 12 - 250,
+       "a stack that fits keeps the calendar in place: %ld,%ld above %ld,%ld\n", upper.x, upper.y, lower.x, lower.y);
+    LiberShell_StackOrigin(&narrow, 96, &tray, 348, 350, 12, 376, LIBER_FLYOUT_RIGHT, &upper, &lower);
+    ok(upper.y == LIBER_FLYOUT_INSET && lower.y == LIBER_FLYOUT_INSET + 350 + 12 && lower.x == upper.x,
+       "a stack taller than the room starts at the top inset: %ld %ld\n", upper.y, lower.y);
+}
+
 typedef struct _PLACEMENT_CASE
 {
     BOOL Classic;
@@ -1387,6 +1412,7 @@ START_TEST(Dock)
     TestLayout();
     TestWorkArea();
     TestFlyoutOrigin();
+    TestStack();
     TestPlacement();
     TestPlacementMirror();
     TestFit();
