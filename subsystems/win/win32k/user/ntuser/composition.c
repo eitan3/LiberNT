@@ -3002,7 +3002,8 @@ IntCompositionLiberClose(_In_ PWND Wnd)
     }
     if (Shown == NULL || Shown->Generation != r->Generation || Shown->BaseUpdateId != r->BaseUpdateId ||
         Shown->BaseGlobalShare != r->FrontGlobalShare || Shown->DxGlobalShare != 0 ||
-        Shown->AnimFlags == DWM_ANIM_MINIMIZE || Shown->AnimFlags == DWM_ANIM_RESTORE)
+        Shown->AnimFlags == DWM_ANIM_MINIMIZE || Shown->AnimFlags == DWM_ANIM_RESTORE ||
+        Shown->DCompTargetFlags != 0)
         return;
     for (Index = 0; Index < ARRAYSIZE(g_Ghosts); ++Index)
     {
