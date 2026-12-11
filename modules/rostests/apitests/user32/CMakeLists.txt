@@ -170,6 +170,7 @@ list(APPEND SOURCE
     UnhookWinEvent.c
     SendMessageTimeout.c
     SendMessageTimeoutBuffer.c
+    SendMessageInvalidNestedPointer.c
     ServiceAccountDesktop.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
