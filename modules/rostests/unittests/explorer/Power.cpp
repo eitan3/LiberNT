@@ -24,6 +24,10 @@ START_TEST(Power)
     ok(IsEqualGUID(g_TfyPowerModes[2].Overlay, TEST_GUID_BEST_PERFORMANCE), "mode 2 is the best performance overlay\n");
     ok(!wcscmp(g_TfyPowerModes[1].pszName, L"Balanced"), "name %ls\n", g_TfyPowerModes[1].pszName);
 
+    ok(TfyNextPowerMode(0) == 1 && TfyNextPowerMode(1) == 2 && TfyNextPowerMode(2) == 0, "the modes step in a cycle\n");
+    ok(TfyNextPowerMode(-1) == 2, "off the Balanced plan the first mode is the one after Balanced: %d\n",
+       TfyNextPowerMode(-1));
+
     if (!TfyLoadPowrProf())
     {
         skip("powrprof.dll has no power mode overlay functions\n");

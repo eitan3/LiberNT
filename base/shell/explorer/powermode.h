@@ -30,4 +30,5 @@ extern const TFYPOWERMODE g_TfyPowerModes[TFY_POWER_MODES];
 BOOL TfyLoadPowrProf();
 BOOL TfyBalancedActive(VOID);
 int TfyActivePowerMode(VOID);
+int TfyNextPowerMode(int iMode);
 BOOL TfySetPowerMode(int iMode);

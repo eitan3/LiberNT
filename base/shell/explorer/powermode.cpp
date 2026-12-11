@@ -69,6 +69,15 @@ TfyActivePowerMode(VOID)
     return -1;
 }
 
+/* Outside the Balanced plan there is no overlay: stepping starts from Balanced itself */
+int
+TfyNextPowerMode(int iMode)
+{
+    if (iMode < 0)
+        iMode = 1;
+    return (iMode + 1) % TFY_POWER_MODES;
+}
+
 BOOL
 TfySetPowerMode(int iMode)
 {
