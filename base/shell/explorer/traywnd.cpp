@@ -13,6 +13,7 @@
 #include <cfgmgr32.h>
 #include <regstr.h>
 #include "appbar.h"
+#include "experience.h"
 #include "liberdock.h"
 
 HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMenu);
@@ -2454,8 +2455,8 @@ ChangePos:
         m_PreviousMonitor = m_Monitor;
 
         /* If AutoHide is false then change the workarea to exclude
-           the area that the taskbar covers. */
-        if (!IsAutoHideState())
+           the area that the taskbar covers. The Liber dock hides this taskbar. */
+        if (!IsAutoHideState() && !LiberExperience_IsLiber())
         {
             switch (m_Position)
             {
@@ -3480,7 +3481,7 @@ ChangePos:
         {
             m_SecondaryTraysStale = FALSE;
             DestroySecondaryTrays();
-            if (MultiMonitorTaskbarsEnabled())
+            if (MultiMonitorTaskbarsEnabled() && !LiberExperience_IsLiber())
                 EnumDisplayMonitors(NULL, NULL, AddSecondaryTrayProc, reinterpret_cast<LPARAM>(this));
         } while (m_SecondaryTraysStale);
         m_SecondaryTraysUpdating = FALSE;
@@ -3563,7 +3564,10 @@ ChangePos:
             OnThemeChanged(WM_THEMECHANGED, 0, 0, bHandled);
 
         if (lParam && lstrcmpiW((LPCWSTR)lParam, L"LiberExperience") == 0)
+        {
             LiberDock_Sync(this);
+            PostMessage(TWM_UPDATESECONDARYTRAYS, 0, 0);
+        }
 
         if (wParam == SPI_SETNONCLIENTMETRICS)
         {

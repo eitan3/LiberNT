@@ -1690,7 +1690,10 @@ HRESULT CLiberDock::Start(ITrayWindow *tray)
     SetTimer(m_hwndSink, LIBER_TIMER_CLOCK, 1000, NULL);
 
     if (m_Tray && m_Tray->GetHWND())
+    {
         ShowWindow(m_Tray->GetHWND(), SW_HIDE);
+        SendMessageW(m_Tray->GetHWND(), WM_SIZE, SIZE_RESTORED, 0);
+    }
     return S_OK;
 }
 
