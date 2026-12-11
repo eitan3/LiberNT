@@ -886,6 +886,7 @@ public:
     void PointerUp(POINT pt);
     BOOL KeyDown(UINT vk, BOOL shift);
     BOOL Char(WCHAR ch);
+    BOOL ConsumeActivationChar(WCHAR ch);
     BOOL SetFocus(Widget *widget);
     BOOL MoveFocusInOrder(BOOL forward);
     void SetCapture(Widget *widget) { m_Capture = widget; }
@@ -899,6 +900,7 @@ private:
     Widget *m_Pressed;
     Widget *m_Focus;
     Widget *m_Capture;
+    BOOL m_ActivatedWithSpace;
 };
 
 Widget *NextInTree(Widget *root, Widget *from, BOOL forward);

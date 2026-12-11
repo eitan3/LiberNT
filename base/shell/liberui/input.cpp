@@ -58,7 +58,7 @@ Widget *NextInTree(Widget *root, Widget *from, BOOL forward)
 }
 
 InputRouter::InputRouter()
-    : m_Root(NULL), m_Hover(NULL), m_Pressed(NULL), m_Focus(NULL), m_Capture(NULL)
+    : m_Root(NULL), m_Hover(NULL), m_Pressed(NULL), m_Focus(NULL), m_Capture(NULL), m_ActivatedWithSpace(FALSE)
 {
 }
 
@@ -224,10 +224,19 @@ BOOL InputRouter::Char(WCHAR ch)
     return m_Focus && m_Focus->IsEnabled() && m_Focus->OnChar(ch);
 }
 
+BOOL InputRouter::ConsumeActivationChar(WCHAR ch)
+{
+    BOOL space = m_ActivatedWithSpace;
+
+    m_ActivatedWithSpace = FALSE;
+    return space && ch == L' ';
+}
+
 BOOL InputRouter::KeyDown(UINT vk, BOOL shift)
 {
     FocusMove move;
 
+    m_ActivatedWithSpace = FALSE;
     if (m_Focus && !m_Focus->IsVisibleInTree())
         SetFocus(NULL);
 
@@ -252,6 +261,7 @@ BOOL InputRouter::KeyDown(UINT vk, BOOL shift)
 
     if ((vk == VK_RETURN || vk == VK_SPACE) && m_Focus && m_Focus->IsEnabled())
     {
+        m_ActivatedWithSpace = vk == VK_SPACE;
         m_Focus->OnClick();
         return TRUE;
     }

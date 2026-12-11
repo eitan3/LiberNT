@@ -640,7 +640,7 @@ LRESULT CStartSurface::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             m_Owner->Reopen();
         return 0;
     }
-    if (msg == WM_CHAR && m_Owner && m_Owner->OnChar((WCHAR)wParam))
+    if (msg == WM_CHAR && m_Owner && !Input().ConsumeActivationChar((WCHAR)wParam) && m_Owner->OnChar((WCHAR)wParam))
     {
         Render(AnimationClock::Now());
         return 0;

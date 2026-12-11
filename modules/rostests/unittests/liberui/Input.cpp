@@ -186,11 +186,35 @@ static void TestKeyboard()
     root.SetHost(NULL);
 }
 
+static void TestActivationChar()
+{
+    StackPanel root(Orientation::Vertical, 0);
+    ProbeButton *button = new ProbeButton(100, 32);
+    InputRouter input;
+
+    root.AddChild(button);
+    Layout(root, 100, 32);
+    input.SetRoot(&root);
+    ok(input.SetFocus(button), "the control takes the focus\n");
+
+    ok(!input.ConsumeActivationChar(L' '), "nothing is taken before a key\n");
+    ok(input.KeyDown(VK_SPACE, FALSE) && button->Clicks == 1, "Space clicks the focused control\n");
+    ok(input.ConsumeActivationChar(L' '), "the character of that Space is not input\n");
+    ok(!input.ConsumeActivationChar(L' '), "and it is taken once\n");
+    ok(input.KeyDown(VK_SPACE, FALSE) && button->Clicks == 2 && !input.ConsumeActivationChar(L'a'),
+       "another character is not taken\n");
+    ok(!input.ConsumeActivationChar(L' '), "nor the Space after it\n");
+    ok(input.KeyDown(VK_RETURN, FALSE) && button->Clicks == 3 && !input.ConsumeActivationChar(L' '),
+       "Return clicks and leaves nothing to take\n");
+    ok(!input.KeyDown(VK_LEFT, FALSE) && !input.ConsumeActivationChar(L' '), "an unhandled key leaves nothing\n");
+}
+
 START_TEST(Input)
 {
     LONG failures = AssertionFailures();
 
     TestPointer();
     TestKeyboard();
+    TestActivationChar();
     ok(AssertionFailures() == failures, "%ld assertions failed\n", AssertionFailures() - failures);
 }
