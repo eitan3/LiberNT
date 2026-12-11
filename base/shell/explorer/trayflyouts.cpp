@@ -8,6 +8,7 @@
 #include "brightness.h"
 #include "calstore.h"
 #include "powermode.h"
+#include "libershell.h"
 #include <winioctl.h>
 #include <ntddvdeo.h>
 #include <libernt/rddm/rxgkmonitor.h>
@@ -3048,6 +3049,7 @@ TfyNotifySink(VOID)
 {
     if (g_hwndTfyNotifSink && ::IsWindow(g_hwndTfyNotifSink))
         ::PostMessageW(g_hwndTfyNotifSink, TCWM_NOTIFICATIONSCHANGED, 0, 0);
+    LiberCalendar_NotificationsChanged();
 }
 
 VOID TrayNotifications_Add(IN HWND hWndOwner, IN UINT uID, IN LPCWSTR pszApp,
@@ -12954,6 +12956,11 @@ TfyNotifMarkRead(VOID)
         g_cTfyUnread = 0;
         TfyNotifySink();
     }
+}
+
+VOID TrayNotifications_MarkRead(VOID)
+{
+    TfyNotifMarkRead();
 }
 
 typedef CWinTraits<WS_POPUP | WS_CLIPCHILDREN,

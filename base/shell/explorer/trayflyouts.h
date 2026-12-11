@@ -55,6 +55,7 @@ UINT TrayNotifications_GetCount(VOID);
 BOOL TrayNotifications_Get(IN UINT uIndex, OUT TRAY_NOTIFICATION_INFO *pInfo);
 VOID TrayNotifications_Remove(IN UINT uIndex);
 VOID TrayNotifications_Clear(VOID);
+VOID TrayNotifications_MarkRead(VOID);
 
 VOID TrayOverflow_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor, IN HWND hwndPager);
 VOID TrayOverflow_ToggleAll(IN HWND hwndOwner, IN const RECT *prcAnchor);

@@ -265,6 +265,7 @@ public:
     BOOL IsOpen() const { return m_Surface.Window() && IsWindowVisible(m_Surface.Window()) && !m_Surface.IsClosing(); }
     BOOL JustClosed() const { return m_Surface.m_HiddenAt && GetTickCount64() - m_Surface.m_HiddenAt < 250; }
     void OnControlEvent(Widget *source, ControlEvent event);
+    void NotificationsChanged();
 
 private:
     void Build();
@@ -272,6 +273,7 @@ private:
     void SyncMonth();
     void FitStack();
     void Place();
+    void Repaint();
 
     CCalendarSurface m_Surface;
     CCalendarSurface m_NotifSurface;
@@ -516,6 +518,7 @@ BOOL CLiberCalendar::Open(const RECT *prcAnchor)
         surfaces[i]->SetTokens(&m_Tokens);
         LiberShell_ApplyMaterial(surfaces[i], &m_Tokens, LIBER_MATERIAL_THICK, (float)LIBER_RADIUS_FLYOUT);
     }
+    TrayNotifications_MarkRead();
     FitStack();
     SyncNotifications();
     SyncMonth();
@@ -529,6 +532,24 @@ BOOL CLiberCalendar::Open(const RECT *prcAnchor)
     }
     SetForegroundWindow(m_Surface.Window());
     return TRUE;
+}
+
+void CLiberCalendar::Repaint()
+{
+    m_Surface.InvalidateRect(m_Root->Bounds());
+    m_NotifSurface.InvalidateRect(m_Notifs->Bounds());
+    m_Surface.Render(AnimationClock::Now());
+    m_NotifSurface.Render(AnimationClock::Now());
+}
+
+void CLiberCalendar::NotificationsChanged()
+{
+    if (!IsOpen())
+        return;
+    FitStack();
+    SyncNotifications();
+    Place();
+    Repaint();
 }
 
 void CLiberCalendar::OnControlEvent(Widget *source, ControlEvent event)
@@ -562,10 +583,13 @@ void CLiberCalendar::OnControlEvent(Widget *source, ControlEvent event)
         SyncNotifications();
         Place();
     }
-    m_Surface.InvalidateRect(m_Root->Bounds());
-    m_NotifSurface.InvalidateRect(m_Notifs->Bounds());
-    m_Surface.Render(AnimationClock::Now());
-    m_NotifSurface.Render(AnimationClock::Now());
+    Repaint();
+}
+
+VOID LiberCalendar_NotificationsChanged(VOID)
+{
+    if (g_pLiberCalendar)
+        g_pLiberCalendar->NotificationsChanged();
 }
 
 VOID LiberCalendar_Toggle(IN const RECT *prcAnchor)

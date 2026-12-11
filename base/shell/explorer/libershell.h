@@ -219,6 +219,7 @@ UINT LiberCalendar_DayOfWeek(UINT year, UINT month, UINT day);
 VOID LiberCalendar_MonthGrid(UINT year, UINT month, UINT firstDayOfWeek, LIBER_CALENDAR_DAY *pDays);
 VOID LiberCalendar_Toggle(IN const RECT *prcAnchor);
 BOOL LiberCalendar_IsOpen(VOID);
+VOID LiberCalendar_NotificationsChanged(VOID);
 VOID LiberCalendar_Destroy(VOID);
 VOID LiberOverflow_Toggle(IN const RECT *prcAnchor);
 VOID LiberOverflow_Destroy(VOID);
