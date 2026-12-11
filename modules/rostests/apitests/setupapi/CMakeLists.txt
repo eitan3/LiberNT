@@ -19,6 +19,7 @@ list(APPEND SOURCE
     DriverFeatureScore.c
     DriverFilesNeedReboot.c
     DriverPackageFinishInstall.c
+    DriverFilesNeedsSection.c
     DriverInfoDetailIds.c
     DriverPackageSignerScore.c
     DriverStoreDestination.c
@@ -31,6 +32,7 @@ list(APPEND SOURCE
     GenericButtonStart.c
     HostBridgeStart.c
     InboxClasses.c
+    InboxDriverDate.c
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
     LegacyDeviceParent.c
