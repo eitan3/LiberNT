@@ -273,6 +273,13 @@ BuildLiberDesign(PageBuilder &page)
             fonts.push_back(families[i]);
             names.push_back(families[i]);
         }
+        /* A family that is set but not installed stays selectable, so the default can be chosen over it */
+        if (design.UiFont[0] && selected == 0)
+        {
+            fonts.push_back(design.UiFont);
+            names.push_back(design.UiFont);
+            selected = (int)fonts.size() - 1;
+        }
     }
     page.Choice(Str(IDS_LIBER_FONT), Str(IDS_LIBER_FONT_DESC), L"text_font_20_regular", fonts, selected,
                 [names](int index)
