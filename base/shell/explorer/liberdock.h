@@ -17,6 +17,7 @@
 #define LIBER_DOCK_CELL_GAP  2
 #define LIBER_TONGUE_HEIGHT  3
 #define LIBER_TONGUE_RUNNING 8
+#define LIBER_TRAY_BUTTON    36
 
 #define LIBER_TASKBAR_STYLE_CAPSULE 0
 #define LIBER_TASKBAR_STYLE_ROUNDED 1
@@ -56,9 +57,10 @@ typedef struct _LIBER_DOCK_LAYOUT
 } LIBER_DOCK_LAYOUT;
 
 VOID LiberDock_Metrics(UINT style, UINT placement, BOOL touched, LIBER_DOCK_METRICS *pMetrics);
+VOID LiberDock_Fit(LIBER_DOCK_METRICS *pMetrics, UINT cells, int trayWidthDip, int monitorWidthDip);
 
 BOOL LiberDock_IsTaskWindow(HWND hwnd);
-VOID LiberDock_Layout(const RECT *prcMonitor, UINT dpi, UINT cells, int trayWidthDip, const LIBER_DOCK_METRICS *pMetrics,
+VOID LiberDock_Layout(const RECT *prcMonitor, UINT dpi, UINT cells, int trayWidthDip, LIBER_DOCK_METRICS *pMetrics,
                       LIBER_DOCK_LAYOUT *pLayout);
 BOOL LiberDock_SameApp(LPCWSTR pszTarget, LPCWSTR pszImage);
 UINT LiberDock_MergeOrder(LPCWSTR const *pFirst, UINT cFirst, LPCWSTR const *pThen, UINT cThen, LPCWSTR *pOut, UINT cMax);

@@ -474,6 +474,68 @@ static void TestPlacementMirror()
        "tray sits at the far corner or inside the dock between Start and the apps: %u failures\n", failures);
 }
 
+static RECT CellSpan(UINT dpi, const LIBER_DOCK_METRICS &metrics, const LIBER_DOCK_LAYOUT &layout, UINT cells)
+{
+    RECT cell, all = { 0, 0, 0, 0 };
+
+    for (UINT i = 0; i < cells; i++)
+    {
+        LiberDock_CellRect(&layout.Dock, dpi, &metrics, layout.CellsLeft, layout.TrayBlock, cells, i, &cell);
+        UnionRect(&all, &all, &cell);
+    }
+    return all;
+}
+
+static void TestFit()
+{
+    static const struct
+    {
+        UINT Style;
+        UINT Placement;
+        UINT Cells;
+        UINT Dpi;
+        int Cell;
+    } Crowded[] = {
+        { LIBER_TASKBAR_STYLE_CAPSULE, LIBER_PLACEMENT_TRAY_START, 25, 96, 42 },
+        { LIBER_TASKBAR_STYLE_CAPSULE, LIBER_PLACEMENT_TRAY_START | LIBER_PLACEMENT_RTL, 25, 96, 42 },
+        { LIBER_TASKBAR_STYLE_CAPSULE, LIBER_PLACEMENT_CORNER | LIBER_PLACEMENT_TRAY_START, 25, 96, 41 },
+        { LIBER_TASKBAR_STYLE_CLASSIC, LIBER_PLACEMENT_TRAY_START, 28, 96, 37 },
+        { LIBER_TASKBAR_STYLE_CAPSULE, LIBER_PLACEMENT_TRAY_START, 24, 144, 40 },
+    };
+    RECT monitor;
+
+    for (UINT i = 0; i < _countof(Crowded); i++)
+    {
+        LIBER_DOCK_METRICS metrics, full;
+        LIBER_DOCK_LAYOUT layout;
+        RECT cells;
+
+        SetRect(&monitor, 0, 0, Crowded[i].Dpi == 96 ? 1366 : 1920, Crowded[i].Dpi == 96 ? 768 : 1080);
+        LiberDock_Metrics(Crowded[i].Style, Crowded[i].Placement, FALSE, &full);
+        metrics = full;
+        LiberDock_Layout(&monitor, Crowded[i].Dpi, Crowded[i].Cells, 236, &metrics, &layout);
+        ok(metrics.Cell == Crowded[i].Cell && metrics.Icon == full.Icon - (full.Cell - Crowded[i].Cell),
+           "style %u placement %u at %u DPI: %u cells shrink to %d with a %d icon: %d %d\n", Crowded[i].Style,
+           Crowded[i].Placement, Crowded[i].Dpi, Crowded[i].Cells, Crowded[i].Cell,
+           full.Icon - (full.Cell - Crowded[i].Cell), metrics.Cell, metrics.Icon);
+        cells = CellSpan(Crowded[i].Dpi, metrics, layout, Crowded[i].Cells);
+        ok(cells.left >= monitor.left && cells.right <= monitor.right,
+           "style %u placement %u at %u DPI: every cell stays on the monitor: %ld-%ld of %ld\n", Crowded[i].Style,
+           Crowded[i].Placement, Crowded[i].Dpi, cells.left, cells.right, monitor.right);
+        ok(layout.Dock.left >= monitor.left && layout.Dock.right <= monitor.right,
+           "style %u placement %u at %u DPI: the dock stays on the monitor: %ld-%ld\n", Crowded[i].Style,
+           Crowded[i].Placement, Crowded[i].Dpi, layout.Dock.left, layout.Dock.right);
+    }
+
+    LIBER_DOCK_METRICS metrics;
+    LIBER_DOCK_LAYOUT layout;
+    SetRect(&monitor, 0, 0, 1366, 768);
+    LiberDock_Metrics(LIBER_TASKBAR_STYLE_CAPSULE, LIBER_PLACEMENT_TRAY_START, FALSE, &metrics);
+    LiberDock_Layout(&monitor, 96, 10, 236, &metrics, &layout);
+    ok(metrics.Cell == LIBER_DOCK_CELL && metrics.Icon == LIBER_DOCK_ICON && metrics.PadY == LIBER_DOCK_PAD_Y,
+       "a dock that fits keeps its cell: %d %d %d\n", metrics.Cell, metrics.Icon, metrics.PadY);
+}
+
 static void TestPlacementFlyouts()
 {
     static const struct
@@ -1327,6 +1389,7 @@ START_TEST(Dock)
     TestFlyoutOrigin();
     TestPlacement();
     TestPlacementMirror();
+    TestFit();
     TestPlacementFlyouts();
     TestRecentHelpers();
     TestCalendarGrid();

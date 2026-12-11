@@ -264,20 +264,44 @@ int LiberDock_SystemPillWidth(BOOL bBattery)
     return 2 * LIBER_TRAY_BUTTON_PAD + icons * 20 + (icons - 1) * LIBER_TRAY_ICON_GAP;
 }
 
-VOID LiberDock_Layout(const RECT *prcMonitor, UINT dpi, UINT cells, int trayWidthDip, const LIBER_DOCK_METRICS *pMetrics,
+VOID LiberDock_Fit(LIBER_DOCK_METRICS *pMetrics, UINT cells, int trayWidthDip, int monitorWidthDip)
+{
+    LIBER_DOCK_METRICS base;
+    int trayBlock, fixed, cell;
+
+    ATLASSERT(pMetrics && cells > 0 && trayWidthDip >= 0);
+    LiberDock_Metrics(pMetrics->Style, pMetrics->Placement, pMetrics->Touched, &base);
+    if (pMetrics->Placement & LIBER_PLACEMENT_CORNER)
+        monitorWidthDip -= LIBER_TRAY_INSET;
+    trayBlock = LiberDock_TrayBlock(&base, cells, trayWidthDip);
+    fixed = 2 * base.PadX + trayBlock + ((int)cells - 1) * LIBER_DOCK_CELL_GAP;
+    cell = base.Cell;
+    if (fixed + (int)cells * cell > monitorWidthDip)
+        cell = max(LIBER_TRAY_BUTTON, min(cell, (monitorWidthDip - fixed) / (int)cells));
+    *pMetrics = base;
+    pMetrics->Cell = cell;
+    pMetrics->Icon = min(base.Icon, cell - (base.Cell - base.Icon));
+    pMetrics->PadY = (base.Height - cell) / 2;
+}
+
+VOID LiberDock_Layout(const RECT *prcMonitor, UINT dpi, UINT cells, int trayWidthDip, LIBER_DOCK_METRICS *pMetrics,
                       LIBER_DOCK_LAYOUT *pLayout)
 {
     ATLASSERT(prcMonitor && pMetrics && pLayout && dpi != 0 && cells > 0);
-    int trayBlock = LiberDock_TrayBlock(pMetrics, cells, trayWidthDip);
-    int groupWidth = LiberDock_Width(pMetrics, cells) + trayBlock;
-    int dockHeight = ScaleToDpi(pMetrics->Height, dpi);
-    int trayWidth = ScaleToDpi(trayWidthDip, dpi);
-    int trayHeight = ScaleToDpi(LIBER_TRAY_HEIGHT, dpi);
-    int inset = ScaleToDpi(LIBER_TRAY_INSET, dpi);
     LONG monitorWidth = prcMonitor->right - prcMonitor->left;
     int monitorWidthDip = MulDiv((int)monitorWidth, 96, (int)dpi);
     BOOL corner = (pMetrics->Placement & LIBER_PLACEMENT_CORNER) != 0;
     BOOL rtl = (pMetrics->Placement & LIBER_PLACEMENT_RTL) != 0;
+    int trayBlock, groupWidth, dockWidth, trayHeight, inset;
+
+    LiberDock_Fit(pMetrics, cells, trayWidthDip, monitorWidthDip);
+    trayBlock = LiberDock_TrayBlock(pMetrics, cells, trayWidthDip);
+    groupWidth = LiberDock_Width(pMetrics, cells) + trayBlock;
+    dockWidth = ScaleToDpi(groupWidth, dpi);
+    int dockHeight = ScaleToDpi(pMetrics->Height, dpi);
+    int trayWidth = ScaleToDpi(trayWidthDip, dpi);
+    trayHeight = ScaleToDpi(LIBER_TRAY_HEIGHT, dpi);
+    inset = ScaleToDpi(LIBER_TRAY_INSET, dpi);
 
     pLayout->Dock.bottom = prcMonitor->bottom - ScaleToDpi(pMetrics->Gap, dpi);
     pLayout->Dock.top = pLayout->Dock.bottom - dockHeight;
@@ -291,7 +315,6 @@ VOID LiberDock_Layout(const RECT *prcMonitor, UINT dpi, UINT cells, int trayWidt
     }
     else
     {
-        int dockWidth = ScaleToDpi(groupWidth, dpi);
         pLayout->Dock.left = !corner ? prcMonitor->left + (monitorWidth - dockWidth) / 2
                            : rtl     ? prcMonitor->right - inset - dockWidth
                                      : prcMonitor->left + inset;

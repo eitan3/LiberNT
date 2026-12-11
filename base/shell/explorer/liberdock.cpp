@@ -17,7 +17,6 @@ using namespace LiberUI;
 
 #define LIBER_CLOCK_WIDTH    84
 #define LIBER_CHEVRON_WIDTH  32
-#define LIBER_TRAY_BUTTON    36
 #define LIBER_TRAY_PAD_X     8
 #define LIBER_TRAY_GAP       2
 #define LIBER_TRAY_SHADOW    0x59000000
@@ -72,7 +71,6 @@ public:
     {
         m_DownPt.x = m_DownPt.y = 0;
         ATLASSERT(metrics);
-        SetSize(metrics->Cell, metrics->Cell);
         SetHitTestable(TRUE);
         SetFocusable(TRUE);
     }
@@ -80,6 +78,13 @@ public:
     ~CDockCell()
     {
         AnimationClock::Instance().Remove(this);
+    }
+
+    SIZE MeasureOverride(SIZE available)
+    {
+        UNREFERENCED_PARAMETER(available);
+        SIZE size = { m_Metrics->Cell, m_Metrics->Cell };
+        return size;
     }
 
     void Hop()
@@ -782,6 +787,8 @@ BOOL CLiberDock::UpdateMetrics(const RECT *prcMonitor)
 
     LiberDock_Metrics(style, LiberExperience_Placement(),
                       style != LIBER_TASKBAR_STYLE_CLASSIC && WindowTouches(prcMonitor), &metrics);
+    LiberDock_Fit(&metrics, m_Count + LIBER_DOCK_FIXED_CELLS, m_TrayWidth,
+                  MulDiv(prcMonitor->right - prcMonitor->left, 96, (int)m_Dpi));
     if (!memcmp(&metrics, &m_Metrics, sizeof(metrics)))
         return FALSE;
     m_Metrics = metrics;
