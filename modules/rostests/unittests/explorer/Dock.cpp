@@ -9,6 +9,7 @@
 
 #include <windows.h>
 #include <math.h>
+#include <shlwapi.h>
 #include <liberui.h>
 
 #include "experience.h"
@@ -20,6 +21,57 @@ static void CheckRect(const RECT &rc, LONG l, LONG t, LONG r, LONG b, const char
 {
     ok(rc.left == l && rc.top == t && rc.right == r && rc.bottom == b,
        "%s is (%ld,%ld,%ld,%ld), expected (%ld,%ld,%ld,%ld)\n", what, rc.left, rc.top, rc.right, rc.bottom, l, t, r, b);
+}
+
+/* A value as it is stored, for a test that changes it and puts it back unchanged */
+typedef struct _SAVED_VALUE
+{
+    BOOL Present;
+    DWORD Type;
+    DWORD Size;
+    BYTE *Data;
+} SAVED_VALUE;
+
+/* Opens a key of the product for a test, creating it only when it is missing */
+static BOOL OpenTestKey(LPCWSTR path, HKEY *key, BOOL *created)
+{
+    *created = FALSE;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, key) == ERROR_SUCCESS)
+        return TRUE;
+    *created = TRUE;
+    return RegCreateKeyExW(HKEY_CURRENT_USER, path, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, key, NULL) ==
+           ERROR_SUCCESS;
+}
+
+static void CloseTestKey(LPCWSTR path, HKEY key, BOOL created)
+{
+    RegCloseKey(key);
+    if (created)
+        SHDeleteKeyW(HKEY_CURRENT_USER, path);
+}
+
+static BOOL SaveValue(HKEY key, LPCWSTR name, SAVED_VALUE *saved)
+{
+    DWORD size = 0;
+
+    ZeroMemory(saved, sizeof(*saved));
+    if (RegQueryValueExW(key, name, NULL, &saved->Type, NULL, &size) != ERROR_SUCCESS)
+        return TRUE;
+    saved->Present = TRUE;
+    saved->Data = (BYTE *)LocalAlloc(LPTR, size ? size : 1);
+    if (!saved->Data)
+        return FALSE;
+    saved->Size = size;
+    return RegQueryValueExW(key, name, NULL, NULL, saved->Data, &size) == ERROR_SUCCESS;
+}
+
+static void RestoreValue(HKEY key, LPCWSTR name, const SAVED_VALUE *saved)
+{
+    if (saved->Present)
+        RegSetValueExW(key, name, 0, saved->Type, saved->Data, saved->Size);
+    else
+        RegDeleteValueW(key, name);
+    LocalFree(saved->Data);
 }
 
 static LIBER_DOCK_METRICS g_Capsule;
@@ -171,16 +223,21 @@ static void TestTaskWindows()
 static void TestExperience()
 {
     HKEY key;
-    DWORD saved = 0, size = sizeof(saved), type = 0, value;
-    BOOL had;
+    BOOL created;
+    SAVED_VALUE saved;
+    DWORD value;
 
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &key,
-                        NULL) != ERROR_SUCCESS)
+    if (!OpenTestKey(LIBER_DESIGN_KEY, &key, &created))
     {
         skip("cannot open the design key\n");
         return;
     }
-    had = RegQueryValueExW(key, LIBER_EXPERIENCE_VALUE, NULL, &type, (BYTE *)&saved, &size) == ERROR_SUCCESS;
+    if (!SaveValue(key, LIBER_EXPERIENCE_VALUE, &saved))
+    {
+        CloseTestKey(LIBER_DESIGN_KEY, key, created);
+        skip("cannot save the experience value\n");
+        return;
+    }
 
     RegDeleteValueW(key, LIBER_EXPERIENCE_VALUE);
     ok(LiberExperience_Get() == LIBER_EXPERIENCE_CLASSIC && !LiberExperience_IsLiber(), "Classic by default\n");
@@ -193,10 +250,8 @@ static void TestExperience()
     RegSetValueExW(key, LIBER_EXPERIENCE_VALUE, 0, REG_SZ, (BYTE *)L"1", 4);
     ok(LiberExperience_Get() == LIBER_EXPERIENCE_CLASSIC, "a string value means Classic\n");
 
-    RegDeleteValueW(key, LIBER_EXPERIENCE_VALUE);
-    if (had)
-        RegSetValueExW(key, LIBER_EXPERIENCE_VALUE, 0, type, (BYTE *)&saved, size);
-    RegCloseKey(key);
+    RestoreValue(key, LIBER_EXPERIENCE_VALUE, &saved);
+    CloseTestKey(LIBER_DESIGN_KEY, key, created);
 }
 
 static void TestFlyoutOrigin()
@@ -747,16 +802,25 @@ static void TestMenuOrigin()
 
 static void TestStartPins()
 {
-    static WCHAR saved[64 * MAX_PATH + 1], pins[64 * MAX_PATH + 1];
+    static const LPCWSTR StartKey = L"Software\\LiberNT\\Shell\\Start";
+    static WCHAR pins[64 * MAX_PATH + 1];
     UINT count = 0;
-    BOOL had = LiberStart_LoadPins(saved, _countof(saved), &count);
     HKEY key;
+    BOOL created;
+    SAVED_VALUE saved;
 
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Shell\\Start", 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS)
+    if (!OpenTestKey(StartKey, &key, &created))
     {
-        RegDeleteValueW(key, L"Pins");
-        RegCloseKey(key);
+        skip("cannot open the Start key\n");
+        return;
     }
+    if (!SaveValue(key, L"Pins", &saved))
+    {
+        CloseTestKey(StartKey, key, created);
+        skip("cannot save the pin list\n");
+        return;
+    }
+    RegDeleteValueW(key, L"Pins");
     ok(!LiberStart_LoadPins(pins, _countof(pins), &count) && count == 0 && pins[0] == 0, "no pins by default\n");
     ok(LiberStart_SetPinned(pins, L"C:\\Apps\\One.lnk", TRUE), "pin one\n");
     ok(LiberStart_LoadPins(pins, _countof(pins), &count) && count == 1 && !wcscmp(pins, L"C:\\Apps\\One.lnk"),
@@ -779,40 +843,19 @@ static void TestStartPins()
            LiberStart_SetPinned(pins, L"C:\\Apps\\Long-two.lnk", TRUE) &&
            LiberStart_LoadPins(pins, _countof(pins), &count) && count == 2,
        "two long pins loaded into the buffer\n");
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Shell\\Start", 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS)
-    {
-        static const WCHAR Unterminated[] = L"C:\\A.lnk";
-        ok(RegSetValueExW(key, L"Pins", 0, REG_MULTI_SZ, (const BYTE *)Unterminated,
-                          (DWORD)(lstrlenW(Unterminated) * sizeof(WCHAR))) == ERROR_SUCCESS,
-           "store a list without its terminators\n");
-        RegCloseKey(key);
-        ok(LiberStart_LoadPins(pins, _countof(pins), &count) && count == 1 && !wcscmp(pins, Unterminated),
-           "an unterminated list is read as one pin, not with stale pins after it: %u\n", count);
-    }
-    else
-    {
-        skip("cannot write the Start key\n");
-    }
+    static const WCHAR Unterminated[] = L"C:\\A.lnk";
+    ok(RegSetValueExW(key, L"Pins", 0, REG_MULTI_SZ, reinterpret_cast<const BYTE *>(Unterminated),
+                      (DWORD)(lstrlenW(Unterminated) * sizeof(WCHAR))) == ERROR_SUCCESS,
+       "store a list without its terminators\n");
+    ok(LiberStart_LoadPins(pins, _countof(pins), &count) && count == 1 && !wcscmp(pins, Unterminated),
+       "an unterminated list is read as one pin, not with stale pins after it: %u\n", count);
     WCHAR small2[8];
     ok(!LiberStart_LoadPins(small2, _countof(small2), &count) || small2[_countof(small2) - 1] == 0 ||
            small2[_countof(small2) - 2] == 0,
        "a short buffer never ends without a terminator\n");
 
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Shell\\Start", 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS)
-    {
-        if (had)
-        {
-            DWORD chars = 0;
-            for (LPCWSTR p = saved; *p; p += lstrlenW(p) + 1)
-                chars = (DWORD)(p - saved) + lstrlenW(p) + 1;
-            RegSetValueExW(key, L"Pins", 0, REG_MULTI_SZ, (const BYTE *)saved, (chars + 1) * sizeof(WCHAR));
-        }
-        else
-        {
-            RegDeleteValueW(key, L"Pins");
-        }
-        RegCloseKey(key);
-    }
+    RestoreValue(key, L"Pins", &saved);
+    CloseTestKey(StartKey, key, created);
 }
 
 static void TestStartGrid()
@@ -902,22 +945,29 @@ static void TestStartGrid()
 static void TestStartDesignValues()
 {
     static const LPCWSTR Names[] = { L"StartColumns", L"StartRows", L"StartStyle" };
-    DWORD saved[_countof(Names)], value;
-    BOOL had[_countof(Names)];
+    SAVED_VALUE saved[_countof(Names)];
+    DWORD value;
     UINT columns = 0, rows = 0;
     HKEY key;
+    BOOL created;
 
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &key,
-                        NULL) != ERROR_SUCCESS)
+    if (!OpenTestKey(LIBER_DESIGN_KEY, &key, &created))
     {
         skip("cannot open the design key\n");
         return;
     }
     for (UINT i = 0; i < _countof(Names); i++)
     {
-        DWORD size = sizeof(saved[i]);
-        had[i] = RegQueryValueExW(key, Names[i], NULL, NULL, (BYTE *)&saved[i], &size) == ERROR_SUCCESS;
-        RegDeleteValueW(key, Names[i]);
+        if (SaveValue(key, Names[i], &saved[i]))
+            RegDeleteValueW(key, Names[i]);
+        else
+        {
+            while (i--)
+                RestoreValue(key, Names[i], &saved[i]);
+            CloseTestKey(LIBER_DESIGN_KEY, key, created);
+            skip("cannot save the Start values\n");
+            return;
+        }
     }
 
     LiberExperience_StartGrid(&columns, &rows);
@@ -942,12 +992,8 @@ static void TestStartDesignValues()
     ok(LiberExperience_StartStyle() == LIBER_START_STYLE_CLASSIC, "an unknown style means the classic Start menu\n");
 
     for (UINT i = 0; i < _countof(Names); i++)
-    {
-        RegDeleteValueW(key, Names[i]);
-        if (had[i])
-            RegSetValueExW(key, Names[i], 0, REG_DWORD, (BYTE *)&saved[i], sizeof(saved[i]));
-    }
-    RegCloseKey(key);
+        RestoreValue(key, Names[i], &saved[i]);
+    CloseTestKey(LIBER_DESIGN_KEY, key, created);
 }
 
 static void TestRecentHelpers()
@@ -1001,19 +1047,29 @@ static void TestRecentHelpers()
 static void TestDesignValues()
 {
     HKEY key;
-    DWORD savedTint = 0, tintSize = sizeof(savedTint), value;
-    WCHAR savedFont[LF_FACESIZE], font[LF_FACESIZE];
-    DWORD fontSize = sizeof(savedFont);
-    BOOL hadTint, hadFont;
+    SAVED_VALUE savedTint, savedFont;
+    DWORD value;
+    WCHAR font[LF_FACESIZE];
+    BOOL created;
 
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, LIBER_DESIGN_KEY, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &key,
-                        NULL) != ERROR_SUCCESS)
+    if (!OpenTestKey(LIBER_DESIGN_KEY, &key, &created))
     {
         skip("cannot open the design key\n");
         return;
     }
-    hadTint = RegQueryValueExW(key, L"SurfaceTint", NULL, NULL, (BYTE *)&savedTint, &tintSize) == ERROR_SUCCESS;
-    hadFont = RegQueryValueExW(key, L"UiFont", NULL, NULL, (BYTE *)savedFont, &fontSize) == ERROR_SUCCESS;
+    if (!SaveValue(key, L"SurfaceTint", &savedTint))
+    {
+        CloseTestKey(LIBER_DESIGN_KEY, key, created);
+        skip("cannot save the tint\n");
+        return;
+    }
+    if (!SaveValue(key, L"UiFont", &savedFont))
+    {
+        RestoreValue(key, L"SurfaceTint", &savedTint);
+        CloseTestKey(LIBER_DESIGN_KEY, key, created);
+        skip("cannot save the desktop font\n");
+        return;
+    }
 
     RegDeleteValueW(key, L"SurfaceTint");
     ok(LiberExperience_SurfaceTint() == 2, "Vivid tint by default\n");
@@ -1031,13 +1087,9 @@ static void TestDesignValues()
     ok(!LiberExperience_UiFont(font, 3) && font[0] == 0, "a short buffer is refused\n");
     ok(!LiberExperience_UiFont(NULL, 10), "NULL buffer\n");
 
-    RegDeleteValueW(key, L"SurfaceTint");
-    RegDeleteValueW(key, L"UiFont");
-    if (hadTint)
-        RegSetValueExW(key, L"SurfaceTint", 0, REG_DWORD, (BYTE *)&savedTint, tintSize);
-    if (hadFont)
-        RegSetValueExW(key, L"UiFont", 0, REG_SZ, (BYTE *)savedFont, fontSize);
-    RegCloseKey(key);
+    RestoreValue(key, L"SurfaceTint", &savedTint);
+    RestoreValue(key, L"UiFont", &savedFont);
+    CloseTestKey(LIBER_DESIGN_KEY, key, created);
 }
 
 static void TestStartSearch()
@@ -1334,13 +1386,18 @@ static void TestAccentChoice(void)
     ok(accent.H == azure.H, "an unknown choice is treated as following a missing wallpaper\n");
 
     HKEY key;
-    DWORD saved = 0, size = sizeof(saved);
-    BOOL had = RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Shell\\Design", L"Accent", RRF_RT_REG_DWORD, NULL,
-                            &saved, &size) == ERROR_SUCCESS;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Shell\\Design", 0, NULL, 0, KEY_SET_VALUE, NULL, &key,
-                        NULL) != ERROR_SUCCESS)
+    SAVED_VALUE saved;
+    BOOL created;
+
+    if (!OpenTestKey(LIBER_DESIGN_KEY, &key, &created))
     {
-        skip("cannot write the Design key\n");
+        skip("cannot open the design key\n");
+        return;
+    }
+    if (!SaveValue(key, L"Accent", &saved))
+    {
+        CloseTestKey(LIBER_DESIGN_KEY, key, created);
+        skip("cannot save the accent\n");
         return;
     }
     RegDeleteValueW(key, L"Accent");
@@ -1348,11 +1405,8 @@ static void TestAccentChoice(void)
     DWORD value = LIBER_ACCENT_GREEN;
     RegSetValueExW(key, L"Accent", 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
     ok(LiberExperience_Accent() == LIBER_ACCENT_GREEN, "a stored preset is read back\n");
-    if (had)
-        RegSetValueExW(key, L"Accent", 0, REG_DWORD, (const BYTE *)&saved, sizeof(saved));
-    else
-        RegDeleteValueW(key, L"Accent");
-    RegCloseKey(key);
+    RestoreValue(key, L"Accent", &saved);
+    CloseTestKey(LIBER_DESIGN_KEY, key, created);
 }
 
 static void TestPreviewHelpers()
