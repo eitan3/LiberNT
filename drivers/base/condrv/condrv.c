@@ -481,7 +481,9 @@ struct _CD_SERVER
     PUCHAR Scratch;
     HANDLE DeliveredProcessId;
     BOOLEAN Windows;
+    BOOLEAN Legacy;
     BOOLEAN ConsoleRef;
+    BOOLEAN Disconnected;
     LONG PumpQueued;
     ULONGLONG NextId;
     PKEVENT InputAvailable;
@@ -1592,6 +1594,27 @@ CdWinTakeReadIo(
 }
 
 static
+VOID
+CdWinFailReadIo(
+    _In_ PCD_SERVER Server,
+    _Inout_ PCD_DEFERRED Deferred)
+{
+    ASSERT(Server->Windows);
+    ASSERT(Server->Disconnected);
+    ASSERT(IsListEmpty(&Server->Queue));
+    for (;;)
+    {
+        PIRP Irp = CdWinTakeReadIo(Server);
+
+        if (!Irp)
+            break;
+        Irp->IoStatus.Status = STATUS_PIPE_DISCONNECTED;
+        Irp->IoStatus.Information = 0;
+        InsertTailList(&Deferred->Irps, &Irp->Tail.Overlay.ListEntry);
+    }
+}
+
+static
 BOOLEAN
 CdIsBlockingRead(
     _In_ ULONG Code)
@@ -1824,8 +1847,21 @@ CdDereferenceConsole(
     _In_ PCD_CONSOLE Console,
     _Inout_ PCD_DEFERRED Deferred)
 {
+    PCD_SERVER Server = Console->Server;
+
+    ASSERT(Console->RefCount > 0);
     if (--Console->RefCount == 0)
+    {
         CdDestroyConsole(Console, Deferred);
+    }
+    else if (Console->RefCount == 1 && Server && Server->ConsoleRef && !Server->Disconnected)
+    {
+        ASSERT(Server->Windows);
+        ASSERT(Server->Console == Console);
+        Server->Disconnected = TRUE;
+        if (IsListEmpty(&Server->Queue))
+            CdWinFailReadIo(Server, Deferred);
+    }
 }
 
 static
@@ -2455,6 +2491,7 @@ CdServerGetNext(
     CD_DEFERRED Deferred;
     KIRQL OldIrql;
 
+    ASSERT(Server->Legacy && !Server->Windows);
     *Information = 0;
     if (InLength < sizeof(Params) || OutLength < sizeof(Reply))
         return STATUS_INVALID_PARAMETER;
@@ -2594,7 +2631,7 @@ CdServerGetNext(
     }
 
     CdUpdateServerEvent(Server);
-    while (Releases && Console->RefCount > 1)
+    while (Releases && Console->RefCount > 2)
     {
         Console->RefCount--;
         Releases--;
@@ -2713,7 +2750,7 @@ CdCallServer(
 
     OldIrql = ExAcquireSpinLockShared(&CdLock);
     KeAcquireSpinLockAtDpcLevel(&Console->Lock);
-    if (!Console->Server || !Console->Server->Windows)
+    if (!Console->Server || Console->Server->Legacy || (!Console->Server->Windows && Code != CD_IO_CONNECT))
     {
         Status = STATUS_INVALID_HANDLE;
     }
@@ -3058,19 +3095,22 @@ static
 NTSTATUS
 CdWinCompleteIo(
     _In_ PCD_SERVER Server,
-    _In_ PIRP Irp,
-    _In_ PIO_STACK_LOCATION Stack)
+    _In_opt_ PVOID InputBuffer,
+    _In_ ULONG InputLength,
+    _In_ KPROCESSOR_MODE Mode)
 {
     CD_IO_COMPLETE Complete;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    if (Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(Complete))
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Server->Windows);
+    if (InputLength < sizeof(Complete) || !InputBuffer)
         return STATUS_INVALID_PARAMETER;
     _SEH2_TRY
     {
-        if (Irp->RequestorMode != KernelMode)
-            ProbeForRead(Stack->Parameters.DeviceIoControl.Type3InputBuffer, sizeof(Complete), sizeof(UCHAR));
-        RtlCopyMemory(&Complete, Stack->Parameters.DeviceIoControl.Type3InputBuffer, sizeof(Complete));
+        if (Mode != KernelMode)
+            ProbeForRead(InputBuffer, sizeof(Complete), sizeof(UCHAR));
+        RtlCopyMemory(&Complete, InputBuffer, sizeof(Complete));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -3079,7 +3119,7 @@ CdWinCompleteIo(
     _SEH2_END;
     if (!NT_SUCCESS(Status))
         return Status;
-    return CdWinComplete(Server, &Complete, Irp->RequestorMode);
+    return CdWinComplete(Server, &Complete, Mode);
 }
 
 static
@@ -3151,6 +3191,10 @@ CdWinReadIo(
     {
         Status = CdWinDeliver(Server, Buffer, OutLength, &Irp->IoStatus.Information);
     }
+    else if (Server->Disconnected)
+    {
+        Status = STATUS_PIPE_DISCONNECTED;
+    }
     else
     {
         Irp->Tail.Overlay.DriverContext[0] = Server;
@@ -3211,6 +3255,8 @@ CdWinPump(
                                                 &Irp->IoStatus.Information);
             InsertTailList(&Deferred.Irps, &Irp->Tail.Overlay.ListEntry);
         }
+        if (Server->Disconnected && IsListEmpty(&Server->Queue))
+            CdWinFailReadIo(Server, &Deferred);
         KeReleaseSpinLockFromDpcLevel(&Console->Lock);
     }
     ExReleaseSpinLockShared(&CdLock, OldIrql);
@@ -3248,9 +3294,11 @@ static
 NTSTATUS
 CdWinTransfer(
     _In_ PCD_SERVER Server,
-    _In_ PIRP Irp,
-    _In_ PIO_STACK_LOCATION Stack,
-    _In_ BOOLEAN ToClient)
+    _In_opt_ PVOID InputBuffer,
+    _In_ ULONG InputLength,
+    _In_ KPROCESSOR_MODE Mode,
+    _In_ BOOLEAN ToClient,
+    _Out_ PULONG_PTR Information)
 {
     CD_IO_OPERATION Operation;
     PUCHAR Temp = NULL;
@@ -3260,13 +3308,16 @@ CdWinTransfer(
     NTSTATUS Status = STATUS_SUCCESS;
     KIRQL OldIrql;
 
-    if (Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(Operation))
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Server->Windows);
+    *Information = 0;
+    if (InputLength < sizeof(Operation) || !InputBuffer)
         return STATUS_INVALID_PARAMETER;
     _SEH2_TRY
     {
-        if (Irp->RequestorMode != KernelMode)
-            ProbeForRead(Stack->Parameters.DeviceIoControl.Type3InputBuffer, sizeof(Operation), sizeof(UCHAR));
-        RtlCopyMemory(&Operation, Stack->Parameters.DeviceIoControl.Type3InputBuffer, sizeof(Operation));
+        if (Mode != KernelMode)
+            ProbeForRead(InputBuffer, sizeof(Operation), sizeof(UCHAR));
+        RtlCopyMemory(&Operation, InputBuffer, sizeof(Operation));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -3286,7 +3337,7 @@ CdWinTransfer(
         {
             _SEH2_TRY
             {
-                if (Irp->RequestorMode != KernelMode)
+                if (Mode != KernelMode)
                     ProbeForRead(Operation.Buffer.Data, Operation.Buffer.Size, sizeof(UCHAR));
                 RtlCopyMemory(Temp, Operation.Buffer.Data, Operation.Buffer.Size);
             }
@@ -3358,7 +3409,7 @@ CdWinTransfer(
     {
         _SEH2_TRY
         {
-            if (Irp->RequestorMode != KernelMode)
+            if (Mode != KernelMode)
                 ProbeForWrite(Operation.Buffer.Data, Copied, sizeof(UCHAR));
             RtlCopyMemory(Operation.Buffer.Data, Temp, Copied);
         }
@@ -3371,7 +3422,98 @@ CdWinTransfer(
     if (Temp)
         ExFreePoolWithTag(Temp, CD_TAG);
     if (NT_SUCCESS(Status))
-        Irp->IoStatus.Information = Copied;
+        *Information = Copied;
+    return Status;
+}
+
+static
+BOOLEAN
+CdQueueHasLegacy(
+    _In_ PCD_SERVER Server)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = Server->Queue.Flink; Entry != &Server->Queue; Entry = Entry->Flink)
+    {
+        if (CONTAINING_RECORD(Entry, CD_REQUEST, Entry)->Code != CD_IO_CONNECT)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+NTSTATUS
+CdWinStartServer(
+    _In_ PCD_SERVER Server,
+    _In_ PIO_STACK_LOCATION Stack,
+    _In_opt_ PKEVENT Event)
+{
+    PIO_WORKITEM WorkItem = NULL;
+    CD_DEFERRED Deferred;
+    BOOLEAN Created;
+    NTSTATUS Status = STATUS_SUCCESS;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Server->WorkItem)
+    {
+        WorkItem = IoAllocateWorkItem(Stack->DeviceObject);
+        if (!WorkItem)
+        {
+            if (Event)
+                ObDereferenceObject(Event);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+
+    CdInitDeferred(&Deferred);
+    OldIrql = ExAcquireSpinLockExclusive(&CdLock);
+    Created = !Server->Console;
+    ASSERT(!Created || !Server->ConsoleRef);
+    if (Server->Legacy || (!Server->Windows && CdQueueHasLegacy(Server)))
+    {
+        Status = STATUS_INVALID_DEVICE_STATE;
+    }
+    else if (!Server->Console && !CdCreateConsole(Server))
+    {
+        Status = STATUS_NO_MEMORY;
+    }
+    else
+    {
+        if (!Server->WorkItem)
+        {
+            Server->WorkItem = WorkItem;
+            WorkItem = NULL;
+        }
+        if (!Server->ConsoleRef)
+        {
+            if (!Created)
+                Server->Console->RefCount++;
+            Server->ConsoleRef = TRUE;
+        }
+
+        ASSERT(!Server->FileObject || Server->FileObject == Stack->FileObject);
+        if (!Server->Windows)
+            InterlockedAnd((PLONG)&Stack->FileObject->Flags, ~(LONG)FO_SKIP_SET_EVENT);
+        Server->Windows = TRUE;
+        Server->Process = PsGetCurrentProcess();
+        if (Event)
+        {
+            PKEVENT Old = Server->InputAvailable;
+
+            /* TODO: reflect the input available event in the waits of the console input handles */
+            Server->InputAvailable = Event;
+            Event = Old;
+        }
+        CdUpdateServerEvent(Server);
+    }
+    ASSERT(!NT_SUCCESS(Status) || (Server->Windows && !Server->Legacy && Server->Console && Server->ConsoleRef));
+    ExReleaseSpinLockExclusive(&CdLock, OldIrql);
+    CdRunDeferred(&Deferred);
+    if (Event)
+        ObDereferenceObject(Event);
+    if (WorkItem)
+        IoFreeWorkItem(WorkItem);
     return Status;
 }
 
@@ -3383,12 +3525,8 @@ CdWinSetInformation(
     _In_ PIO_STACK_LOCATION Stack)
 {
     CD_IO_SERVER_INFORMATION Information;
-    PIO_WORKITEM WorkItem = NULL;
-    CD_DEFERRED Deferred;
-    BOOLEAN Created;
     PKEVENT Event;
     NTSTATUS Status = STATUS_SUCCESS;
-    KIRQL OldIrql;
 
     if (Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(Information))
         return STATUS_INVALID_PARAMETER;
@@ -3410,58 +3548,55 @@ CdWinSetInformation(
                                        Irp->RequestorMode, (PVOID*)&Event, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (!Server->WorkItem)
-    {
-        WorkItem = IoAllocateWorkItem(Stack->DeviceObject);
-        if (!WorkItem)
-        {
-            ObDereferenceObject(Event);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-    }
+    return CdWinStartServer(Server, Stack, Event);
+}
 
-    CdInitDeferred(&Deferred);
+static
+BOOLEAN
+CdIsWinServerCode(
+    _In_ ULONG Code)
+{
+    switch (Code)
+    {
+        case IOCTL_CONDRV_SERVER_SET_INFORMATION:
+        case IOCTL_CONDRV_SERVER_READ_IO:
+        case IOCTL_CONDRV_SERVER_COMPLETE_IO:
+        case IOCTL_CONDRV_SERVER_READ_INPUT:
+        case IOCTL_CONDRV_SERVER_WRITE_OUTPUT:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+static
+VOID
+CdStartLegacyServer(
+    _In_ PCD_SERVER Server)
+{
+    PLIST_ENTRY Entry, Next;
+    KIRQL OldIrql;
+
     OldIrql = ExAcquireSpinLockExclusive(&CdLock);
-    Created = !Server->Console;
-    ASSERT(!Created || !Server->ConsoleRef);
-    if (!Server->Windows && !IsListEmpty(&Server->Queue))
+    if (!Server->Windows && !Server->Legacy)
     {
-        Status = STATUS_INVALID_DEVICE_STATE;
-    }
-    else if (!Server->Console && !CdCreateConsole(Server))
-    {
-        Status = STATUS_NO_MEMORY;
-    }
-    else
-    {
-        if (!Server->WorkItem)
+        Server->Legacy = TRUE;
+        for (Entry = Server->Queue.Flink; Entry != &Server->Queue; Entry = Next)
         {
-            Server->WorkItem = WorkItem;
-            WorkItem = NULL;
-        }
-        if (!Server->ConsoleRef)
-        {
-            if (!Created)
-                Server->Console->RefCount++;
-            Server->ConsoleRef = TRUE;
-        }
-        PKEVENT Old = Server->InputAvailable;
+            PCD_REQUEST Request = CONTAINING_RECORD(Entry, CD_REQUEST, Entry);
 
-        ASSERT(!Server->FileObject || Server->FileObject == Stack->FileObject);
-        if (!Server->Windows)
-            InterlockedAnd((PLONG)&Stack->FileObject->Flags, ~(LONG)FO_SKIP_SET_EVENT);
-        Server->Windows = TRUE;
-        /* TODO: reflect the input available event in the waits of the console input handles */
-        Server->InputAvailable = Event;
-        Event = Old;
+            Next = Entry->Flink;
+            if (Request->Code != CD_IO_CONNECT)
+                continue;
+            ASSERT(Request->Fast);
+            ASSERT(!Request->Delivered);
+            RemoveEntryList(&Request->Entry);
+            CdFinishFastRequest(Request, STATUS_SUCCESS, 0);
+        }
+        CdUpdateServerEvent(Server);
     }
+    ASSERT(Server->Windows != Server->Legacy);
     ExReleaseSpinLockExclusive(&CdLock, OldIrql);
-    CdRunDeferred(&Deferred);
-    if (Event)
-        ObDereferenceObject(Event);
-    if (WorkItem)
-        IoFreeWorkItem(WorkItem);
-    return Status;
 }
 
 static
@@ -3472,7 +3607,11 @@ CdServerIoctl(
     _In_ PIO_STACK_LOCATION Stack)
 {
     ULONG Code = Stack->Parameters.DeviceIoControl.IoControlCode;
+    NTSTATUS Status;
     KIRQL OldIrql;
+
+    if (!Server->Windows && !Server->Legacy && !CdIsWinServerCode(Code))
+        CdStartLegacyServer(Server);
 
     switch (Code)
     {
@@ -3480,16 +3619,29 @@ CdServerIoctl(
             return CdWinSetInformation(Server, Irp, Stack);
 
         case IOCTL_CONDRV_SERVER_READ_IO:
-            return Server->Windows ? CdWinReadIo(Server, Irp, Stack) : STATUS_INVALID_DEVICE_REQUEST;
+            if (Server->Legacy)
+                return STATUS_INVALID_DEVICE_REQUEST;
+            if (!Server->Windows)
+            {
+                Status = CdWinStartServer(Server, Stack, NULL);
+                if (!NT_SUCCESS(Status))
+                    return Status;
+            }
+            return CdWinReadIo(Server, Irp, Stack);
 
         case IOCTL_CONDRV_SERVER_COMPLETE_IO:
-            return Server->Windows ? CdWinCompleteIo(Server, Irp, Stack) : STATUS_INVALID_DEVICE_REQUEST;
+            if (!Server->Windows)
+                return STATUS_INVALID_DEVICE_REQUEST;
+            return CdWinCompleteIo(Server, Stack->Parameters.DeviceIoControl.Type3InputBuffer,
+                                   Stack->Parameters.DeviceIoControl.InputBufferLength, Irp->RequestorMode);
 
         case IOCTL_CONDRV_SERVER_READ_INPUT:
-            return Server->Windows ? CdWinTransfer(Server, Irp, Stack, FALSE) : STATUS_INVALID_DEVICE_REQUEST;
-
         case IOCTL_CONDRV_SERVER_WRITE_OUTPUT:
-            return Server->Windows ? CdWinTransfer(Server, Irp, Stack, TRUE) : STATUS_INVALID_DEVICE_REQUEST;
+            if (!Server->Windows)
+                return STATUS_INVALID_DEVICE_REQUEST;
+            return CdWinTransfer(Server, Stack->Parameters.DeviceIoControl.Type3InputBuffer,
+                                 Stack->Parameters.DeviceIoControl.InputBufferLength, Irp->RequestorMode,
+                                 Code == IOCTL_CONDRV_SERVER_WRITE_OUTPUT, &Irp->IoStatus.Information);
 
         case IOCTL_CONDRV_GET_NEXT_REQUEST:
             if (Server->Windows)
@@ -3876,11 +4028,18 @@ CdDispatchCreate(
                     Status = STATUS_NO_MEMORY;
             }
         }
+        else if (Related->Type == CdFileServer && (CdNameIs(Name, &CdNameInput) || CdNameIs(Name, &CdNameOutput)))
+        {
+            if (!Related->Server->Windows)
+                Status = STATUS_INVALID_DEVICE_STATE;
+            else
+                File->Type = CdNameIs(Name, &CdNameInput) ? CdFileInput : CdFileOutput;
+        }
         else if (Related->Type == CdFileConsole && CdNameIs(Name, &CdNameRelConnection))
         {
             File->Type = CdFileConnection;
             Status = CdAttachProcess(Process, Related->Console, FileObject);
-            if (NT_SUCCESS(Status) && Related->Console->Server && Related->Console->Server->Windows)
+            if (NT_SUCCESS(Status) && Related->Console->Server && !Related->Console->Server->Legacy)
                 WinConsole = Related->Console;
         }
         else if (Related->Type == CdFileConnection && CdNameIs(Name, &CdNameRelReference))
@@ -4638,7 +4797,33 @@ CdFastIoServer(
     PUCHAR Buffer;
     NTSTATUS Status;
 
-    if (IoControlCode != IOCTL_CONDRV_GET_NEXT_REQUEST || !Size || Server->Windows)
+    if (Server->Windows)
+    {
+        switch (IoControlCode)
+        {
+            case IOCTL_CONDRV_SERVER_COMPLETE_IO:
+                Status = CdWinCompleteIo(Server, InputBuffer, InputBufferLength, PreviousMode);
+                break;
+
+            case IOCTL_CONDRV_SERVER_READ_INPUT:
+            case IOCTL_CONDRV_SERVER_WRITE_OUTPUT:
+                Status = CdWinTransfer(Server, InputBuffer, InputBufferLength, PreviousMode,
+                                       IoControlCode == IOCTL_CONDRV_SERVER_WRITE_OUTPUT, &Information);
+                break;
+
+            default:
+                return FALSE;
+        }
+        ASSERT(Status != STATUS_PENDING);
+        IoStatus->Status = Status;
+        IoStatus->Information = NT_ERROR(Status) ? 0 : Information;
+        return TRUE;
+    }
+    if (IoControlCode != IOCTL_CONDRV_GET_NEXT_REQUEST || !Size)
+        return FALSE;
+    if (!Server->Legacy)
+        CdStartLegacyServer(Server);
+    if (!Server->Legacy)
         return FALSE;
 
     if (!InterlockedExchange(&Server->ScratchBusy, 1))
