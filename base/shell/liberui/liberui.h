@@ -193,7 +193,7 @@ class AnimationClock
 public:
     static AnimationClock &Instance();
 
-    void Add(IAnimationClient *client);
+    BOOL Add(IAnimationClient *client);
     void Remove(IAnimationClient *client);
     BOOL Contains(IAnimationClient *client) const;
     UINT Count() const { return m_Count; }
@@ -202,7 +202,7 @@ public:
 
 private:
     AnimationClock();
-    void StartTimer();
+    BOOL StartTimer();
     void StopTimer();
     static void CALLBACK TimerProc(HWND hwnd, UINT msg, UINT_PTR id, DWORD time);
 

@@ -276,19 +276,22 @@ BOOL AnimationClock::Contains(IAnimationClient *client) const
     return FALSE;
 }
 
-void AnimationClock::Add(IAnimationClient *client)
+BOOL AnimationClock::Add(IAnimationClient *client)
 {
     LUI_ASSERT(client != NULL);
     if (!client || Contains(client))
-        return;
+        return TRUE;
 
-    LUI_ASSERT(m_Count < MaxClients);
     if (m_Count >= MaxClients)
-        return;
+        return FALSE;
 
     m_Clients[m_Count++] = client;
-    if (m_Count == 1)
-        StartTimer();
+    if (m_Count == 1 && !StartTimer())
+    {
+        m_Count = 0;
+        return FALSE;
+    }
+    return TRUE;
 }
 
 void AnimationClock::Remove(IAnimationClient *client)
@@ -331,10 +334,11 @@ void CALLBACK AnimationClock::TimerProc(HWND hwnd, UINT msg, UINT_PTR id, DWORD 
     Instance().Tick(Now());
 }
 
-void AnimationClock::StartTimer()
+BOOL AnimationClock::StartTimer()
 {
     LUI_ASSERT(m_Timer == 0);
     m_Timer = ::SetTimer(NULL, 0, USER_TIMER_MINIMUM > 15 ? USER_TIMER_MINIMUM : 15, TimerProc);
+    return m_Timer != 0;
 }
 
 void AnimationClock::StopTimer()

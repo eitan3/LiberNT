@@ -128,7 +128,7 @@ static void TestAnimation()
 class CountingClient : public IAnimationClient
 {
 public:
-    CountingClient(UINT frames) : Frames(0), Limit(frames) {}
+    CountingClient(UINT frames = 1000000) : Frames(0), Limit(frames) {}
     BOOL OnAnimationFrame(ULONGLONG now)
     {
         UNREFERENCED_PARAMETER(now);
@@ -178,6 +178,49 @@ static void TestClock()
     ok(clock.Count() == base, "clock empty again\n");
 }
 
+static void TestClockRefusal()
+{
+    static CountingClient clients[80];
+    AnimationClock &clock = AnimationClock::Instance();
+    Surface surface;
+    StackPanel *root = new StackPanel(Orientation::Vertical, 0);
+    UINT base = clock.Count(), added = 0;
+
+    while (added < _countof(clients))
+    {
+        clock.Add(&clients[added]);
+        if (!clock.Contains(&clients[added]))
+            break;
+        added++;
+    }
+    ok(added > 0 && added < _countof(clients), "the clock stops taking clients after %u\n", added);
+
+    ok(surface.Create(NULL, L"LiberUI clock refusal test", WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
+       "surface created\n");
+    surface.SetDpi(96);
+    surface.SetRoot(root);
+    surface.SetPosition(-2000, -2000, 64, 64);
+    if (!AnimationsEnabled())
+    {
+        skip("client area animations are off\n");
+    }
+    else
+    {
+        surface.Render(AnimationClock::Now());
+        ShowWindow(surface.Window(), SW_SHOWNOACTIVATE);
+        surface.TransitionOut(8.0f, 150);
+        ok(!surface.IsTransitioning() && !IsWindowVisible(surface.Window()),
+           "a transition the clock cannot serve ends at once: transitioning %d, visible %d\n", surface.IsTransitioning(),
+           IsWindowVisible(surface.Window()));
+    }
+    surface.SetRoot(NULL);
+    surface.Destroy();
+    delete root;
+    for (UINT i = 0; i < added; i++)
+        clock.Remove(&clients[i]);
+    ok(clock.Count() == base, "the clock is back to %u clients: %u\n", base, clock.Count());
+}
+
 START_TEST(Anim)
 {
     LONG failures = AssertionFailures();
@@ -186,5 +229,6 @@ START_TEST(Anim)
     TestSprings();
     TestAnimation();
     TestClock();
+    TestClockRefusal();
     ok(AssertionFailures() == failures, "%ld assertions failed\n", AssertionFailures() - failures);
 }

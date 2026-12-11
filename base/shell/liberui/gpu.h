@@ -132,6 +132,7 @@ private:
     BOOL m_Valid;
     Clip m_Clips[16];
     UINT m_ClipDepth;
+    UINT m_IgnoredClips;
 };
 
 BOOL GpuEnsureCanvas(SurfaceGpu *gpu, UINT width, UINT height, BOOL *recreated);

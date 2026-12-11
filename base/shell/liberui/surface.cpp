@@ -282,7 +282,7 @@ void Surface::TransitionIn(float riseDip, UINT durationMs)
     ULONGLONG now = AnimationClock::Now();
 
     m_HideAtEnd = FALSE;
-    if (!AnimationsEnabled() || !durationMs)
+    if (!AnimationsEnabled() || !durationMs || !AnimationClock::Instance().Add(this))
     {
         m_Transition = FALSE;
         AnimationClock::Instance().Remove(this);
@@ -293,7 +293,6 @@ void Surface::TransitionIn(float riseDip, UINT durationMs)
     m_MoveAnimation.Start(riseDip, 0.0, durationMs, Easing::Out, now);
     m_FadeAnimation.Start(0.0, 1.0, durationMs, Easing::Out, now);
     m_Transition = TRUE;
-    AnimationClock::Instance().Add(this);
     OnAnimationFrame(now);
 }
 
@@ -303,7 +302,7 @@ void Surface::TransitionOut(float dropDip, UINT durationMs)
 
     if (!m_hwnd || !IsWindowVisible(m_hwnd))
         return;
-    if (!AnimationsEnabled() || !durationMs)
+    if (!AnimationsEnabled() || !durationMs || !AnimationClock::Instance().Add(this))
     {
         ShowWindow(m_hwnd, SW_HIDE);
         return;
@@ -312,7 +311,6 @@ void Surface::TransitionOut(float dropDip, UINT durationMs)
     m_FadeAnimation.Start(m_Opacity, 0.0, durationMs, Easing::In, now);
     m_Transition = TRUE;
     m_HideAtEnd = TRUE;
-    AnimationClock::Instance().Add(this);
     OnAnimationFrame(now);
 }
 
@@ -343,8 +341,13 @@ void Surface::SetBackdropLuma(double luma)
         return;
     m_BackdropAnimation.Start(BackdropLuma(now), luma, LIBER_DUR_ADAPTIVE_TINT, Easing::Linear, now);
     m_BackdropTarget = luma;
+    if (!AnimationClock::Instance().Add(this))
+    {
+        m_BackdropAnimation.Finish();
+        ApplyBackdropTint(now);
+        return;
+    }
     m_BackdropAnimating = TRUE;
-    AnimationClock::Instance().Add(this);
 }
 
 double Surface::BackdropLuma(ULONGLONG now) const

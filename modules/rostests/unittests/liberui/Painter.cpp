@@ -185,6 +185,36 @@ static void ScriptImage(IPainter &p)
     DestroyIcon(opaque);
 }
 
+static void ScriptDeepClip(IPainter &p)
+{
+    for (int i = 1; i <= 17; i++)
+        p.PushClip(R((float)i, (float)i, 64.0f - 2.0f * i, 64.0f - 2.0f * i), 0.0f);
+    p.FillRect(R(0, 0, 64, 64), 0xFFFF0000);
+    p.PopClip();
+    p.FillRect(R(0, 0, 64, 64), 0xFF0000FF);
+    for (int i = 1; i < 17; i++)
+        p.PopClip();
+}
+
+static void TestDeepClip()
+{
+    static DWORD px[64 * 64];
+    BOOL gpu = FALSE;
+    LONG before = AssertionFailures();
+
+    if (!RenderScript(ScriptDeepClip, 96, px, &gpu))
+    {
+        skip("Direct3D 11 is not available\n");
+        return;
+    }
+    ok(AssertionFailures() == before + 1, "a clip past the stack's depth is reported once: %ld\n",
+       AssertionFailures() - before);
+    ok(ArgbA(px[32 * 64 + 15]) == 0 && px[32 * 64 + 16] == 0xFF0000FF,
+       "popping an unrecorded clip keeps the sixteenth: %08lX %08lX\n", px[32 * 64 + 15], px[32 * 64 + 16]);
+    ok(ArgbA(px[32 * 64 + 48]) == 0 && px[32 * 64 + 47] == 0xFF0000FF, "the sixteenth clip still bounds the fill: %08lX %08lX\n",
+       px[32 * 64 + 48], px[32 * 64 + 47]);
+}
+
 static SIZE g_Measured, g_Empty, g_Wrapped;
 static void ScriptMeasure(IPainter &p)
 {
@@ -1000,5 +1030,6 @@ START_TEST(Painter)
     TestSurfaceInput();
     ok(AssertionFailures() == failures, "%ld assertions failed\n", AssertionFailures() - failures);
     TestInvalidStyles();
+    TestDeepClip();
     Shutdown();
 }

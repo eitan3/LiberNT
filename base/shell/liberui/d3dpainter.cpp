@@ -34,7 +34,7 @@ static void ToPremultiplied(Argb color, float out[4])
 
 D3DPainter::D3DPainter(SurfaceGpu *gpu, UINT dpi, FontSet *fonts, const RECT &scissorPx)
     : m_Gpu(gpu), m_Fonts(fonts), m_Dpi(dpi ? dpi : 96), m_Scale((dpi ? dpi : 96) / 96.0f), m_Valid(FALSE),
-      m_ClipDepth(0)
+      m_ClipDepth(0), m_IgnoredClips(0)
 {
     ZeroMemory(m_Clips, sizeof(m_Clips));
     LUI_ASSERT(gpu && gpu->CanvasView);
@@ -353,7 +353,18 @@ void D3DPainter::Mask(UINT kind, LPCWSTR name, LPCWSTR text, LIBER_TYPE style, U
     WCHAR key[GpuCacheKeyChars];
 
     if (!PixelBox(rc, m_Scale, box, &width, &height))
+    {
+        char report[160];
+
+        if (rc.Width * m_Scale > 4096.0f || rc.Height * m_Scale > 4096.0f)
+        {
+            wsprintfA(report, "LiberUI: a %ls box of %dx%d px is not drawn, the limit is 4096\n",
+                      kind == RasterText ? L"text" : kind == RasterIcon ? L"icon" : L"image",
+                      (int)(rc.Width * m_Scale), (int)(rc.Height * m_Scale));
+            OutputDebugStringA(report);
+        }
         return;
+    }
     float offsetX = rc.X * m_Scale - box[0];
     float offsetY = rc.Y * m_Scale - box[1];
     RectF local = { offsetX / m_Scale, offsetY / m_Scale, rc.Width, rc.Height };
@@ -396,7 +407,10 @@ void D3DPainter::PushClip(const RectF &rc, float radius)
 {
     LUI_ASSERT(m_ClipDepth < _countof(m_Clips));
     if (m_ClipDepth >= _countof(m_Clips))
+    {
+        m_IgnoredClips++;
         return;
+    }
 
     Clip clip;
     clip.Rect[0] = Px(rc.X);
@@ -427,7 +441,9 @@ void D3DPainter::PushClip(const RectF &rc, float radius)
 void D3DPainter::PopClip()
 {
     LUI_ASSERT(m_ClipDepth > 0);
-    if (m_ClipDepth > 0)
+    if (m_IgnoredClips)
+        m_IgnoredClips--;
+    else if (m_ClipDepth > 0)
         m_ClipDepth--;
 }
 
