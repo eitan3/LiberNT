@@ -939,9 +939,11 @@ LRESULT Surface::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                 Present();
                 UpdateShadow(TRUE);
             }
-            else if ((pos->flags & SWP_HIDEWINDOW) && m_Shadow && m_Shadow->Window())
+            else if (pos->flags & SWP_HIDEWINDOW)
             {
-                ShowWindow(m_Shadow->Window(), SW_HIDE);
+                HideTooltip();
+                if (m_Shadow && m_Shadow->Window())
+                    ShowWindow(m_Shadow->Window(), SW_HIDE);
             }
             else if (!(pos->flags & SWP_NOZORDER) && m_Shadow && m_Shadow->Window() && IsWindowVisible(m_hwnd))
             {

@@ -730,6 +730,44 @@ static void TestTooltip()
     delete root;
 }
 
+static void TestTooltipHides()
+{
+    Surface surface;
+    StackPanel *root = new StackPanel(Orientation::Vertical, 0);
+    Button *button = new Button(NULL, L"grid_20_regular", ButtonKind::Subtle, LIBER_CONTROL_MD, FALSE);
+
+    button->SetTooltip(L"Grid view");
+    button->SetAlign(Align::Start, Align::Start);
+    root->AddChild(button);
+    ok(surface.Create(NULL, L"LiberUI tooltip hide test", WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
+       "surface created\n");
+    surface.SetDpi(96);
+    surface.SetRoot(root);
+    surface.SetPosition(-1500, -1500, 100, 100);
+    surface.Render(AnimationClock::Now());
+    ShowWindow(surface.Window(), SW_SHOWNOACTIVATE);
+    SendMessageW(surface.Window(), WM_MOUSEMOVE, 0, MAKELPARAM(10, 10));
+    SendMessageW(surface.Window(), WM_TIMER, (WPARAM)(UINT_PTR)&surface, 0);
+    ok(surface.TooltipSurface() && IsWindowVisible(surface.TooltipSurface()->Window()), "the tooltip is shown\n");
+
+    ShowWindow(surface.Window(), SW_HIDE);
+    ok(!surface.TooltipSurface() || !IsWindowVisible(surface.TooltipSurface()->Window()),
+       "hiding the surface hides its tooltip\n");
+
+    ShowWindow(surface.Window(), SW_SHOWNOACTIVATE);
+    SendMessageW(surface.Window(), WM_MOUSEMOVE, 0, MAKELPARAM(11, 10));
+    SendMessageW(surface.Window(), WM_TIMER, (WPARAM)(UINT_PTR)&surface, 0);
+    ok(surface.TooltipSurface() && IsWindowVisible(surface.TooltipSurface()->Window()), "the tooltip is shown again\n");
+    surface.TransitionOut(4.0f, 0);
+    ok(!IsWindowVisible(surface.Window()) &&
+           (!surface.TooltipSurface() || !IsWindowVisible(surface.TooltipSurface()->Window())),
+       "a transition out without animation hides the tooltip too\n");
+
+    surface.SetRoot(NULL);
+    surface.Destroy();
+    delete root;
+}
+
 static void TestShadow()
 {
     Surface surface;
@@ -876,6 +914,7 @@ START_TEST(Painter)
     TestMaterial();
     TestBackdrop();
     TestTooltip();
+    TestTooltipHides();
     TestTransitions();
     TestSurfaceInput();
     ok(AssertionFailures() == failures, "%ld assertions failed\n", AssertionFailures() - failures);
