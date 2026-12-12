@@ -5,6 +5,7 @@ list(APPEND SOURCE
     ComputedStyle.c
     EmptyDocument.c
     ScriptMembers.c
+    ComputedStyleInfo.c
     WindowMembers.c
     DocumentCaller.c
     DocumentCommands.c

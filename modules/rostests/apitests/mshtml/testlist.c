@@ -7,6 +7,7 @@ extern void func_CommentTag(void);
 extern void func_ComputedStyle(void);
 extern void func_EmptyDocument(void);
 extern void func_ScriptMembers(void);
+extern void func_ComputedStyleInfo(void);
 extern void func_WindowMembers(void);
 extern void func_DocumentAggregation(void);
 extern void func_DocumentBeforeUnload(void);
@@ -70,6 +71,7 @@ const struct test winetest_testlist[] =
     { "ComputedStyle", func_ComputedStyle },
     { "EmptyDocument", func_EmptyDocument },
     { "ScriptMembers", func_ScriptMembers },
+    { "ComputedStyleInfo", func_ComputedStyleInfo },
     { "WindowMembers", func_WindowMembers },
     { "DocumentAggregation", func_DocumentAggregation },
     { "DocumentBeforeUnload", func_DocumentBeforeUnload },
