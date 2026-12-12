@@ -5,6 +5,7 @@ extern void func_DocumentActivateMe(void);
 extern void func_BodyWindowEvents(void);
 extern void func_CommentTag(void);
 extern void func_ComputedStyle(void);
+extern void func_EmptyDocument(void);
 extern void func_WindowMembers(void);
 extern void func_DocumentAggregation(void);
 extern void func_DocumentBeforeUnload(void);
@@ -66,6 +67,7 @@ const struct test winetest_testlist[] =
     { "BodyWindowEvents", func_BodyWindowEvents },
     { "CommentTag", func_CommentTag },
     { "ComputedStyle", func_ComputedStyle },
+    { "EmptyDocument", func_EmptyDocument },
     { "WindowMembers", func_WindowMembers },
     { "DocumentAggregation", func_DocumentAggregation },
     { "DocumentBeforeUnload", func_DocumentBeforeUnload },
