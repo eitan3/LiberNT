@@ -27,6 +27,7 @@ extern void func_LiveTheme(void);
 extern void func_RoundShapes(void);
 extern void func_DisplayChangeInDisplayChange(void);
 extern void func_MinimizeTarget(void);
+extern void func_OpenFolderCalls(void);
 extern void func_SecondaryTaskbarStays(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_StartButton(void);
@@ -68,6 +69,7 @@ const struct test winetest_testlist[] =
     { "RoundShapes", func_RoundShapes },
     { "DisplayChangeInDisplayChange", func_DisplayChangeInDisplayChange },
     { "MinimizeTarget", func_MinimizeTarget },
+    { "OpenFolderCalls", func_OpenFolderCalls },
     { "SecondaryTaskbarStays", func_SecondaryTaskbarStays },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "StartButton", func_StartButton },

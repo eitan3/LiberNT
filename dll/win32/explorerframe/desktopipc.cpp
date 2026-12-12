@@ -410,7 +410,18 @@ static HANDLE CreateReadyEvent(PWSTR name, SIZE_T cchName)
 static void WaitForReadyEvent(HANDLE ready, HANDLE process)
 {
     HANDLE handles[2] = { ready, process };
+    APTTYPE apartment;
+    APTTYPEQUALIFIER qualifier;
+    DWORD index;
     MSG msg;
+
+    /* The new window calls into the shell's CLSID_ShellWindows object, which can live in this apartment */
+    if (SUCCEEDED(CoGetApartmentType(&apartment, &qualifier)) &&
+        (apartment == APTTYPE_STA || apartment == APTTYPE_MAINSTA) &&
+        SUCCEEDED(CoWaitForMultipleHandles(COWAIT_DEFAULT, INFINITE, _countof(handles), handles, &index)))
+    {
+        return;
+    }
 
     for (;;)
     {
