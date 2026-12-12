@@ -5366,7 +5366,22 @@
     const elements = list => tagged(list, "IHTMLElementCollection,IHTMLElementCollection2,IHTMLElementCollection3,IHTMLElementCollection4");
     const children = list => tagged(list, "IHTMLDOMChildrenCollection,IHTMLDOMChildrenCollection2");
     const doc = () => g.document;
-    const byTag = (root, name) => elements(root.querySelectorAll(String(name) === "*" ? "*" : String(name)));
+    const byTag = (root, name) => {
+        if (String(name) !== "!")
+            return elements(root.querySelectorAll(String(name) === "*" ? "*" : String(name)));
+        /* "!" is the tag of a comment node and of the document type, as the host exposes them */
+        const found = [];
+        const walk = node => {
+            for (let child = node.firstChild; child; child = child.nextSibling) {
+                if (child.nodeType === 8 || child.nodeType === 10)
+                    found.push(child);
+                else if (child.nodeType === 1)
+                    walk(child);
+            }
+        };
+        walk(root);
+        return elements(found);
+    };
     const value = (getter, setter) => function (kind, args) {
         if (kind === 1)
             return getter.call(this);
