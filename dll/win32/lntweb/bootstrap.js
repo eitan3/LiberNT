@@ -4943,7 +4943,7 @@
         IHTMLXMLHttpRequest: "DispHTMLXMLHttpRequest", IHTMLXDomainRequest: "DispXDomainRequest", IHTMLLocation: "DispHTMLLocation",
         IOmNavigator: "DispHTMLNavigator", IOmHistory: "DispHTMLHistory", IHTMLScreen: "DispHTMLScreen",
         IHTMLDOMAttribute: "DispHTMLDOMAttribute", IHTMLDOMTextNode: "DispHTMLDOMTextNode", IHTMLCommentElement: "DispHTMLCommentElement",
-        IDOMDocumentType: "DispDOMDocumentType", IHTMLDOMRange: "DispHTMLDOMRange", IHTMLElementCollection: "DispHTMLElementCollection",
+        IDOMDocumentType: "DispDOMDocumentType", IHTMLDOMRange: "DispHTMLDOMRange", IHTMLElementCollection: "DispHTMLElementCollection", IHTMLW3CComputedStyle: "DispHTMLW3CComputedStyle",
         IHTMLDOMChildrenCollection: "DispDOMChildrenCollection", IHTMLAttributeCollection: "DispHTMLAttributeCollection",
         IHTMLNamespaceCollection: "DispHTMLNamespaceCollection", IHTMLStyleSheet: "DispHTMLStyleSheet",
         IHTMLStyleSheetsCollection: "DispHTMLStyleSheetsCollection", IHTMLStyleSheetRulesCollection: "DispHTMLStyleSheetRulesCollection",
@@ -7511,6 +7511,7 @@
         }),
         "IHTMLWindow6.toStaticHTML": method(html => String(html).replace(/<script[\s\S]*?<\/script>/gi, "")),
         "IHTMLWindow6.msWriteProfilerMark": method(() => {}),
+        "IHTMLWindow7.getComputedStyle": method(function (node) { return styleBridge.computed(node && node.nodeType === 1 ? node : null); }),
         "IHTMLWindow7.styleMedia": value(() => tagged({ type: "screen", matchMedium: () => false }, "IHTMLStyleMedia")),
         "IHTMLEventObj.srcElement": value(function () {
             if (Object.prototype.hasOwnProperty.call(this, "srcElement"))
@@ -10059,6 +10060,24 @@
             if (!r)
                 runtimes.set(el, r = tagged(new RuntimeStyle(), STYLE_IFACES));
             return r;
+        };
+        const computeds = new WeakMap();
+        fn.computed = el => {
+            let c = el ? computeds.get(el) : null;
+            if (!el || c)
+                return c;
+            const view = fn.current(el);
+            const camel = k => String(k).replace(/-([a-z])/g, (m, ch) => ch.toUpperCase());
+            const decl = {
+                getPropertyValue(name) {
+                    const v = styleBridge(view, "IHTMLCurrentStyle", camel(name), 1, []);
+                    return v === null || v === undefined ? "" : String(typeof v === "object" && "v" in v ? v.v : v);
+                },
+                setProperty() { failWith(0x80700007); },
+                removeProperty() { failWith(0x80700007); },
+            };
+            computeds.set(el, c = tagged(decl, "IHTMLW3CComputedStyle,IHTMLCSSStyleDeclaration,IHTMLCSSStyleDeclaration2,IHTMLCSSStyleDeclaration3"));
+            return c;
         };
         return fn;
     })();
