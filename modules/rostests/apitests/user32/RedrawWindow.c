@@ -216,23 +216,27 @@ typedef struct STRUCT_TestRedrawWindowCompare
     int resultPaintIndex;
 } STRUCT_TestRedrawWindowCompare;
 
-void ServeSomeMessages(int messageTime, int messageCount)
-{
-    DWORD startTime;
+/* Pumps the thread's messages until neither window has an update region left, so that the paints they caused
+ * have been processed. A window with an update region gets its WM_PAINT from the next look at the queue.
+ * With a fixed time those paints were processed now and not then. The round limit only ends the loop; the
+ * checks that follow report what is left. */
+#define SERVE_ROUNDS 64
 
+void ServeSomeMessages(HWND hwnd, HWND hChildWnd)
+{
     MSG msg = { 0 };
-    startTime = GetTickCount();
-    while (GetTickCount() - startTime < messageTime * messageCount)
+    INT round;
+
+    for (round = 0; round < SERVE_ROUNDS; round++)
     {
-        if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
         {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        else
-        {
-            Sleep(messageTime);
-        }
+        if (!GetUpdateRect(hwnd, NULL, FALSE) &&
+            (!hChildWnd || !GetUpdateRect(hChildWnd, NULL, FALSE)))
+            return;
     }
 }
 
@@ -311,14 +315,14 @@ void TestRedrawWindow(STRUCT_TestRedrawWindow* ptestRW)
 
     if (ptestRW->testChild)
     {
-        ServeSomeMessages(10, 10);
+        ServeSomeMessages(hwnd, hChildWnd);
     }
 
     ptestRW->resultRedraw = RedrawWindow(hwnd, prect, RgnUpdate, ptestRW->flags);
 
     if (ptestRW->testChild)
     {
-        ServeSomeMessages(10, 10);
+        ServeSomeMessages(hwnd, hChildWnd);
     }
 
     hdc = GetDC(hwnd);
