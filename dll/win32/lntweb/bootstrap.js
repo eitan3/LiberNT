@@ -7080,7 +7080,7 @@
             this.replaceWith(doc().createTextNode(String(v)));
             this.replaceChildren();
         }),
-        "IHTMLElement.tagName": value(function () { return String(this.tagName).toUpperCase(); }),
+        "IHTMLElement.tagName": value(function () { return String(this.namespaceURI === "http://www.w3.org/2000/svg" ? this.localName : this.tagName.toUpperCase()); }),
         "IHTMLElement.parentElement": value(function () { return this.parentElement; }),
         "IHTMLElement.document": value(function () { return this.ownerDocument; }),
         "IHTMLElement.all": value(function () { return all(this); }),
@@ -7227,7 +7227,7 @@
         "IHTMLElement3.setActive": method(() => {}),
         "IHTMLElement4.normalize": method(function () { this.normalize && this.normalize(); }),
         "IHTMLElement6.msMatchesSelector": method(function (s) { return this.matches(String(s)); }),
-        "IHTMLElement6.ie9_tagName": value(function () { return String(this.tagName).toUpperCase(); }),
+        "IHTMLElement6.ie9_tagName": value(function () { return String(this.namespaceURI === "http://www.w3.org/2000/svg" ? this.localName : this.tagName.toUpperCase()); }),
         "IHTMLElement6.ie9_nodeName": value(function () { return this.nodeName; }),
         "IHTMLElement6.getElementsByTagNameNS": method(function (ns, name) { return byTag(this, name); }),
         "IHTMLElement6.getElementsByClassName": method(function (name) { return elements(this.getElementsByClassName(String(name))); }),
@@ -8803,7 +8803,7 @@
             store[name] = tagged({ length: 0, refresh() {} }, kind);
         return store[name];
     };
-    const ieTag = el => el.nodeType === 8 || el.nodeType === 10 ? "!" : String(el.tagName).toUpperCase();
+    const ieTag = el => el.nodeType === 8 || el.nodeType === 10 ? "!" : String(el.namespaceURI === "http://www.w3.org/2000/svg" ? el.localName : el.tagName.toUpperCase());
     Object.assign(compat, {
         "IHTMLElement6.msMatchesSelector": method(function (s) { return selectorCall(this, () => this.matches(String(s)), String(s)); }),
         "IElementSelector.querySelector": method(function (s) { return selectorCall(this, () => this.querySelector(String(s)), String(s)); }),
