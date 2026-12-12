@@ -713,10 +713,14 @@
                 extra.remove();
             }
         }
-        if (blankPage) {
-            let proto = Object.getPrototypeOf(document), title = null;
+        /* a page without a document element (no text, or text that parses to none) has no head, title or body to read */
+        const noElement = blankPage || !document.documentElement;
+        if (noElement) {
+            let proto = Object.getPrototypeOf(document), title = null, head = null;
             while (proto && !(title = Object.getOwnPropertyDescriptor(proto, "title")))
                 proto = Object.getPrototypeOf(proto);
+            for (let p = document; p && !head; p = Object.getPrototypeOf(p))
+                head = Object.getOwnPropertyDescriptor(p, "head");
             if (title && title.get && title.set)
                 Object.defineProperty(document, "title", { configurable: true,
                     get: () => document.documentElement ? title.get.call(document) : "",
@@ -725,8 +729,11 @@
                             document.appendChild(document.createElement("html")).appendChild(document.createElement("head"));
                         title.set.call(document, value);
                     } });
+            if (head && head.get)
+                Object.defineProperty(document, "head", { configurable: true,
+                    get: () => document.documentElement ? head.get.call(document) : null });
         }
-        if (blankPage)
+        if (noElement)
             Object.defineProperty(document, "body", { configurable: true, get: () => document.documentElement &&
                 [...document.documentElement.children].find(e => e.localName === "body" || e.localName === "frameset") || null });
         if (blankPage && document.body)
