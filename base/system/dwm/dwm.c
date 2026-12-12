@@ -25,6 +25,7 @@
 #include "gpuretry.h"
 #include "presenttrace.h"
 #include "settings.h"
+#include "windowthread.h"
 #include "visualtree.h"
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
@@ -1064,6 +1065,12 @@ DwmHasNewDxFrame(const DWM_WIN *Windows, ULONG Count)
     return NewFrame;
 }
 
+static HWND
+DwmCreateSettingsWindow(void *Context)
+{
+    return DwmSettingsCreateWindow(GetModuleHandleW(NULL), (DWM_SETTINGS *)Context);
+}
+
 static void
 DwmComposeLoop(HANDLE hStopEvent)
 {
@@ -1197,7 +1204,8 @@ DwmComposeLoop(HANDLE hStopEvent)
 
     if (DwmSettingsRead(&Settings.Effects) != ERROR_SUCCESS)
         DwmLog("DWM: could not read effect preferences\n");
-    SettingsWindow = DwmSettingsCreateWindow(GetModuleHandleW(NULL), &Settings);
+    Settings.Thread = GetCurrentThreadId();
+    SettingsWindow = DwmWindowThreadCreate(DwmCreateSettingsWindow, &Settings);
 
     for (;;)
     {
@@ -1217,11 +1225,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
 
         DwmSettingsUpdateRemote(&Settings);
-        if (Settings.Changed)
-        {
+        if (InterlockedExchange(&Settings.Changed, FALSE))
             forceFull = TRUE;
-            Settings.Changed = FALSE;
-        }
 
         if (WaitForSingleObject(hStopEvent, 0) == WAIT_OBJECT_0)
             break;
@@ -1943,7 +1948,7 @@ DwmComposeLoop(HANDLE hStopEvent)
 
 Cleanup:
     if (SettingsWindow != NULL)
-        DestroyWindow(SettingsWindow);
+        DwmWindowThreadDestroy(SettingsWindow);
     DwmVisualTreeShutdown();
     DwmGpuComposeShutdown();
     DwmDxCleanupSurfaces();
@@ -1971,10 +1976,13 @@ Cleanup:
 DWORD WINAPI
 DwmCoreCompositorThread(LPVOID Parameter)
 {
+    if (!DwmWindowThreadStart())
+        DwmLog("DWM: no window thread; windows answer between frames\n");
     do
     {
         g_composeDetached = FALSE;
         DwmComposeLoop((HANDLE)Parameter);
     } while (g_composeDetached && WaitForSingleObject((HANDLE)Parameter, 0) != WAIT_OBJECT_0);
+    DwmWindowThreadStop();
     return 0;
 }

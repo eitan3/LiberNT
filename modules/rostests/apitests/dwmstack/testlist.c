@@ -64,6 +64,7 @@ extern void func_theme_glass(void);
 extern void func_theme_tint(void);
 extern void func_wallpaper_dim(void);
 extern void func_window_shadow(void);
+extern void func_window_thread(void);
 extern void func_progressive_blur(void);
 extern void func_glass_adaptive(void);
 extern void func_glass_edge(void);
@@ -125,6 +126,7 @@ const struct test winetest_testlist[] =
     { "theme_tint", func_theme_tint },
     { "wallpaper_dim", func_wallpaper_dim },
     { "window_shadow", func_window_shadow },
+    { "window_thread", func_window_thread },
     { "progressive_blur", func_progressive_blur },
     { "glass_adaptive", func_glass_adaptive },
     { "glass_edge", func_glass_edge },

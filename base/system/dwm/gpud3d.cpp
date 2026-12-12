@@ -47,6 +47,7 @@ extern "C" {
 #include "presenttrace.h"
 #include "dxsurface.h"
 #include "framebuttons.h"
+#include "windowthread.h"
 }
 #include <dwmoverlay.h>
 
@@ -1358,7 +1359,7 @@ static void DestroyExtraOutput(ULONG Index)
     if (Output.Window != NULL)
     {
         RemovePropW(Output.Window, DWM_PROP_GPU_OUTPUT);
-        DestroyWindow(Output.Window);
+        DwmWindowThreadDestroy(Output.Window);
     }
     ZeroMemory(&Output, sizeof(Output));
 }
@@ -1403,6 +1404,21 @@ static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device 
     return Found;
 }
 
+struct OutputWindow
+{
+    const WCHAR *Title;
+    RECT Screen;
+};
+
+static HWND CreateOutputWindow(void *Context)
+{
+    const OutputWindow *Output = static_cast<const OutputWindow *>(Context);
+    const RECT &Screen = Output->Screen;
+    return CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT, L"DwmD3dCompositor", Output->Title,
+                           WS_POPUP, Screen.left, Screen.top, Screen.right - Screen.left, Screen.bottom - Screen.top,
+                           NULL, NULL, GetModuleHandleW(NULL), NULL);
+}
+
 /* Every further monitor gets its own output, on the adapter that scans it out. */
 static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layout)
 {
@@ -1431,9 +1447,8 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
         }
         Output.Rect = Layout.Canvas[Monitor];
         lstrcpynW(Output.DisplayName, Layout.Device[Monitor], ARRAYSIZE(Output.DisplayName));
-        Output.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
-            L"DwmD3dCompositor", Layout.Device[Monitor], WS_POPUP, Screen.left, Screen.top, Width, Height, NULL, NULL,
-            GetModuleHandleW(NULL), NULL);
+        OutputWindow Placement = {Layout.Device[Monitor], Screen};
+        Output.Window = DwmWindowThreadCreate(CreateOutputWindow, &Placement);
         DWM_GPU_OUTPUT Request = {};
         Request.StructSize = sizeof(Request);
         Request.Output = Index + 1;
@@ -2441,9 +2456,8 @@ DwmD3dPrepare(void)
         Class.lpszClassName = L"DwmD3dCompositor";
         if (!RegisterClassExW(&Class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
             return FALSE;
-        State.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
-            Class.lpszClassName, L"", WS_POPUP, Primary.left, Primary.top, Primary.right - Primary.left,
-            Primary.bottom - Primary.top, NULL, NULL, Class.hInstance, NULL);
+        OutputWindow Placement = {L"", Primary};
+        State.Window = DwmWindowThreadCreate(CreateOutputWindow, &Placement);
         if (State.Window == NULL)
             return FALSE;
     }
@@ -2776,7 +2790,7 @@ DwmD3dShutdown(void)
     if (State.Window != NULL)
     {
         RemovePropW(State.Window, DWM_PROP_GPU_OUTPUT);
-        DestroyWindow(State.Window);
+        DwmWindowThreadDestroy(State.Window);
     }
     if (State.TraceProvider) FreeLibrary(State.TraceProvider);
     HMODULE Runtime = State.Runtime, Dxgi = State.Dxgi, Compiler = State.Compiler;

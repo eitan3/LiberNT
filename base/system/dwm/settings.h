@@ -31,9 +31,10 @@
 typedef struct _DWM_SETTINGS
 {
     DWORD Effects;
-    BOOL Changed;
+    volatile LONG Changed;
     BOOL (*GpuActive)(void);
     BOOL Remote;
+    DWORD Thread;
 } DWM_SETTINGS;
 
 struct _DWM_WIN;
