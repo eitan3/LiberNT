@@ -1295,15 +1295,12 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
                    GetPropW(pcontext->hWnd, DWM_PROP_CONTENT_BACKDROP)) ||
                   UXTHEME_HasStableDarkFrame(pcontext->hWnd);
     int iState = active ? FS_ACTIVE : FS_INACTIVE;
-    BOOL transparentBorder = ThemeHasGlassFrame(pcontext);
 
     /* Draw the bottom border */
     rcPart = *prcCurrent;
     rcPart.top = rcPart.bottom - pcontext->wi.cyWindowBorders;
     prcCurrent->bottom = rcPart.top;
-    if (transparentBorder)
-        FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
-    else if (pcontext->DarkMode)
+    if (pcontext->DarkMode)
         ThemeDrawDarkPart(pcontext, active, WP_FRAMEBOTTOM, iState, &rcPart);
     else
         DrawThemeBackground(pcontext->theme, pcontext->hDC, WP_FRAMEBOTTOM, iState, &rcPart, NULL);
@@ -1312,9 +1309,7 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
     rcPart = *prcCurrent;
     rcPart.right = rcPart.left + pcontext->wi.cxWindowBorders ;
     prcCurrent->left = rcPart.right;
-    if (transparentBorder)
-        FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
-    else if (pcontext->DarkMode)
+    if (pcontext->DarkMode)
         ThemeDrawDarkPart(pcontext, active, WP_FRAMELEFT, iState, &rcPart);
     else
         DrawThemeBackground(pcontext->theme, pcontext->hDC, WP_FRAMELEFT, iState, &rcPart, NULL);
@@ -1323,9 +1318,7 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
     rcPart = *prcCurrent;
     rcPart.left = rcPart.right - pcontext->wi.cxWindowBorders;
     prcCurrent->right = rcPart.left;
-    if (transparentBorder)
-        FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
-    else if (pcontext->DarkMode)
+    if (pcontext->DarkMode)
         ThemeDrawDarkPart(pcontext, active, WP_FRAMERIGHT, iState, &rcPart);
     else
         DrawThemeBackground(pcontext->theme, pcontext->hDC, WP_FRAMERIGHT, iState, &rcPart, NULL);
