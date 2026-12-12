@@ -2392,14 +2392,19 @@
             finally { if (busy) busy.delete(name); }
         };
         const ieFallbackStore = new WeakMap();
+        let ieFallbackCommon = null;
         const ieFallbackSamples = name => {
-            const out = [document, document.doctype, document.implementation, document.createElement("div"), document.createTextNode(""),
-                         document.createComment(""), document.createAttribute("x"), document.createDocumentFragment(), g.navigator,
-                         g.crypto, g.msCrypto, g.crypto && g.crypto.subtle, g.msCrypto && g.msCrypto.subtle];
+            /* the samples only take part in checks made while members are installed, so one set serves a document */
+            if (!ieFallbackCommon)
+                ieFallbackCommon = [document, document.doctype, document.implementation, document.createElement("div"), document.createTextNode(""),
+                                    document.createComment(""), document.createAttribute("x"), document.createDocumentFragment(), g.navigator,
+                                    g.crypto, g.msCrypto, g.crypto && g.crypto.subtle, g.msCrypto && g.msCrypto.subtle]
+                    .filter(o => o !== null && typeof o === "object");
+            const out = ieFallbackCommon.slice();
             for (const tag of Object.keys(IE_TAG_IFACES))
                 if ("HTML" + IE_TAG_IFACES[tag] + "Element" === name)
                     out.push(document.createElement(tag));
-            return out.filter(o => o !== null && typeof o === "object");
+            return out;
         };
         const ieFallbackMember = (proto, name, member, ifaces, kinds) => {
             const ownData = self => {
@@ -2472,6 +2477,7 @@
         };
         const ieCompatMembers = mode => {
             const table = ieLayoutSource[mode] || {};
+            ieFallbackCommon = null;
             for (const name of Object.keys(table)) {
                 const ctor = Object.prototype.hasOwnProperty.call(g, name) ? g[name] : null, info = table[name] && table[name][2];
                 if (typeof ctor !== "function" || !ctor.prototype || !info || name === "Window")
