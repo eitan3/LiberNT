@@ -64,6 +64,8 @@ enum DwmGpuShader
     DwmShaderCopyPlain,
     DwmShaderWindowPlain,
     DwmShaderWindowOpaque,
+    DwmShaderKawase,
+    DwmShaderProgressive,
     DwmShaderCount
 };
 

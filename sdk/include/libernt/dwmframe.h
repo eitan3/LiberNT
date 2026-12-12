@@ -424,6 +424,8 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_BLUR_DISABLE_FILTER          0x00000008u
 #define DWM_BLUR_BACKGROUND_EFFECT       0x00000010u
 #define DWM_BLUR_PROGRESSIVE             0x00000020u
+/* Compositor-local: the glass blur reads nothing outside its window. */
+#define DWM_BLUR_INSIDE_WINDOW           0x00000040u
 #define DWM_BLUR_REQUEST_ENABLE          0x00000001u
 #define DWM_BLUR_REQUEST_REGION          0x00000002u
 #define DWM_BLUR_REQUEST_TRANSITION      0x00000004u

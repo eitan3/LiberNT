@@ -14,6 +14,25 @@
  * as a perceptual pair rather than as numerically identical kernels. */
 #define DWM_MATERIAL_BLUR_RADIUS_96       6
 #define DWM_GPU_MATERIAL_BLUR_RADIUS      20
+#define DWM_BLUR_RADIUS_96                10
+
+/* The divisor of the resolution a Gaussian of Radius is filtered at */
+static __inline ULONG
+DwmGaussianScale(ULONG Radius)
+{
+    return Radius >= 24 ? 4 : Radius >= 12 ? 2 : 1;
+}
+
+/* How many times, up to Most, the source of a Gaussian of Sigma pixels is halved before it is filtered */
+static __inline ULONG
+DwmGaussianHalvings(double Sigma, ULONG Most)
+{
+    ULONG Count;
+
+    for (Count = 0; Count < Most && Sigma > 4.0; ++Count)
+        Sigma /= 2.0;
+    return Count;
+}
 
 /* Keep the dither below the point where display scaling turns it into grit. */
 #define DWM_MATERIAL_SATURATION           25

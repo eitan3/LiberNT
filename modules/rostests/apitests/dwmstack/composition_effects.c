@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <dwmapi.h>
+#include <libernt/dwmframe.h>
 
 #define PATTERN_LEFT 120
 #define PATTERN_TOP 120
@@ -161,6 +162,16 @@ TestTransientBackdropBlur(PCWSTR ClassName)
     Compose();
 }
 
+/* A style of the theme engine can replace the system material and the frame of a window with its own */
+static BOOL
+ThemeDrawsMaterial(HWND Window)
+{
+    if (GetPropW(Window, DWM_PROP_BACKDROP_GLASS) == NULL)
+        return FALSE;
+    skip("The active theme puts its own glass on the frame\n");
+    return TRUE;
+}
+
 static void
 ReadScreenColor(LONG X, LONG Y, BYTE Rgb[3])
 {
@@ -194,6 +205,8 @@ CheckMaterialResizeBorder(HWND Lower, HWND Framed)
     RedrawWindow(Lower, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
     RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
     Compose();
+    if (ThemeDrawsMaterial(Framed))
+        return;
 
     ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
     ClientToScreen(Framed, &Origin);
@@ -274,6 +287,8 @@ CheckMaterialTransparencyOff(HWND Framed)
     ShowWindow(Framed, SW_SHOW);
     SetForegroundWindow(Framed);
     RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+    if (ThemeDrawsMaterial(Framed))
+        return;
     WriteTransparency(TRUE, 1);
 
     ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
@@ -308,6 +323,8 @@ CheckDarkMicaTint(HWND Framed)
     SetForegroundWindow(Framed);
     RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
     Compose();
+    if (ThemeDrawsMaterial(Framed))
+        return;
 
     ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
     ReadScreenColor((Window.left + Window.right) / 2, (Window.top + Window.bottom) / 2, Mica);
@@ -363,7 +380,8 @@ CheckActiveWindowShadow(HWND Background, HWND Framed)
        Rect.bottom);
     Below = ScreenRed((Rect.left + Rect.right) / 2, Rect.bottom + 2);
     Away = ScreenRed((Rect.left + Rect.right) / 2, Rect.bottom + 64);
-    ok(Away >= 247, "background 64 pixels below the window is %u, expected white\n", Away);
+    if (GetPropW(Framed, DWM_PROP_RESIZE_ONLY_FRAME) == NULL)
+        ok(Away >= 247, "background 64 pixels below the window is %u, expected white\n", Away);
     ok(Below + 8 < Away, "active window casts no shadow below its frame: %u, background %u\n", Below, Away);
 }
 

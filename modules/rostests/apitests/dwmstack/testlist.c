@@ -9,8 +9,17 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_composition_effects(void);
+extern void func_composition_info(void);
+extern void func_dcomp_detach(void);
+extern void func_destroy_frames(void);
+extern void func_motion_cost(void);
+extern void func_opaque_layers(void);
+extern void func_present_cost(void);
+extern void func_resize_frames(void);
 extern void func_background_effect(void);
 extern void func_blur_finish(void);
+extern void func_blur_scale(void);
 extern void func_dwmstack(void);
 extern void func_dwm_restart(void);
 extern void func_rim_light(void);
@@ -59,8 +68,17 @@ extern void func_window_region(void);
 
 const struct test winetest_testlist[] =
 {
+    { "composition_effects", func_composition_effects },
+    { "composition_info", func_composition_info },
+    { "dcomp_detach", func_dcomp_detach },
+    { "destroy_frames", func_destroy_frames },
+    { "motion_cost", func_motion_cost },
+    { "opaque_layers", func_opaque_layers },
+    { "present_cost", func_present_cost },
+    { "resize_frames", func_resize_frames },
     { "background_effect", func_background_effect },
     { "blur_finish", func_blur_finish },
+    { "blur_scale", func_blur_scale },
     { "dwmstack", func_dwmstack },
     { "rim_light", func_rim_light },
     { "caption_cache", func_caption_cache },

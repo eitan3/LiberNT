@@ -100,6 +100,15 @@ InitBackdropConstants(DwmGpuConstants &Data, LONGLONG Left, LONGLONG Top,
     Data.Extra[3] = 1.0f;
 }
 
+static void
+SetGlassSaturation(DwmGpuConstants &Data, const DWM_WIN *Window, FLOAT Default)
+{
+    BOOL Glass = Window->BackdropGlass != 0;
+
+    Data.Flags[0] = (FLOAT)Glass;
+    Data.Extra[1] = Glass ? DWM_BACKDROP_GLASS_SATURATION(Window->BackdropGlass) / 100.0f : Default;
+}
+
 static COLORREF
 ResolveSolidFallbackColor(const DWM_WIN *Window)
 {
@@ -304,6 +313,7 @@ ComputeLowerSceneCaptureBounds(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *P
 {
     LONG CanvasW = DwmGpuInternalCanvasWidth();
     LONG CanvasH = DwmGpuInternalCanvasHeight();
+    LONG Reach = (Plan->Filter & ~DWM_BACKDROP_FILTER_RADIUS) ? 0 : (LONG)Plan->BlurRadius;
 
     if (Plan->Effect == DwmBackdropEffectBlurBehind)
     {
@@ -326,20 +336,20 @@ ComputeLowerSceneCaptureBounds(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *P
         if (Union.right <= Union.left || Union.bottom <= Union.top)
             return FALSE;
         return DwmGpuDamageBounds(OutCapture, CanvasW, CanvasH,
-                                  (LONGLONG)Union.left - (LONG)Plan->BlurRadius,
-                                  (LONGLONG)Union.top - (LONG)Plan->BlurRadius,
-                                  (LONGLONG)Union.right + (LONG)Plan->BlurRadius,
-                                  (LONGLONG)Union.bottom + (LONG)Plan->BlurRadius);
+                                  (LONGLONG)Union.left - Reach,
+                                  (LONGLONG)Union.top - Reach,
+                                  (LONGLONG)Union.right + Reach,
+                                  (LONGLONG)Union.bottom + Reach);
     }
 
     DWM_GPU_WINDOW_GEOMETRY Geometry;
     if (!DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
         return FALSE;
     return DwmGpuDamageBounds(OutCapture, CanvasW, CanvasH,
-                              Geometry.Left - (LONG)Plan->BlurRadius,
-                              Geometry.Top - (LONG)Plan->BlurRadius,
-                              Geometry.Left + Geometry.Width + (LONG)Plan->BlurRadius,
-                              Geometry.Top + Geometry.Height + (LONG)Plan->BlurRadius);
+                              Geometry.Left - Reach,
+                              Geometry.Top - Reach,
+                              Geometry.Left + Geometry.Width + Reach,
+                              Geometry.Top + Geometry.Height + Reach);
 }
 } // namespace
 
@@ -385,7 +395,7 @@ DwmBackdropCaptureWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         return TRUE;
     }
 
-    if (!DwmGpuInternalFilterCapture(Capture, Plan.BlurRadius, &g_Backdrop.PendingCapture))
+    if (!DwmGpuInternalFilterCapture(Capture, Plan.Filter, &g_Backdrop.PendingCapture))
         return FALSE;
 
     g_Backdrop.PendingSurfaceId = Window->SurfaceId;
@@ -471,19 +481,26 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
             {
                 return TRUE;
             }
-            if (!DwmGpuInternalFilterCapture(Capture, Plan.BlurRadius, &g_Backdrop.PendingCapture))
+            if (!DwmGpuInternalFilterCapture(Capture, Plan.Filter, &g_Backdrop.PendingCapture))
                 return FALSE;
         }
         const DwmGpuBlurResult &Blur = g_Backdrop.PendingCapture;
         FLOAT CapW = max(1.0f, (FLOAT)(Blur.Bounds.right - Blur.Bounds.left));
         FLOAT CapH = max(1.0f, (FLOAT)(Blur.Bounds.bottom - Blur.Bounds.top));
-        FLOAT TintAlpha = min(Window->BackdropOpacity, 255u) / 255.0f;
-        Data.Extra[1] = (100.0f + DWM_MATERIAL_SATURATION) / 100.0f;
+        /* The window layer tints a theme glass, by the weight of what the window painted. */
+        FLOAT TintAlpha = Window->BackdropGlass != 0 ? 0.0f : min(Window->BackdropOpacity, 255u) / 255.0f;
+        SetGlassSaturation(Data, Window, (100.0f + DWM_MATERIAL_SATURATION) / 100.0f);
         Data.CaptureRect[0] = (FLOAT)Blur.Bounds.left;
         Data.CaptureRect[1] = (FLOAT)Blur.Bounds.top;
         Data.CaptureRect[2] = 1.0f / CapW;
         Data.CaptureRect[3] = 1.0f / CapH;
         SetBrushColor(Data.Brush, (COLORREF)Window->BackdropColor, TintAlpha);
+        if (WinAlpha < 1.0f && DwmBackdropIsThemeGlass(Window))
+        {
+            /* The window layer covers this pass too: both together add up to the window's opacity */
+            FLOAT Opacity = min(Window->BackdropOpacity, 255u) / 255.0f;
+            Data.SourceSize[2] = WinAlpha * (1.0f - Opacity) / (1.0f - Opacity * WinAlpha);
+        }
         DwmGpuInternalSetSampleExtent(Data, *Blur.Texture, Blur.Width, Blur.Height);
         BackdropSrv = Blur.Texture->View;
     }
@@ -510,6 +527,10 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         Data.CaptureRect[1] = (FLOAT)Blur.Bounds.top;
         Data.CaptureRect[2] = 1.0f / CapW;
         Data.CaptureRect[3] = 1.0f / CapH;
+        SetGlassSaturation(Data, Window, 1.0f);
+        /* Plasma squares the window's opacity for its own blur. */
+        if (Plan.Filter & DWM_BACKDROP_FILTER_KAWASE)
+            Data.SourceSize[2] *= WinAlpha;
         SetBrushColor(Data.Brush, 0, 0.0f);
         DwmGpuInternalSetSampleExtent(Data, *Blur.Texture, Blur.Width, Blur.Height);
         for (ULONG i = 0; i < Count; ++i)
