@@ -918,9 +918,20 @@ ScriptObject::Release()
 STDMETHODIMP
 ScriptObject::GetTypeInfoCount(UINT *Count)
 {
+    ITypeInfo *Named = nullptr;
+    std::string Name;
+
     if (!Count)
         return E_INVALIDARG;
-    *Count = m_Interfaces.empty() || !FindBridge(m_Interfaces[0]) ? 0 : 1;
+    *Count = 0;
+    /* an object named after a dispinterface of the type library has that type info, bridged interface or not */
+    if (!m_Interfaces.empty() && FindBridge(m_Interfaces[0]))
+        *Count = 1;
+    else if (DispName(Name) && SUCCEEDED(BridgeNamedTypeInfo(Utf8ToWide(Name), &Named)) && Named)
+    {
+        *Count = 1;
+        Named->Release();
+    }
     return S_OK;
 }
 
@@ -933,14 +944,14 @@ ScriptObject::GetTypeInfo(UINT Index, LCID, ITypeInfo **Info)
     if (!Info)
         return E_INVALIDARG;
     *Info = nullptr;
-    if (!Entry)
-        return DISP_E_BADINDEX;
     if (Index)
         return DISP_E_BADINDEX;
     if (DispName(Name) && SUCCEEDED(BridgeNamedTypeInfo(Utf8ToWide(Name), Info)))
     {
         return S_OK;
     }
+    if (!Entry)
+        return DISP_E_BADINDEX;
     return BridgeTypeInfo(*Entry->Iid, Index, Info);
 }
 
