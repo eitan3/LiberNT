@@ -3,6 +3,7 @@ list(APPEND SOURCE
     BodyWindowEvents.c
     CommentTag.c
     ComputedStyle.c
+    WindowMembers.c
     DocumentCaller.c
     DocumentCommands.c
     DocumentEventsTail.c
