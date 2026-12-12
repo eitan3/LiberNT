@@ -12,7 +12,7 @@
 
 static HMENU s_hMenu;
 static RECT s_Window, s_Items[3];
-static ULONG_PTR s_Props[5], s_Glass[6];
+static UINT_PTR s_Props[5], s_Glass[6];
 static COLORREF s_Corner, s_Padding;
 static POINT s_At = { 100, 100 };
 static BOOL s_Seen;
@@ -33,17 +33,17 @@ MetricsOwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
             GetWindowRect(hwndMenu, &s_Window);
             for (i = 0; i < _countof(s_Items); i++)
                 GetMenuItemRect(NULL, s_hMenu, i, &s_Items[i]);
-            s_Props[0] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_CORNER_RADIUS);
-            s_Props[1] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION);
-            s_Props[2] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_FROM_LT);
-            s_Props[3] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_FROM_RB);
-            s_Props[4] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_CURVE);
-            s_Glass[0] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_SYSTEM_BACKDROP_TYPE);
-            s_Glass[1] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_REGION);
-            s_Glass[2] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_COLOR);
-            s_Glass[3] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_COLORIZATION);
-            s_Glass[4] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_OPACITY);
-            s_Glass[5] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_GLASS);
+            s_Props[0] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_CORNER_RADIUS);
+            s_Props[1] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION);
+            s_Props[2] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_FROM_LT);
+            s_Props[3] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_FROM_RB);
+            s_Props[4] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_CURVE);
+            s_Glass[0] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+            s_Glass[1] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_REGION);
+            s_Glass[2] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_COLOR);
+            s_Glass[3] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_COLORIZATION);
+            s_Glass[4] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_OPACITY);
+            s_Glass[5] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_GLASS);
             {
                 HDC Window = GetWindowDC(hwndMenu), Client = GetDC(hwndMenu);
                 RECT Rect;
