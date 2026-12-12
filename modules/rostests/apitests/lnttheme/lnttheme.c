@@ -2450,6 +2450,8 @@ TrayPageEvent(HWINEVENTHOOK Hook, DWORD Event, HWND hwnd, LONG idObject, LONG id
         g_TrayPopupHidden = TRUE;
     if ((Event == EVENT_OBJECT_DESTROY || Event == EVENT_OBJECT_HIDE) && hwnd == g_TrayEventSearch)
         g_TraySearchGone = TRUE;
+    if (g_TrayPopupHidden || g_TraySearchGone)
+        PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
 }
 
 static BOOL
@@ -6365,8 +6367,12 @@ static BOOL s_DrainAsked;
 static LRESULT CALLBACK
 DrainTaskProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    if (Message == WM_GETICON)
+    if (Message == WM_GETICON && !s_DrainAsked)
+    {
         s_DrainAsked = TRUE;
+        PostMessageW(Window, WM_NULL, 0, 0);
+        return (LRESULT)LoadIconW(NULL, (PCWSTR)IDI_APPLICATION);
+    }
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
@@ -6512,7 +6518,6 @@ TestTaskbarDockSolid(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
             ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &KeyAppId, &Value)), "The task window got no app id\n");
             Store->lpVtbl->Release(Store);
         }
-        ShowWindow(Second, SW_SHOWNOACTIVATE);
         SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Second);
         SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
         GetWindowRect(TaskSwitch, &Grown);
