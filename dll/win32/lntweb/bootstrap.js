@@ -784,7 +784,8 @@
         Object.defineProperty(g, "location", { configurable: true, get: () => location, set: v => go(v) });
         try { Object.defineProperty(document, "location", { configurable: true, get: () => location, set: v => go(v) }); } catch (e) {}
         try { Object.defineProperty(document, "URL", { configurable: true, get: () => rawHref(pageUrl.href) }); } catch (e) {}
-        try { Object.defineProperty(document, "documentURI", { configurable: true, get: () => rawHref(pageUrl.href) }); } catch (e) {}
+        if (loadInfo.mimeName && loadInfo.mimeName !== "HTML Document")
+            try { Object.defineProperty(document, "documentURI", { configurable: true, get: () => rawHref(pageUrl.href) }); } catch (e) {}
         try {
             Object.defineProperty(document, "baseURI", { configurable: true, get: () => {
                 const base = document.querySelector("base[href]");
@@ -6371,8 +6372,54 @@
             }
         }
     };
+    const selectionStore = new WeakMap();
+    const textSelection = control => {
+        let state = selectionStore.get(control);
+        if (!state)
+            selectionStore.set(control, state = { start: 0, end: 0 });
+        return state;
+    };
+    const selectable = control => control.localName === "textarea" ||
+        (control.localName === "input" && !/^(button|checkbox|file|hidden|image|radio|reset|submit)$/i.test(control.getAttribute("type") || ""));
+    const selectionBound = (control, v) => Math.min(Math.max(Math.trunc(Number(v)) || 0, 0), String(control.value ?? "").length);
+    const installTextSelection = document => {
+        for (const tag of ["input", "textarea"]) {
+            const proto = Object.getPrototypeOf(document.createElement(tag));
+            if (!proto || Object.prototype.hasOwnProperty.call(proto, "selectionStart"))
+                continue;
+            Object.defineProperty(proto, "selectionStart", { configurable: true, enumerable: true,
+                get() { return selectable(this) ? textSelection(this).start : null; },
+                set(v) {
+                    if (!selectable(this))
+                        return;
+                    const range = textSelection(this);
+                    range.start = selectionBound(this, v);
+                    if (range.end < range.start)
+                        range.end = range.start;
+                } });
+            Object.defineProperty(proto, "selectionEnd", { configurable: true, enumerable: true,
+                get() { return selectable(this) ? textSelection(this).end : null; },
+                set(v) {
+                    if (!selectable(this))
+                        return;
+                    const range = textSelection(this);
+                    range.end = selectionBound(this, v);
+                    if (range.start > range.end)
+                        range.start = range.end;
+                } });
+            Object.defineProperty(proto, "setSelectionRange", { configurable: true, writable: true, enumerable: true,
+                value: function setSelectionRange(start, end) {
+                    if (!selectable(this))
+                        return;
+                    const range = textSelection(this);
+                    range.start = selectionBound(this, start);
+                    range.end = selectionBound(this, end);
+                } });
+        }
+    };
     const legacyElementSetup = document => {
         legacySetup(document);
+        installTextSelection(document);
         for (const tag of ["img", "input"]) {
             const image = Object.getPrototypeOf(document.createElement(tag));
             if (!image || Object.prototype.hasOwnProperty.call(image, "__lntImageLoad"))
