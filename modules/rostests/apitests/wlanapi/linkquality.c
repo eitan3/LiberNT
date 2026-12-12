@@ -74,6 +74,38 @@ WaitRealRssi(HANDLE Client, const GUID *Interface, DWORD Ms)
     return Rssi;
 }
 
+static VOID WINAPI
+ScanNotification(PWLAN_NOTIFICATION_DATA Data, PVOID Context)
+{
+    if (Data->NotificationSource == WLAN_NOTIFICATION_SOURCE_ACM &&
+        (Data->NotificationCode == wlan_notification_acm_scan_complete ||
+         Data->NotificationCode == wlan_notification_acm_scan_fail))
+    {
+        SetEvent((HANDLE)Context);
+    }
+}
+
+static BOOL
+WaitScan(HANDLE Client, const GUID *Interface)
+{
+    HANDLE Scanned = CreateEventW(NULL, FALSE, FALSE, NULL);
+    DWORD Error;
+
+    ok(Scanned != NULL, "CreateEventW failed: %lu\n", GetLastError());
+    Error = WlanRegisterNotification(Client, WLAN_NOTIFICATION_SOURCE_ACM, FALSE, ScanNotification, Scanned, NULL, NULL);
+    ok(Error == ERROR_SUCCESS, "WlanRegisterNotification failed: %lu\n", Error);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = WlanScan(Client, Interface, NULL, NULL, NULL);
+        ok(Error == ERROR_SUCCESS, "WlanScan failed: %lu\n", Error);
+        if (Error == ERROR_SUCCESS)
+            WaitForSingleObject(Scanned, INFINITE);
+        WlanRegisterNotification(Client, WLAN_NOTIFICATION_SOURCE_NONE, FALSE, NULL, NULL, NULL, NULL);
+    }
+    CloseHandle(Scanned);
+    return Error == ERROR_SUCCESS;
+}
+
 static void
 TestLinkQuality(HANDLE Client, const GUID *Interface)
 {
@@ -86,6 +118,9 @@ TestLinkQuality(HANDLE Client, const GUID *Interface)
     DWORD Error;
     ULONG i;
     LONG Rssi;
+
+    if (!WaitScan(Client, Interface))
+        return;
 
     /* The BSS list carries what the adapter reported for the network. */
     Error = WlanGetNetworkBssList(Client, Interface, NULL, dot11_BSS_type_any, FALSE, NULL, &List);
