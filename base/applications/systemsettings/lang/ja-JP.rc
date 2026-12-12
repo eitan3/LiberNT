@@ -375,6 +375,7 @@ BEGIN
     IDS_TASKBAR_STYLE "タスク バーのスタイル"
     IDS_TASKBAR_STYLE_DESC "タスク バーとスタート メニューのデザイン"
     IDS_FOLLOW_THEME "テーマに従う"
+    IDS_OPT_LOOK_GROUP "テーマのオプション"
     IDS_OPT_LAYOUT_GROUP "レイアウト"
     IDS_OPT_PANEL_ALIGN "タスク バーの位置"
     IDS_OPT_PANEL_ALIGN_DESC "画面下端でのタスク バーの位置"

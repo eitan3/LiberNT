@@ -403,6 +403,10 @@ BuildPersonalization(PageBuilder &page)
         AddAccentChoice(page, themed && !accentSchemed, accentSchemed);
     }
 
+    page.Group(Str(IDS_OPT_LOOK_GROUP));
+    AddThemeLookOptions(page);
+    AddThemeReset(page);
+
     page.Group(Str(IDS_PAGE_BACKGROUND));
     {
         SettingRow &background = page.Navigate(Str(IDS_PAGE_BACKGROUND), Str(IDS_BACKGROUND_DESC), L"image_20_regular",
@@ -426,9 +430,6 @@ BuildPersonalization(PageBuilder &page)
                 (effects & DWM_EFFECT_SHADOWS) != 0, [](int on) { SetEffect(DWM_EFFECT_SHADOWS, on != 0); });
     page.Toggle(Str(IDS_CONTENT_BLUR), Str(IDS_CONTENT_BLUR_DESC), L"window_apps_20_regular",
                 (effects & DWM_EFFECT_CONTENT_BLUR) != 0, [](int on) { SetEffect(DWM_EFFECT_CONTENT_BLUR, on != 0); });
-
-    AddThemeLookOptions(page);
-    AddThemeReset(page);
 
     page.Group(Str(IDS_TASKBAR_DESKTOP));
     if (pEnum)

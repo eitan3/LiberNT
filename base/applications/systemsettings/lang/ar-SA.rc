@@ -371,6 +371,7 @@ BEGIN
     IDS_TASKBAR_STYLE "نمط شريط المهام"
     IDS_TASKBAR_STYLE_DESC "تصميم شريط المهام وقائمة البدء"
     IDS_FOLLOW_THEME "اتباع السمة"
+    IDS_OPT_LOOK_GROUP "خيارات السمة"
     IDS_OPT_LAYOUT_GROUP "التخطيط"
     IDS_OPT_PANEL_ALIGN "موضع شريط المهام"
     IDS_OPT_PANEL_ALIGN_DESC "مكان شريط المهام على امتداد أسفل الشاشة"

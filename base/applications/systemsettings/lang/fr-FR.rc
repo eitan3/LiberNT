@@ -375,6 +375,7 @@ BEGIN
     IDS_TASKBAR_STYLE "Style de la barre des tâches"
     IDS_TASKBAR_STYLE_DESC "Conception de la barre des tâches et du menu Démarrer"
     IDS_FOLLOW_THEME "Suivre le thème"
+    IDS_OPT_LOOK_GROUP "Options du thème"
     IDS_OPT_LAYOUT_GROUP "Disposition"
     IDS_OPT_PANEL_ALIGN "Position de la barre des tâches"
     IDS_OPT_PANEL_ALIGN_DESC "Emplacement de la barre des tâches en bas de l'écran"

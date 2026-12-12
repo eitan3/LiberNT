@@ -375,6 +375,7 @@ BEGIN
     IDS_TASKBAR_STYLE "任务栏样式"
     IDS_TASKBAR_STYLE_DESC "任务栏和开始菜单的设计"
     IDS_FOLLOW_THEME "跟随主题"
+    IDS_OPT_LOOK_GROUP "主题选项"
     IDS_OPT_LAYOUT_GROUP "布局"
     IDS_OPT_PANEL_ALIGN "任务栏位置"
     IDS_OPT_PANEL_ALIGN_DESC "任务栏在屏幕底部的位置"

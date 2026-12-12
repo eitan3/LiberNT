@@ -517,6 +517,7 @@
 #define IDS_DUPLICATE_FROM             1008
 #define IDS_DUPLICATE_FROM_DESC        1009
 #define IDS_DISPLAY_NUMBER             1010
+#define IDS_OPT_LOOK_GROUP             1011
 #define IDS_PAGE_MICROPHONE            1100
 #define IDS_APP_PERMISSIONS            1101
 #define IDS_MICROPHONE_DESC            1102

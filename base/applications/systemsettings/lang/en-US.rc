@@ -376,6 +376,7 @@ BEGIN
     IDS_TASKBAR_STYLE "Taskbar style"
     IDS_TASKBAR_STYLE_DESC "Design of the taskbar and the start menu"
     IDS_FOLLOW_THEME "Follow theme"
+    IDS_OPT_LOOK_GROUP "Theme options"
     IDS_OPT_LAYOUT_GROUP "Layout"
     IDS_OPT_PANEL_ALIGN "Taskbar position"
     IDS_OPT_PANEL_ALIGN_DESC "Where the taskbar sits along the bottom of the screen"
