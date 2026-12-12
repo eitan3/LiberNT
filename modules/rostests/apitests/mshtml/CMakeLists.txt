@@ -6,6 +6,7 @@ list(APPEND SOURCE
     EmptyDocument.c
     ScriptMembers.c
     ComputedStyleInfo.c
+    SvgTagName.c
     WindowMembers.c
     DocumentCaller.c
     DocumentCommands.c
