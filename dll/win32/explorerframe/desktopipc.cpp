@@ -417,10 +417,9 @@ static void WaitForReadyEvent(HANDLE ready, HANDLE process)
 
     /* The new window calls into the shell's CLSID_ShellWindows object, which can live in this apartment */
     if (SUCCEEDED(CoGetApartmentType(&apartment, &qualifier)) &&
-        (apartment == APTTYPE_STA || apartment == APTTYPE_MAINSTA) &&
-        SUCCEEDED(CoWaitForMultipleHandles(COWAIT_DEFAULT, INFINITE, _countof(handles), handles, &index)))
+        (apartment == APTTYPE_STA || apartment == APTTYPE_MAINSTA))
     {
-        return;
+        CoWaitForMultipleHandles(COWAIT_DEFAULT, INFINITE, _countof(handles), handles, &index);
     }
 
     for (;;)

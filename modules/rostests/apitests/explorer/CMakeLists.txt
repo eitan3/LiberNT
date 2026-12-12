@@ -10,6 +10,7 @@ list(APPEND SOURCE
     LiveTheme.c
     MinimizeTarget.c
     OpenFolderCalls.c
+    OpenFolderHotkey.c
     RoundShapes.c
     SecondaryTaskbars.c
     StartButton.c

@@ -28,6 +28,7 @@ extern void func_RoundShapes(void);
 extern void func_DisplayChangeInDisplayChange(void);
 extern void func_MinimizeTarget(void);
 extern void func_OpenFolderCalls(void);
+extern void func_OpenFolderHotkey(void);
 extern void func_SecondaryTaskbarStays(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_StartButton(void);
@@ -70,6 +71,7 @@ const struct test winetest_testlist[] =
     { "DisplayChangeInDisplayChange", func_DisplayChangeInDisplayChange },
     { "MinimizeTarget", func_MinimizeTarget },
     { "OpenFolderCalls", func_OpenFolderCalls },
+    { "OpenFolderHotkey", func_OpenFolderHotkey },
     { "SecondaryTaskbarStays", func_SecondaryTaskbarStays },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "StartButton", func_StartButton },
