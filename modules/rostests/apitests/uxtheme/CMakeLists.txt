@@ -26,6 +26,7 @@ list(APPEND SOURCE
     ThemeDpi.c
     ThemeParts.c
     SetThemeAppProperties.c
+    ThemeReload.c
     ThemeRendering.c
     ThemeShellTransition.c
     ThemeSysSize.c

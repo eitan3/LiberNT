@@ -38,6 +38,7 @@ extern void func_TextScaling(void);
 extern void func_ThemeChangeRedraw(void);
 extern void func_ThemeDpi(void);
 extern void func_ThemeParts(void);
+extern void func_ThemeReload(void);
 extern void func_ThemeRendering(void);
 extern void func_ThemeShellTransition(void);
 extern void func_ThemeSysSize(void);
@@ -81,6 +82,7 @@ const struct test winetest_testlist[] =
     { "SetThemeAppProperties", func_SetThemeAppProperties },
     { "ThemeDpi", func_ThemeDpi },
     { "ThemeParts", func_ThemeParts },
+    { "ThemeReload", func_ThemeReload },
     { "ThemeRendering", func_ThemeRendering },
     { "ThemeShellTransition", func_ThemeShellTransition },
     { "ThemeSysSize", func_ThemeSysSize },

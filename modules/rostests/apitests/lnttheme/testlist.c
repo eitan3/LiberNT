@@ -14,6 +14,7 @@ extern void func_lntoptionstaskbar(void);
 extern void func_lntstartpins(void);
 extern void func_lntstartrefresh(void);
 extern void func_lntpacked(void);
+extern void func_lntreads(void);
 
 const struct test winetest_testlist[] =
 {
@@ -30,5 +31,6 @@ const struct test winetest_testlist[] =
     { "lntstartpins", func_lntstartpins },
     { "lntstartrefresh", func_lntstartrefresh },
     { "lntpacked", func_lntpacked },
+    { "lntreads", func_lntreads },
     { 0, 0 }
 };
