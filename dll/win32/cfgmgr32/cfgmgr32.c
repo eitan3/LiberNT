@@ -89,9 +89,8 @@ static HKEY cache_root_key( HKEY root, const WCHAR *key, const WCHAR **path )
         if (path) *path = key + entry->prefix_len;
 
 #ifdef __REACTOS__
-        if (entry->hkey != (HKEY)-1) return entry->hkey;
-        if (RegOpenKeyExW( root, entry->prefix, 0, KEY_ALL_ACCESS, &hkey ) &&
-            RegOpenKeyExW( root, entry->prefix, 0, KEY_READ, &hkey )) return entry->hkey;
+        /* A caller that may not write the key still reads it: a standard user, a low-integrity or a sandboxed process */
+        if (entry->hkey != (HKEY)-1 || RegOpenKeyExW( root, entry->prefix, 0, MAXIMUM_ALLOWED, &hkey )) return entry->hkey;
 #else
         if (entry->hkey != (HKEY)-1 || RegOpenKeyExW( root, entry->prefix, 0, KEY_ALL_ACCESS, &hkey )) return entry->hkey;
 #endif

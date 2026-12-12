@@ -30,6 +30,8 @@
 #include <pseh/pseh2.h>
 
 #include <wine/plugplay.h>
+#include <winioctl.h>
+#include <drivers/cmapi.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(cfgmgr32);
 
@@ -366,6 +368,55 @@ CfgmgrIsDevicePresent(
     RpcEndExcept;
 
     return ret == CR_SUCCESS;
+}
+
+
+/* The PnP manager answers which interfaces are present to any caller through its device API device, as on Windows:
+ * a sandboxed process cannot reach the PnP service, and still finds its devices */
+PWSTR
+CfgmgrGetPresentInterfaceList(
+    _In_ GUID *InterfaceGuid)
+{
+    CMAPI_INTERFACE_LIST_REQUEST Request;
+    DWORD Size = 64 * sizeof(WCHAR);
+    DWORD Returned;
+    HANDLE Device;
+    PWSTR List = NULL;
+    BOOL Done = FALSE;
+
+    Device = CreateFileW(CMAPI_USER_DEVICE_NAME, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0,
+                         NULL);
+    if (Device == INVALID_HANDLE_VALUE)
+        return NULL;
+
+    Request.InterfaceClassGuid = *InterfaceGuid;
+    while (!Done)
+    {
+        List = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size + 2 * sizeof(WCHAR));
+        if (List == NULL)
+            break;
+
+        if (DeviceIoControl(Device, IOCTL_CMAPI_GET_PRESENT_INTERFACES, &Request, sizeof(Request), List, Size, &Returned,
+                            NULL))
+        {
+            Done = TRUE;
+        }
+        else if (GetLastError() == ERROR_MORE_DATA && Returned == sizeof(ULONG) && *(PULONG)List > Size)
+        {
+            Size = *(PULONG)List;
+            HeapFree(GetProcessHeap(), 0, List);
+            List = NULL;
+        }
+        else
+        {
+            HeapFree(GetProcessHeap(), 0, List);
+            List = NULL;
+            break;
+        }
+    }
+
+    CloseHandle(Device);
+    return List;
 }
 
 

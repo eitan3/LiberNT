@@ -78,6 +78,7 @@ list(APPEND SOURCE
     wow64_native_process.c
     KnownDlls.c
     LdrBaseAddressIndex.c
+    LdrBoundImports.c
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrForwarderPath.c
@@ -125,6 +126,7 @@ list(APPEND SOURCE
     NtFlushInstructionCache.c
     NtFreeVirtualMemory.c
     NtGetContextThread.c
+    NtGetNlsSectionPtr.c
     NtGetCurrentProcessorNumberEx.c
     NtImpersonateAnonymousToken.c
     NtInitializeRegistry.c

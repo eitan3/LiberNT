@@ -184,6 +184,7 @@ extern void func_SendMessageTimeoutBuffer(void);
 extern void func_SendMessageInvalidNestedPointer(void);
 extern void func_SendMessageTimeoutHung(void);
 extern void func_ServiceAccountDesktop(void);
+extern void func_ServiceNotification(void);
 extern void func_SetActiveWindow(void);
 extern void func_SetCursorPos(void);
 extern void func_SetFocus(void);
@@ -414,6 +415,7 @@ const struct test winetest_testlist[] =
     { "SendMessageInvalidNestedPointer", func_SendMessageInvalidNestedPointer },
     { "SendMessageTimeoutHung", func_SendMessageTimeoutHung },
     { "ServiceAccountDesktop", func_ServiceAccountDesktop },
+    { "ServiceNotification", func_ServiceNotification },
     { "SetActiveWindow", func_SetActiveWindow },
     { "SetCursorPos", func_SetCursorPos },
     { "SetFocus", func_SetFocus },

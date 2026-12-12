@@ -181,6 +181,7 @@ list(APPEND SOURCE
     SendMessageTimeoutBuffer.c
     SendMessageInvalidNestedPointer.c
     ServiceAccountDesktop.c
+    ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
     SetCursorPos.c
