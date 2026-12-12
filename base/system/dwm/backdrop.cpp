@@ -109,6 +109,12 @@ SetGlassSaturation(DwmGpuConstants &Data, const DWM_WIN *Window, FLOAT Default)
     Data.Extra[1] = Glass ? DWM_BACKDROP_GLASS_SATURATION(Window->BackdropGlass) / 100.0f : Default;
 }
 
+static ULONG
+SwapRedBlue(ULONG Color)
+{
+    return ((Color & 0xFFu) << 16) | (Color & 0xFF00u) | ((Color >> 16) & 0xFFu);
+}
+
 static COLORREF
 ResolveSolidFallbackColor(const DWM_WIN *Window)
 {
@@ -434,7 +440,16 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         Data.CaptureRect[1] = (FLOAT)Blur.Bounds.top;
         Data.CaptureRect[2] = 1.0f / CapW;
         Data.CaptureRect[3] = 1.0f / CapH;
-        SetBrushColor(Data.Brush, (COLORREF)Window->BackdropColor, TintAlpha);
+        COLORREF TintColor = (COLORREF)Window->BackdropColor;
+        if (Window->BackdropGlass == 0)
+        {
+            ULONG Weight;
+            ULONG Tint = DwmMaterialTint(SwapRedBlue(Window->BackdropColor), SwapRedBlue(Window->BackdropColorization),
+                                         Window->BackdropOpacity, &Weight);
+            TintColor = (COLORREF)SwapRedBlue(Tint);
+            TintAlpha = Weight / 255.0f;
+        }
+        SetBrushColor(Data.Brush, TintColor, TintAlpha);
         if (WinAlpha < 1.0f && DwmBackdropIsThemeGlass(Window))
         {
             /* The window layer covers this pass too: both together add up to the window's opacity */

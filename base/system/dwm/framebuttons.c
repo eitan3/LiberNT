@@ -336,6 +336,19 @@ DwmFrameInterior(const DWM_WIN *Window, RECTL *Interior)
     Interior->bottom = max(Bottom - (LONG)Window->BackdropNcExtendBottom, Interior->top);
 }
 
+BOOL
+DwmFrameFillColor(const DWM_WIN *Window, COLORREF *Color)
+{
+    if ((Window->BlurFlags & (DWM_BLUR_ENABLE | DWM_BLUR_BACKGROUND_EFFECT)) != 0 ||
+        (Window->BackdropType >= DWM_BACKDROP_MAIN && Window->BackdropType <= DWM_BACKDROP_TABBED &&
+         Window->BackdropRegion != 0))
+    {
+        return FALSE;
+    }
+    *Color = GetSysColor((Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0 ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
+    return TRUE;
+}
+
 ULONG
 DwmFrameButtonSignature(const DWM_WIN *Window)
 {

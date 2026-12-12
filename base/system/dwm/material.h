@@ -65,6 +65,28 @@ DwmProgressiveLayerRows(ULONG Layer, LONG Extent, BOOL Bottom, LONG *First, LONG
 #define DWM_MATERIAL_AFTERGLOW_BALANCE    0
 #define DWM_MATERIAL_BLUR_BALANCE         38
 
+static __inline ULONG
+DwmMaterialGlassColor(ULONG BackdropKey, ULONG ColorizationKey)
+{
+    if (((((BackdropKey >> 16) & 0xFFu) * 77 + ((BackdropKey >> 8) & 0xFFu) * 151 + (BackdropKey & 0xFFu) * 28) >> 8) >= 128)
+        return ColorizationKey & 0xFFFFFFu;
+    return (DWM_MATERIAL_GLASS_RED << 16) | (DWM_MATERIAL_GLASS_GREEN << 8) | DWM_MATERIAL_GLASS_BLUE;
+}
+
+/* A material with opacity 0 leaves its tint to the compositor. Returns the colour to lay over the blurred backdrop
+ * and its weight out of 255 */
+static __inline ULONG
+DwmMaterialTint(ULONG BackdropKey, ULONG ColorizationKey, ULONG Opacity, ULONG *Weight)
+{
+    if (Opacity != 0)
+    {
+        *Weight = Opacity > 255u ? 255u : Opacity;
+        return BackdropKey & 0xFFFFFFu;
+    }
+    *Weight = (DWM_MATERIAL_COLOR_BALANCE * 255u + 50u) / 100u;
+    return DwmMaterialGlassColor(BackdropKey, ColorizationKey);
+}
+
 /* BackdropKey and ColorizationKey are the window's material colours as 0xRRGGBB */
 static __inline ULONG
 DwmMaterialGlassPixel(ULONG Under, ULONG BackdropKey, ULONG ColorizationKey)
@@ -72,14 +94,9 @@ DwmMaterialGlassPixel(ULONG Under, ULONG BackdropKey, ULONG ColorizationKey)
     ULONG Red = (Under >> 16) & 0xFFu, Green = (Under >> 8) & 0xFFu, Blue = Under & 0xFFu;
     ULONG Tint = DWM_MATERIAL_COLOR_BALANCE * 256 / 100 +
                  ((DWM_MATERIAL_AFTERGLOW_BALANCE * 256 / 100 * ((Red * 77 + Green * 151 + Blue * 28) >> 8)) >> 8);
-    ULONG GlassRed = DWM_MATERIAL_GLASS_RED, GlassGreen = DWM_MATERIAL_GLASS_GREEN, GlassBlue = DWM_MATERIAL_GLASS_BLUE;
+    ULONG Glass = DwmMaterialGlassColor(BackdropKey, ColorizationKey);
+    ULONG GlassRed = (Glass >> 16) & 0xFFu, GlassGreen = (Glass >> 8) & 0xFFu, GlassBlue = Glass & 0xFFu;
 
-    if (((((BackdropKey >> 16) & 0xFFu) * 77 + ((BackdropKey >> 8) & 0xFFu) * 151 + (BackdropKey & 0xFFu) * 28) >> 8) >= 128)
-    {
-        GlassRed = (ColorizationKey >> 16) & 0xFFu;
-        GlassGreen = (ColorizationKey >> 8) & 0xFFu;
-        GlassBlue = ColorizationKey & 0xFFu;
-    }
     Red = (Red * (DWM_MATERIAL_BLUR_BALANCE * 256 / 100) + GlassRed * Tint) >> 8;
     Green = (Green * (DWM_MATERIAL_BLUR_BALANCE * 256 / 100) + GlassGreen * Tint) >> 8;
     Blue = (Blue * (DWM_MATERIAL_BLUR_BALANCE * 256 / 100) + GlassBlue * Tint) >> 8;

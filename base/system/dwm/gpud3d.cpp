@@ -2340,6 +2340,12 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     Data.Flags[3] = !!(Window->LayerFlags & DWM_LWA_COLORKEY);
     Data.Extra[2] = Frame ? 1.0f : 0.0f;
     Data.Extra[3] = (FLOAT)Premultiplied;
+    COLORREF FrameFill;
+    if (Frame && DwmFrameFillColor(Window, &FrameFill))
+    {
+        SetColor(Data.Brush, FrameFill);
+        Data.Brush[3] = 1.0f;
+    }
     if (Glass)
     {
         SetColor(Data.Brush, Window->BackdropColor);

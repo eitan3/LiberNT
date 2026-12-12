@@ -17,6 +17,9 @@ DwmFrameButtonImage(const DWM_WIN *Window, ULONG Button);
 VOID
 DwmFrameInterior(const DWM_WIN *Window, RECTL *Interior);
 
+BOOL
+DwmFrameFillColor(const DWM_WIN *Window, COLORREF *Color);
+
 ULONG
 DwmFrameButtonSignature(const DWM_WIN *Window);
 

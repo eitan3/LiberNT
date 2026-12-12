@@ -134,7 +134,7 @@ static const char DwmD3dShaderSource[] =
     "                         p.x < frameClient.z && p.y < frameClient.w;\n"
     "    if (!inInterior && (inFrameClient || frameClient.y <= 0.5)) {\n"
     "      s = frameContent(s);\n"
-    "      return float4(s.rgb * wAlpha, s.a * wAlpha);\n"
+    "      return (s+brush*(1.0-s.a))*wAlpha;\n"
     "    }\n"
     "  }\n"
     "  if (flags.z != 0) {\n"
