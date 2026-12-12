@@ -4,6 +4,7 @@ list(APPEND SOURCE
     CommentTag.c
     ComputedStyle.c
     EmptyDocument.c
+    ScriptMembers.c
     WindowMembers.c
     DocumentCaller.c
     DocumentCommands.c
