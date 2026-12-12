@@ -219,7 +219,7 @@ RunInboxReader(PCWSTR Mode, CHAR *Text, DWORD Size)
     Text[0] = 0;
     GetModuleFileNameW(NULL, Self, _countof(Self));
     GetWindowsDirectoryW(Reader, _countof(Reader));
-    lstrcatW(Reader, L"\\Temp\\lntscreader.exe");
+    lstrcatW(Reader, L"\\lntscreader.exe");
     GetWindowsDirectoryW(Output, _countof(Output));
     lstrcatW(Output, L"\\Temp\\lntscreader.txt");
     DeleteFileW(Output);

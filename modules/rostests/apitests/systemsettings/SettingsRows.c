@@ -53,13 +53,33 @@ ContentGutter(HWND Window)
     return 0;
 }
 
+static VOID
+MeasureSettings(SETTINGS *Settings)
+{
+    const UINT Dpi = Settings->Dpi;
+    LONG Space, Width;
+    RECT Client;
+
+    GetClientRect(Settings->Window, &Client);
+    Space = max(0, Client.right - DIP(248) - 2 * DIP(44) - ContentGutter(Settings->Window));
+    Width = min(Space, DIP(800));
+    Settings->Left = DIP(248) + DIP(44) + (Space - Width) / 2;
+    Settings->Right = Settings->Left + Width;
+}
+
+static VOID
+SizeSettings(SETTINGS *Settings, LONG Width, LONG Height)
+{
+    SetWindowPos(Settings->Window, NULL, 0, 0, Width, Height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    MeasureSettings(Settings);
+    RedrawWindow(Settings->Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+}
+
 static BOOL
 OpenSettings(PCWSTR Uri, SETTINGS *Settings)
 {
     WCHAR Path[MAX_PATH], Command[MAX_PATH * 2];
     STARTUPINFOW Startup = { sizeof(Startup) };
-    RECT Client;
-    LONG Space, Width;
     HDC Dc;
     UINT Dpi;
 
@@ -78,11 +98,7 @@ OpenSettings(PCWSTR Uri, SETTINGS *Settings)
     if (!Settings->Window)
         return TRUE;
     Dpi = Settings->Dpi = GetDpiForWindow(Settings->Window);
-    GetClientRect(Settings->Window, &Client);
-    Space = max(0, Client.right - DIP(248) - 2 * DIP(44) - ContentGutter(Settings->Window));
-    Width = min(Space, DIP(800));
-    Settings->Left = DIP(248) + DIP(44) + (Space - Width) / 2;
-    Settings->Right = Settings->Left + Width;
+    MeasureSettings(Settings);
     RedrawWindow(Settings->Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
     Dc = GetDC(Settings->Window);
     Settings->Page = GetPixel(Dc, Settings->Left - DIP(20), DIP(200));
@@ -960,6 +976,7 @@ TestContentGutter(VOID)
     if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
+    SizeSettings(&Settings, DIP(1000), DIP(440));
     GetClientRect(Settings.Window, &Client);
     while ((Bar = FindWindowExW(Settings.Window, Bar, L"ScrollBar", NULL)) != NULL && !IsWindowVisible(Bar))
         ;
@@ -1120,6 +1137,7 @@ TestWrappedTitle(VOID)
     if (!OpenSettings(L"ms-settings:powersleep", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
+    SizeSettings(&Settings, DIP(760), DIP(600));
     while (!Select && (Combo = FindWindowExW(Settings.Window, Combo, L"ComboBox", NULL)) != NULL)
     {
         WCHAR First[64] = L"";
@@ -1191,6 +1209,7 @@ TestWrappedDetail(VOID)
     if (!OpenSettings(L"ms-settings:taskbar", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
+    SizeSettings(&Settings, DIP(760), DIP(600));
     Switch = FindWindowExW(Settings.Window, NULL, L"Button", L"Centre the Start menu");
     ok(Switch != NULL, "The Taskbar page has no Start menu switch\n");
     if (!Switch)

@@ -29,11 +29,12 @@ static BOOL CALLBACK
 FindButton(HWND Window, LPARAM Param)
 {
     SEARCH *Search = (SEARCH *)Param;
-    WCHAR Class[64];
+    WCHAR Class[64], Text[64];
 
     if (!IsWindowVisible(Window) || !IsWindowEnabled(Window))
         return TRUE;
-    if (GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpiW(Class, L"Button"))
+    if (GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpiW(Class, L"Button") &&
+        GetWindowTextW(Window, Text, _countof(Text)) && !lstrcmpW(Text, L"Add"))
     {
         Search->Button = Window;
         return FALSE;

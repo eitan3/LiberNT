@@ -394,7 +394,7 @@ START_TEST(SettingsCaption)
             Screen = GetDC(NULL);
             Back = GetPixel(Screen, Frame.rcWindow.left + Bounds.right - MulDiv(3, Dpi, 96),
                             Frame.rcWindow.top + Bounds.top + MulDiv(3, Dpi, 96));
-            for (Y = Frame.rcWindow.top; Y < Frame.rcWindow.top + MulDiv(48, Dpi, 96); Y++)
+            for (Y = Frame.rcWindow.top + Bounds.top; Y < Frame.rcWindow.top + MulDiv(48, Dpi, 96); Y++)
             {
                 for (X = Frame.rcWindow.left + Bounds.right - MulDiv(30, Dpi, 96);
                      X < Frame.rcWindow.left + Bounds.right - MulDiv(10, Dpi, 96); X++)
@@ -535,6 +535,10 @@ START_TEST(ThemeRepaint)
         HDC Dc;
         COLORREF Before, Card, Pane;
 
+        GetWindowRect(Window, &Client);
+        SetWindowPos(Window, NULL, 0, 0, Client.right - Client.left, GetSystemMetrics(SM_CYSCREEN),
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
         GetClientRect(Window, &Client);
         Dc = GetDC(Window);
         Left = 248 + 44 + (max(0, Client.right - 248 - 2 * 44 - ContentGutter(Window)) -
@@ -569,7 +573,8 @@ START_TEST(ThemeRepaint)
                     Dc = GetDC(Row);
                     Button = GetPixel(Dc, 12, 4);
                     ReleaseDC(Row, Dc);
-                    break;
+                    if (Button != CLR_INVALID)
+                        break;
                 }
             }
             ok(Button == RGB(252, 254, 255),
