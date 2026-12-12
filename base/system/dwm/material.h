@@ -29,9 +29,28 @@ DwmGaussianHalvings(double Sigma, ULONG Most)
 {
     ULONG Count;
 
-    for (Count = 0; Count < Most && Sigma > 4.0; ++Count)
+    for (Count = 0; Count < Most && Sigma > 2.0; ++Count)
         Sigma /= 2.0;
     return Count;
+}
+
+/* Halving a source and stretching the result back blur it too, by this much of the variance in source pixels */
+static __inline double
+DwmGaussianHalvedVariance(ULONG Halvings)
+{
+    double Step = (double)(1u << Halvings);
+
+    return Halvings ? (Step * Step - 1.0) / 12.0 + Step * Step / 6.0 : 0.0;
+}
+
+/* The fifths of a progressive blur a layer shows in, counted from the side without blur */
+static __inline void
+DwmProgressiveLayerRows(ULONG Layer, LONG Extent, BOOL Bottom, LONG *First, LONG *End)
+{
+    LONG Start = (LONG)(Extent * Layer / 5), Stop = (LONG)((Extent * min(Layer + 3, 5) + 4) / 5);
+
+    *First = Bottom ? Start : Extent - Stop;
+    *End = Bottom ? Stop : Extent - Start;
 }
 
 /* Keep the dither below the point where display scaling turns it into grit. */

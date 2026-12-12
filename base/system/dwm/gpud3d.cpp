@@ -250,7 +250,7 @@ struct Compositor
     /* ClientCopies fences the copies Begin makes of new client publications.
      * A copy made after that fence cannot be released early. */
     BOOL CopyingClients, ClientCopiesFenced, ClientCopiesUnfenced;
-    Texture Canvas, Backdrop, PointerImage, PointerInvert, EmptyTexture;
+    Texture Canvas, Backdrop, PointerImage, PointerInvert, EmptyTexture, ShadowTable;
     ID3D11Texture2D *BackBuffer, *Mirror;
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
     ClientSource ClientSources[DWM_MAX_WINDOWS * 2];
@@ -404,6 +404,8 @@ static Shader PlainVariant(Shader Program, const Constants &Data)
         return Program;
     if (Program == DwmShaderCopy)
         return DwmShaderCopyPlain;
+    if (Program == DwmShaderFilter && Data.Flags[0] == 0)
+        return DwmShaderFilterInner;
     if (Program == DwmShaderWindow && Data.Flags[0] == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 &&
         Data.Extra[2] == 0 && Data.Extra[3] == 0)
         return DwmShaderWindowPlain;
@@ -826,7 +828,7 @@ BOOL CreateShaders()
         "QuadVS", "VisualVS",
         "SolidPS", "CopyPS", "WindowPS", "FilterPS", "ShadowPS", "BlurCopyPS", "PointerPS", "VisualPS",
         "BackdropPS", "ChromePS", "BorderPS", "CopyPlainPS", "WindowPlainPS", "WindowOpaquePS",
-        "KawasePS", "ProgressivePS"
+        "KawasePS", "ProgressivePS", "FilterInnerPS"
     };
     static_assert(ARRAYSIZE(Entries) == 2 + ShaderCount, "one entry point per shader");
     for (ULONG Index = 0; Index < ARRAYSIZE(Entries); ++Index)
@@ -2044,6 +2046,27 @@ BOOL FilterCopy(Texture &Target, LONG Width, LONG Height, const Texture &Source,
     return Draw(Target, Filter, Clip, Data, Source.View);
 }
 
+/* Only the taps that can leave the filtered region pay for the mirror at its edges. */
+BOOL DrawMirrored(Texture &Target, const RECT &Clip, LONG Extent, LONG Reach, BOOL Vertical, Constants &Data,
+                  const Texture &Source)
+{
+    LONG Start = Vertical ? Clip.top : Clip.left, Stop = Vertical ? Clip.bottom : Clip.right;
+    LONG First = min(max(Start, Reach), Stop), Last = max(min(Stop, Extent - Reach), First);
+    LONG Edges[] = {Start, First, Last, Stop};
+
+    for (ULONG Index = 0; Index < 3; ++Index)
+    {
+        RECT Part = Clip;
+
+        (Vertical ? Part.top : Part.left) = Edges[Index];
+        (Vertical ? Part.bottom : Part.right) = Edges[Index + 1];
+        Data.Flags[0] = Index != 1;
+        if (!Draw(Target, Filter, Part, Data, Source.View))
+            return FALSE;
+    }
+    return TRUE;
+}
+
 /* Each layer blurs what the layers before it left and shows under its own
  * gradient, mirrored at the edges of the captured region. */
 BOOL FilterProgressive(BlurTarget *Target, const RECT &Bounds)
@@ -2054,15 +2077,25 @@ BOOL FilterProgressive(BlurTarget *Target, const RECT &Bounds)
 
     Target->Width = Width;
     Target->Height = Height;
-    if (!FilterCopy(Target->Result, Width, Height, State.Canvas, Bounds))
+    if (!EnsureScratch(Target->Result, Width, Height, TRUE))
         return FALSE;
+    D3D11_BOX Box = {(UINT)Bounds.left, (UINT)Bounds.top, 0, (UINT)Bounds.right, (UINT)Bounds.bottom, 1};
+    State.Context->CopySubresourceRegion(Target->Result.Resource, 0, 0, 0, 0, State.Canvas.Resource, 0, &Box);
+    LONG Offset = Bounds.top - (Window->y - State.Scene.Space.OriginY);
+    BOOL Bottom = DWM_PROGRESSIVE_SIDE(Window->ProgressiveBlur) == DWM_PROGRESSIVE_BOTTOM;
     for (ULONG Layer = 0; Strength != 0 && Layer < 5; ++Layer)
     {
-        FLOAT Sigma = (FLOAT)Strength / (FLOAT)(1u << (4 - Layer));
+        double Sigma = (double)Strength / (double)(1u << (4 - Layer));
         const Texture *Source = &Target->Result;
-        LONG W = Width, H = Height;
+        LONG W = Width, H = Height, First, End;
         RECT Region = {0, 0, W, H};
         Constants Data = {};
+
+        DwmProgressiveLayerRows(Layer, Window->cy, Bottom, &First, &End);
+        First = max(First - Offset, 0L);
+        End = min(End - Offset, Height);
+        if (First >= End)
+            continue;
 
         ULONG Halvings = DwmGaussianHalvings(Sigma, ARRAYSIZE(State.FilterLevels) - 2);
 
@@ -2074,33 +2107,36 @@ BOOL FilterProgressive(BlurTarget *Target, const RECT &Bounds)
                 return FALSE;
             Source = &State.FilterLevels[Level];
             SetRect(&Region, 0, 0, W, H);
-            Sigma *= 0.5f;
         }
+        Sigma = sqrt(Sigma * Sigma - DwmGaussianHalvedVariance(Halvings)) / (double)(1u << Halvings);
         Texture &Horizontal = Target->Horizontal, &Vertical = State.FilterLevels[ARRAYSIZE(State.FilterLevels) - 1];
         if (!EnsureScratch(Horizontal, W, H, TRUE) || !EnsureScratch(Vertical, W, H, TRUE))
             return FALSE;
+
+        LONG Reach = (LONG)ceil(3.0 * Sigma) + 2;
+        RECT Shown = {0, max(MulDiv(First, H, Height) - 2, 0), W, min(MulDiv(End, H, Height) + 2, H)};
+        RECT Read = {0, max(Shown.top - Reach, 0L), W, min(Shown.bottom + Reach, H)};
         SetRectangle(Data, 0, 0, W, H);
-        BuildGaussian(Sigma, Data);
-        Data.Flags[0] = 1.0f;
+        BuildGaussian((FLOAT)Sigma, Data);
         SetSampleRegion(Data, *Source, Region);
         Data.Filter[0] = 1.0f / Source->Width;
-        if (!Draw(Horizontal, Filter, Region, Data, Source->View))
+        if (!DrawMirrored(Horizontal, Read, W, Reach, FALSE, Data, *Source))
             return FALSE;
         SetSampleRegion(Data, Horizontal, Region);
         Data.Filter[0] = 0;
         Data.Filter[1] = 1.0f / Horizontal.Height;
-        if (!Draw(Vertical, Filter, Region, Data, Horizontal.View))
+        if (!DrawMirrored(Vertical, Shown, H, Reach, TRUE, Data, Horizontal))
             return FALSE;
 
-        RECT Whole = {0, 0, Width, Height};
+        RECT Rows = {0, First, Width, End};
         ZeroMemory(&Data, sizeof(Data));
         SetRectangle(Data, 0, 0, Width, Height);
         SetSampleRegion(Data, Vertical, Region);
-        Data.CaptureRect[1] = (FLOAT)(Bounds.top - (Window->y - State.Scene.Space.OriginY));
+        Data.CaptureRect[1] = (FLOAT)Offset;
         Data.Extra[0] = (FLOAT)Window->cy;
-        Data.Extra[1] = DWM_PROGRESSIVE_SIDE(Window->ProgressiveBlur) == DWM_PROGRESSIVE_BOTTOM;
+        Data.Extra[1] = (FLOAT)Bottom;
         Data.Extra[2] = (FLOAT)Layer;
-        if (!Draw(Target->Result, DwmShaderProgressive, Whole, Data, Vertical.View, NULL, TRUE, TRUE))
+        if (!Draw(Target->Result, DwmShaderProgressive, Rows, Data, Vertical.View, NULL, TRUE, TRUE))
             return FALSE;
     }
     return TRUE;
@@ -2136,16 +2172,18 @@ BOOL FilterGaussian(BlurTarget *Target, const RECT &Bounds, ULONG Radius, BOOL M
     Constants Data = {};
     SetRectangle(Data, 0, 0, FilterWidth, FilterHeight);
     RECT Clip = {0, 0, FilterWidth, FilterHeight};
+    LONG Reach = (LONG)((Radius + Scale - 1) / Scale) + 2;
     BuildWeights((Radius + Scale - 1) / Scale, Data);
-    Data.Flags[0] = (FLOAT)Mirror;
     SetSampleRegion(Data, *Source, Region);
     Data.Filter[0] = Data.SampleExtent[0] / FilterWidth;
-    if (!Draw(Target->Horizontal, Filter, Clip, Data, Source->View))
+    if (Mirror ? !DrawMirrored(Target->Horizontal, Clip, FilterWidth, Reach, FALSE, Data, *Source) :
+                 !Draw(Target->Horizontal, Filter, Clip, Data, Source->View))
         return FALSE;
     SetSampleExtent(Data, Target->Horizontal, FilterWidth, FilterHeight);
     Data.Filter[0] = 0;
     Data.Filter[1] = Data.SampleExtent[1] / FilterHeight;
-    if (!Draw(Target->Result, Filter, Clip, Data, Target->Horizontal.View))
+    if (Mirror ? !DrawMirrored(Target->Result, Clip, FilterHeight, Reach, TRUE, Data, Target->Horizontal) :
+                 !Draw(Target->Result, Filter, Clip, Data, Target->Horizontal.View))
         return FALSE;
     Target->Width = FilterWidth;
     Target->Height = FilterHeight;
@@ -2622,6 +2660,7 @@ static void ReleaseSessionResources(void)
     DwmBackdropResetResources();
     DwmChromeResetResources();
     State.Backdrop.Reset();
+    State.ShadowTable.Reset();
     State.Canvas.Reset();
     State.PointerImage.Reset();
     State.PointerInvert.Reset();
@@ -4121,6 +4160,53 @@ DwmD3dWindowChrome(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
     return DwmChromeRenderWindow(Window, OriginX, OriginY);
 }
 
+static FLOAT
+NormalCdf(FLOAT X)
+{
+    FLOAT Z = fabsf(X), T = 1 / (1 + 0.2316419f * Z);
+    FLOAT P = 0.39894228f * expf(-0.5f * Z * Z) * T *
+              (0.319381530f + T * (-0.356563782f + T * (1.781477937f + T * (-1.821255978f + T * 1.330274429f))));
+
+    return X < 0 ? P : 1 - P;
+}
+
+static FLOAT
+ShadowCoverage(FLOAT Position, FLOAT Extent, FLOAT Sigma)
+{
+    return min(max(NormalCdf((Position + 0.5f) / Sigma) - NormalCdf((Position - Extent + 0.5f) / Sigma), 0.0f), 1.0f);
+}
+
+/* A shadow is the product of a profile across and one down: the first row holds both layers' columns, the second
+ * their rows. */
+static BOOL
+BuildShadowTable(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height, const FLOAT Sigma[2],
+                 const LONG Offset[2], const ULONG Opacity[2], ULONG WindowAlpha)
+{
+    LONG Columns = Bounds->right - Bounds->left, Rows = Bounds->bottom - Bounds->top, Length = max(Columns, Rows);
+    Texture &Table = State.ShadowTable;
+    FLOAT(*Data)[2];
+
+    if ((Table.Resource == NULL || Table.Width < Length) &&
+        !CreateTexture(Table, (Length + 255) & ~255, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT))
+        return FALSE;
+    Data = (FLOAT(*)[2])HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)Table.Width * 2 * sizeof(*Data));
+    if (Data == NULL)
+        return FALSE;
+    for (ULONG Layer = 0; Layer < 2; ++Layer)
+    {
+        for (LONG Index = 0; Index < Columns; ++Index)
+            Data[Index][Layer] = floorf(ShadowCoverage((FLOAT)(Bounds->left + Index - X), (FLOAT)Width, Sigma[Layer]) *
+                                        256 + 0.5f);
+        for (LONG Index = 0; Index < Rows; ++Index)
+            Data[Table.Width + Index][Layer] =
+                floorf(ShadowCoverage((FLOAT)(Bounds->top + Index - Y - Offset[Layer]), (FLOAT)Height, Sigma[Layer]) *
+                       (FLOAT)Opacity[Layer] * (FLOAT)WindowAlpha / 1000);
+    }
+    State.Context->UpdateSubresource(Table.Resource, 0, NULL, Data, (UINT)(Table.Width * sizeof(*Data)), 0);
+    HeapFree(GetProcessHeap(), 0, Data);
+    return TRUE;
+}
+
 BOOL
 DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height,
               FLOAT WideSigma, FLOAT TightSigma, LONG WideOffset, LONG TightOffset, LONG Radius, ULONG WideOpacity,
@@ -4136,14 +4222,13 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
     Data.SourceSize[1] = (FLOAT)Height;
     Data.CaptureRect[0] = (FLOAT)X;
     Data.CaptureRect[1] = (FLOAT)Y;
-    Data.Shadow[0] = WideSigma;
-    Data.Shadow[1] = TightSigma;
-    Data.Shadow[2] = (FLOAT)WideOpacity;
-    Data.Shadow[3] = (FLOAT)TightOpacity;
-    Data.Extra[0] = (FLOAT)Radius;
-    Data.Extra[1] = (FLOAT)WideOffset;
-    Data.Extra[3] = (FLOAT)TightOffset;
-    Data.Extra[2] = (FLOAT)WindowAlpha;
+    Data.ClientRect[0] = (FLOAT)Bounds->left;
+    Data.ClientRect[1] = (FLOAT)Bounds->top;
+    const FLOAT Sigma[2] = {WideSigma, TightSigma};
+    const LONG Offset[2] = {WideOffset, TightOffset};
+    const ULONG Opacity[2] = {WideOpacity, TightOpacity};
+    if (!BuildShadowTable(Bounds, X, Y, Width, Height, Sigma, Offset, Opacity, WindowAlpha))
+        return FALSE;
     LONG L = (LONG)max(Bounds->left, min(Bounds->right, X));
     LONG T = (LONG)max(Bounds->top, min(Bounds->bottom, Y));
     LONG R = (LONG)max(Bounds->left, min(Bounds->right, X + Width));
@@ -4151,8 +4236,9 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
     RECT Parts[] = {{Bounds->left, Bounds->top, Bounds->right, T},
         {Bounds->left, B, Bounds->right, Bounds->bottom}, {Bounds->left, T, L, B}, {R, T, Bounds->right, B}};
     for (ULONG Index = 0; Index < ARRAYSIZE(Parts); ++Index)
-        if (!Draw(State.Canvas, Shadow, ClipDraw(Parts[Index]), Data, NULL, NULL, TRUE))
+        if (!Draw(State.Canvas, Shadow, ClipDraw(Parts[Index]), Data, State.ShadowTable.View, NULL, TRUE))
             return FALSE;
+    Data.Extra[0] = (FLOAT)Radius;
     for (ULONG Index = 0; Radius > 0 && Index < 4; ++Index)
     {
         LONGLONG Left = (Index & 1) ? X + Width - Radius : X;
@@ -4160,7 +4246,7 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
         RECT Corner = {(LONG)max((LONGLONG)Bounds->left, Left), (LONG)max((LONGLONG)Bounds->top, Top),
             (LONG)min((LONGLONG)Bounds->right, Left + Radius), (LONG)min((LONGLONG)Bounds->bottom, Top + Radius)};
         if (Corner.left < Corner.right && Corner.top < Corner.bottom &&
-            !Draw(State.Canvas, Shadow, ClipDraw(Corner), Data, NULL, NULL, TRUE))
+            !Draw(State.Canvas, Shadow, ClipDraw(Corner), Data, State.ShadowTable.View, NULL, TRUE))
             return FALSE;
     }
     return TRUE;

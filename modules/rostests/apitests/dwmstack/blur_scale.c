@@ -10,8 +10,10 @@
 #include <math.h>
 #include "../../../../base/system/dwm/material.h"
 
+#define BAND_ROWS 1000
+
 /* The texels the five layers of a progressive blur read for each pixel of the band: two passes of 3 Sigma either side,
- * two texels a read */
+ * two texels a read, over the rows the layer shows in and the rows those reach */
 static double
 ProgressiveReads(ULONG Strength)
 {
@@ -23,10 +25,43 @@ ProgressiveReads(ULONG Strength)
         double Sigma = Strength / (double)(1u << (4 - Layer));
         ULONG Halvings = DwmGaussianHalvings(Sigma, 2);
         ULONG Radius = (ULONG)ceil(3.0 * Sigma / (1u << Halvings));
+        LONG First, End;
 
-        Reads += 2.0 * (1 + 2 * ((Radius + 1) / 2)) / (1u << (2 * Halvings));
+        DwmProgressiveLayerRows(Layer, BAND_ROWS, TRUE, &First, &End);
+        Reads += 2.0 * (1 + 2 * ((Radius + 1) / 2)) / (1u << (2 * Halvings)) * (End - First) / BAND_ROWS;
     }
     return Reads;
+}
+
+/* Every row where the gradient of a layer is not zero is in the rows of that layer, from either side */
+static VOID
+TestLayerRows(VOID)
+{
+    static const LONG Extents[] = { 1, 4, 5, 76, 88, 148 };
+    ULONG Index, Layer, Side;
+
+    for (Index = 0; Index < _countof(Extents); ++Index)
+    {
+        for (Layer = 0; Layer < 5; ++Layer)
+        {
+            for (Side = 0; Side < 2; ++Side)
+            {
+                LONG First, End, Row, Missed = 0;
+
+                DwmProgressiveLayerRows(Layer, Extents[Index], Side, &First, &End);
+                for (Row = 0; Row < Extents[Index]; ++Row)
+                {
+                    double Fraction = (Side ? Row + 0.5 : Extents[Index] - Row - 0.5) / Extents[Index];
+                    BOOL Shows = Fraction > Layer * 0.2 && (Layer >= 3 || Fraction < (Layer + 3) * 0.2);
+
+                    Missed += Shows && (Row < First || Row >= End);
+                }
+                ok(First >= 0 && End <= Extents[Index] && !Missed,
+                   "Layer %lu of a %ld row band from side %lu misses %ld rows in %ld to %ld\n", Layer, Extents[Index], Side,
+                   Missed, First, End);
+            }
+        }
+    }
 }
 
 START_TEST(blur_scale)
@@ -44,6 +79,7 @@ START_TEST(blur_scale)
         if (Radius >= 24)
             ok(Reads <= 3.0, "radius %lu reads %.1f texels for each pixel it covers\n", Radius, Reads);
     }
-    ok(ProgressiveReads(48) <= 40.0, "the band behind the dock reads %.1f texels for each of its pixels\n",
+    ok(ProgressiveReads(48) <= 10.0, "the band behind the dock reads %.1f texels for each of its pixels\n",
        ProgressiveReads(48));
+    TestLayerRows();
 }
