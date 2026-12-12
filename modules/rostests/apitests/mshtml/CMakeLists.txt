@@ -19,6 +19,7 @@ list(APPEND SOURCE
     HTMLTableElement.c
     HTMLDocument.c
     HTMLStyleSheetImports.c
+    StorageEvent.c
     TextareaInForm.c
     XMLHttpRequestSync.c
     testlist.c)
