@@ -216,23 +216,6 @@ EnsureWallpaperBlurReady(void)
     return TRUE;
 }
 
-static BOOL
-WindowBlurRectToScreen(const DWM_WIN *Window, const RECTL *Region,
-                       LONG OriginX, LONG OriginY, RECT *OutRect)
-{
-    DWM_GPU_WINDOW_GEOMETRY Geometry;
-    LONG CanvasW = DwmGpuInternalCanvasWidth();
-    LONG CanvasH = DwmGpuInternalCanvasHeight();
-
-    if (!DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
-        return FALSE;
-    return DwmGpuDamageBounds(OutRect, CanvasW, CanvasH,
-        Geometry.Left + DwmGpuScaleWindowEdge(max(Region->left, 0), Window->cx, Geometry.Width),
-        Geometry.Top + DwmGpuScaleWindowEdge(max(Region->top, 0), Window->cy, Geometry.Height),
-        Geometry.Left + DwmGpuScaleWindowEdge(min(Region->right, Window->cx), Window->cx, Geometry.Width),
-        Geometry.Top + DwmGpuScaleWindowEdge(min(Region->bottom, Window->cy), Window->cy, Geometry.Height));
-}
-
 static void
 MaterialBounds(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
                LONG *Left, LONG *Top, LONG *Right, LONG *Bottom)
@@ -306,51 +289,6 @@ BuildMaskBands(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
     return Count;
 }
 
-static BOOL
-ComputeLowerSceneCaptureBounds(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *Plan,
-                               const RECTL *BlurRects, LONG OriginX, LONG OriginY,
-                               RECT *OutCapture)
-{
-    LONG CanvasW = DwmGpuInternalCanvasWidth();
-    LONG CanvasH = DwmGpuInternalCanvasHeight();
-    LONG Reach = (Plan->Filter & ~DWM_BACKDROP_FILTER_RADIUS) ? 0 : (LONG)Plan->BlurRadius;
-
-    if (Plan->Effect == DwmBackdropEffectBlurBehind)
-    {
-        RECTL Whole = {0, 0, Window->cx, Window->cy};
-        ULONG Count = Window->BlurRectCount;
-        if (Window->BlurFlags & DWM_BLUR_REGION_ENTIRE_WINDOW)
-        {
-            BlurRects = &Whole;
-            Count = 1;
-        }
-        if (Count == 0 || BlurRects == NULL)
-            return FALSE;
-        RECT Union = {};
-        for (ULONG i = 0; i < Count; ++i)
-        {
-            RECT Part;
-            if (WindowBlurRectToScreen(Window, &BlurRects[i], OriginX, OriginY, &Part))
-                DwmGpuDamageUnion(&Union, &Part);
-        }
-        if (Union.right <= Union.left || Union.bottom <= Union.top)
-            return FALSE;
-        return DwmGpuDamageBounds(OutCapture, CanvasW, CanvasH,
-                                  (LONGLONG)Union.left - Reach,
-                                  (LONGLONG)Union.top - Reach,
-                                  (LONGLONG)Union.right + Reach,
-                                  (LONGLONG)Union.bottom + Reach);
-    }
-
-    DWM_GPU_WINDOW_GEOMETRY Geometry;
-    if (!DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
-        return FALSE;
-    return DwmGpuDamageBounds(OutCapture, CanvasW, CanvasH,
-                              Geometry.Left - Reach,
-                              Geometry.Top - Reach,
-                              Geometry.Left + Geometry.Width + Reach,
-                              Geometry.Top + Geometry.Height + Reach);
-}
 } // namespace
 
 extern "C" void
@@ -389,7 +327,8 @@ DwmBackdropCaptureWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     }
 
     RECT Capture;
-    if (!ComputeLowerSceneCaptureBounds(Window, &Plan, BlurRects, OriginX, OriginY, &Capture) ||
+    if (!DwmGpuBackdropCapture(Window, &Plan, BlurRects, OriginX, OriginY, DwmGpuInternalCanvasWidth(),
+                               DwmGpuInternalCanvasHeight(), &Capture) ||
         !DwmGpuInternalDrawIntersects(Capture))
     {
         return TRUE;
@@ -476,7 +415,8 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
             g_Backdrop.PendingCapture.Texture == NULL)
         {
             RECT Capture;
-            if (!ComputeLowerSceneCaptureBounds(Window, &Plan, BlurRects, OriginX, OriginY, &Capture) ||
+            if (!DwmGpuBackdropCapture(Window, &Plan, BlurRects, OriginX, OriginY, DwmGpuInternalCanvasWidth(),
+                               DwmGpuInternalCanvasHeight(), &Capture) ||
                 !DwmGpuInternalDrawIntersects(Capture))
             {
                 return TRUE;
@@ -536,7 +476,8 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         for (ULONG i = 0; i < Count; ++i)
         {
             RECT Part;
-            if (WindowBlurRectToScreen(Window, &BlurRects[i], OriginX, OriginY, &Part) &&
+            if (DwmGpuBlurRegionRect(Window, &BlurRects[i], OriginX, OriginY, DwmGpuInternalCanvasWidth(),
+                                     DwmGpuInternalCanvasHeight(), &Part) &&
                 !DwmGpuInternalDraw(*Canvas, DwmShaderBackdrop, DwmGpuInternalClipDraw(Part),
                                     Data, Blur.Texture->View, Blur.Texture->View, TRUE, TRUE))
             {

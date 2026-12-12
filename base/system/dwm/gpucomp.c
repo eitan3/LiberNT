@@ -99,7 +99,7 @@ DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_BEGIN);
     Result = DwmD3dBegin(BackdropColor, BackdropPixels, RefreshBackdrop, Damage, DamageCount);
-    DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
+    DptEnd(&g_DwmPresentTrace, Trace, Result, Result ? DwmD3dRedrawnPixels() * sizeof(ULONG) : 0);
     return Result;
 }
 

@@ -259,7 +259,7 @@ struct Compositor
     ULONG LayerDepth;
     FLOAT VisualHostBounds[4];
     FLOAT VisualHostCornerRadius;
-    BlurTarget Blurs[4];
+    BlurTarget Blurs[8];
     Texture FilterLevels[4];
     DWM_GPU_SCENE_CACHE Scene;
     BOOL LowerUnchanged[DWM_MAX_WINDOWS];
@@ -3109,27 +3109,22 @@ PinCachedCaptures(void)
          Pinned + 1 < ARRAYSIZE(State.Blurs); ++Index)
     {
         const DWM_WIN *Window = &State.Scene.Windows[Index];
-        DWM_GPU_WINDOW_GEOMETRY Geometry;
+        const RECTL *Rectangles = NULL;
+        ULONG Filter;
         RECT Bounds;
 
-        ULONG Radius = 0;
-        if ((Window->BackdropType != DWM_BACKDROP_TRANSIENT && !DwmBackdropIsThemeGlass(Window)) ||
-            (Window->BlurFlags & DWM_BLUR_ENABLE) ||
-            !DwmBackdropPlanNeedsLowerSceneCapture(Window, State.Scene.Space.BlurRadius, &Radius) ||
-            (Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW &&
-             Window->DxGlobalShare != 0 && Window->DxUpdateId != 0) ||
-            !State.LowerUnchanged[Index] || Window->AnimFlags != 0 ||
-            !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Geometry))
-            continue;
-        if (!DwmGpuDamageBounds(&Bounds, State.Width, State.Height, Geometry.Left - Radius, Geometry.Top - Radius,
-                                Geometry.Left + Geometry.Width + Radius, Geometry.Top + Geometry.Height + Radius))
+        if (Window->BlurRectBase < State.Scene.BlurRectCount)
+            Rectangles = &State.Scene.BlurRects[Window->BlurRectBase];
+        if (!State.LowerUnchanged[Index] ||
+            !DwmGpuServableCapture(Window, Rectangles, State.Scene.Space.BlurRadius, State.Scene.Space.OriginX,
+                                   State.Scene.Space.OriginY, State.Width, State.Height, &Filter, &Bounds))
             continue;
         DWM_WIN Owner = DwmGpuCacheBlurOwner(Window);
         for (ULONG Slot = 0; Slot < ARRAYSIZE(State.Blurs); ++Slot)
         {
             BlurTarget *Target = &State.Blurs[Slot];
             if (!Target->Pinned && Target->Valid && Target->ValidFrame == State.Frame &&
-                Target->Call == 0 && Target->Radius == Radius && EqualRect(&Target->Bounds, &Bounds) &&
+                Target->Call == 0 && Target->Radius == Filter && EqualRect(&Target->Bounds, &Bounds) &&
                 memcmp(&Target->Owner, &Owner, sizeof(Owner)) == 0)
             {
                 Target->Pinned = TRUE;
@@ -3315,6 +3310,20 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
         State.Backdrop.Width == State.Width && State.Backdrop.Height == State.Height)
         return CopyLayer(State.Backdrop, 0, 0, State.Draw);
     return Draw(State.Canvas, Copy, State.Draw, Data, State.Backdrop.View, NULL, FALSE, FALSE, NULL, NULL, TRUE);
+}
+
+/* The part of the canvas this frame draws, after DwmD3dBegin. */
+ULONGLONG
+DwmD3dRedrawnPixels(void)
+{
+    ULONGLONG Pixels = 0;
+
+    for (ULONG Index = 0; Index < State.Clip.Count; ++Index)
+    {
+        const RECT *Part = &State.Clip.Parts[Index];
+        Pixels += (ULONGLONG)(Part->right - Part->left) * (Part->bottom - Part->top);
+    }
+    return Pixels;
 }
 
 static BOOL

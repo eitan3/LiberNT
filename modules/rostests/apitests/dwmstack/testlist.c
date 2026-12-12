@@ -22,6 +22,7 @@ extern void func_present_cost(void);
 extern void func_resize_frames(void);
 extern void func_background_effect(void);
 extern void func_blur_finish(void);
+extern void func_blur_reuse(void);
 extern void func_blur_scale(void);
 extern void func_dwmstack(void);
 extern void func_dwm_restart(void);
@@ -85,6 +86,7 @@ const struct test winetest_testlist[] =
     { "resize_frames", func_resize_frames },
     { "background_effect", func_background_effect },
     { "blur_finish", func_blur_finish },
+    { "blur_reuse", func_blur_reuse },
     { "blur_scale", func_blur_scale },
     { "dwmstack", func_dwmstack },
     { "rim_light", func_rim_light },

@@ -43,6 +43,7 @@ BOOL DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width,
                   LONG Height, FLOAT WideSigma, FLOAT TightSigma, LONG WideOffset, LONG TightOffset,
                   LONG Radius, ULONG WideOpacity, ULONG TightOpacity, ULONG WindowAlpha);
 BOOL DwmD3dOutline(const DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb);
+ULONGLONG DwmD3dRedrawnPixels(void);
 void DwmD3dBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused);
 BOOL DwmD3dClientCopiesRetired(void);
 BOOL DwmD3dHasPointerImage(void);

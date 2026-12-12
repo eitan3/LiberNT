@@ -4995,6 +4995,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         else if (wasDamaged)
         {
             RECTL Bounds = Shown;
+            PRECTL Damage = &rcDmg;
 
             /* BACK->FRONT already records the exact pixels published. A small
              * GDI update must not invalidate its entire top-level window.
@@ -5003,9 +5004,13 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             if (BackingChanged && !DxPending)
             {
                 Bounds = e->Redirect.BaseDirtyRect;
+                /* Only a whole new front can show a window whose shadow is not composed yet. */
+                if (Bounds.left > 0 || Bounds.top > 0 ||
+                    Bounds.right < e->Redirect.FrontCx || Bounds.bottom < e->Redirect.FrontCy)
+                    Damage = &rcContent;
                 RECTL_vOffsetRect(&Bounds, w->rcWindow.left, w->rcWindow.top);
             }
-            RECTL_bUnionRect(&rcDmg, &rcDmg, &Bounds);
+            RECTL_bUnionRect(Damage, Damage, &Bounds);
         }
         if (wasDamaged)
         {

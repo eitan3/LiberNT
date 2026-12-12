@@ -57,6 +57,73 @@ DwmGpuDamageUnion(RECT *Damage, const RECT *Bounds)
     }
 }
 
+static inline BOOL
+DwmGpuBlurRegionRect(const DWM_WIN *Window, const RECTL *Region, LONG OriginX, LONG OriginY,
+                     LONG Width, LONG Height, RECT *Rect)
+{
+    DWM_GPU_WINDOW_GEOMETRY Geometry;
+
+    if (!DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
+        return FALSE;
+    return DwmGpuDamageBounds(Rect, Width, Height,
+        Geometry.Left + DwmGpuScaleWindowEdge(max(Region->left, 0), Window->cx, Geometry.Width),
+        Geometry.Top + DwmGpuScaleWindowEdge(max(Region->top, 0), Window->cy, Geometry.Height),
+        Geometry.Left + DwmGpuScaleWindowEdge(min(Region->right, Window->cx), Window->cx, Geometry.Width),
+        Geometry.Top + DwmGpuScaleWindowEdge(min(Region->bottom, Window->cy), Window->cy, Geometry.Height));
+}
+
+/* The canvas area a backdrop filters. BlurRects are the window's own blur regions. */
+static inline BOOL
+DwmGpuBackdropCapture(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *Plan, const RECTL *BlurRects,
+                      LONG OriginX, LONG OriginY, LONG Width, LONG Height, RECT *Capture)
+{
+    LONG Reach = (Plan->Filter & ~DWM_BACKDROP_FILTER_RADIUS) ? 0 : (LONG)Plan->BlurRadius;
+    DWM_GPU_WINDOW_GEOMETRY Geometry;
+
+    if (Plan->Effect == DwmBackdropEffectBlurBehind)
+    {
+        RECTL Whole = {0, 0, Window->cx, Window->cy};
+        ULONG Count = Window->BlurRectCount, Index;
+        RECT Union = {0};
+
+        if (Window->BlurFlags & DWM_BLUR_REGION_ENTIRE_WINDOW)
+        {
+            BlurRects = &Whole;
+            Count = 1;
+        }
+        for (Index = 0; BlurRects != NULL && Index < Count; ++Index)
+        {
+            RECT Part;
+
+            if (DwmGpuBlurRegionRect(Window, &BlurRects[Index], OriginX, OriginY, Width, Height, &Part))
+                DwmGpuDamageUnion(&Union, &Part);
+        }
+        return Union.right > Union.left && Union.bottom > Union.top &&
+               DwmGpuDamageBounds(Capture, Width, Height,
+                                  (LONGLONG)Union.left - Reach, (LONGLONG)Union.top - Reach,
+                                  (LONGLONG)Union.right + Reach, (LONGLONG)Union.bottom + Reach);
+    }
+    return DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry) &&
+           DwmGpuDamageBounds(Capture, Width, Height, Geometry.Left - Reach, Geometry.Top - Reach,
+                              Geometry.Left + Geometry.Width + Reach, Geometry.Top + Geometry.Height + Reach);
+}
+
+/* The filter and area of a backdrop that an earlier result can serve whole.
+ * A visual tree can blur again over what its window just drew. */
+static inline BOOL
+DwmGpuServableCapture(const DWM_WIN *Window, const RECTL *BlurRects, ULONG BlurRadius,
+                      LONG OriginX, LONG OriginY, LONG Width, LONG Height, ULONG *Filter, RECT *Capture)
+{
+    DWM_BACKDROP_PLAN Plan;
+
+    if (Window->AnimFlags != 0 || Window->DCompTargetFlags != 0 ||
+        !DwmBackdropPlanNeedsLowerSceneCapture(Window, BlurRadius, NULL))
+        return FALSE;
+    DwmBackdropEvaluatePlan(Window, BlurRadius, &Plan);
+    *Filter = Plan.Filter;
+    return DwmGpuBackdropCapture(Window, &Plan, BlurRects, OriginX, OriginY, Width, Height, Capture);
+}
+
 static inline void
 DwmGpuDamageExpandBlur(RECT *Damage, LONG Width, LONG Height,
                        const DWM_WIN *Windows, ULONG Count,
