@@ -129,14 +129,11 @@ ShellThemeOption(LNT_THEME_OPTION Option, INT Default)
 static inline LONG
 ShellPopupLeft(const RECT *prcScreen, const RECT *prcAnchor, LONG Width, LONG Gap)
 {
-    LONG Center = (prcAnchor->left + prcAnchor->right) / 2, Third = (prcScreen->right - prcScreen->left) / 3;
-    LONG First = prcScreen->left + Gap, Last = prcScreen->right - Gap - Width;
+    LONG Center = (prcAnchor->left + prcAnchor->right) / 2;
 
-    if (Center >= prcScreen->right - Third)
-        return Last;
-    if (Center < prcScreen->left + Third)
-        return First;
-    return max(First, min(Center - Width / 2, Last));
+    if (Center < prcScreen->left + (prcScreen->right - prcScreen->left) / 3)
+        return prcScreen->left + Gap;
+    return prcScreen->right - Gap - Width;
 }
 
 static inline BOOL

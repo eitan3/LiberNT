@@ -543,6 +543,42 @@ START_TEST(lntoptionstaskbar)
         pClearSelection();
 }
 
+/* Win+A opens the control centre in the corner of the tray */
+START_TEST(lntoptionspopups)
+{
+    HWND Taskbar = FindWindowW(L"Shell_TrayWnd", NULL), Flyout;
+    MONITORINFO Monitor = { sizeof(Monitor) };
+    SAVED_SELECTION Saved;
+    RECT Rect = { 0 };
+
+    if (!Taskbar)
+    {
+        skip("No taskbar is running\n");
+        return;
+    }
+    if (!LoadOptions())
+        return;
+    SaveSelection(&Saved);
+    ok(pApply(L"org.libernt.earzu") == S_OK, "Earzu could not be applied\n");
+    WriteOption(L"org.libernt.earzu", LntOptionPanelAlignment, LntPanelAlignCenter);
+    WriteOption(L"org.libernt.earzu", LntOptionTrayPlacement, LntTrayLeftCorner);
+    RefreshTaskbar(Taskbar);
+    GetMonitorInfoW(MonitorFromWindow(Taskbar, MONITOR_DEFAULTTOPRIMARY), &Monitor);
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Taskbar, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));
+    Flyout = FindWindowW(L"TrayQuickSettingsFlyout", NULL);
+    ok(Flyout && IsWindowVisible(Flyout) && GetWindowRect(Flyout, &Rect), "Win+A did not open the control centre\n");
+    ok(Rect.left - Monitor.rcMonitor.left == MulDiv(12, GetDpiForWindow(Taskbar), 96),
+       "The control centre %s is not over the tray in the left corner\n", wine_dbgstr_rect(&Rect));
+    SendMessageW(Taskbar, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));
+    pResetOptions();
+    RestoreSelection(&Saved);
+    if (Saved.HadTheme)
+        pApply(Saved.Theme);
+    else
+        pClearSelection();
+}
+
 static BOOL
 SameList(PCWSTR List, PCWSTR Expected)
 {

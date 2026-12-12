@@ -11,6 +11,7 @@ extern void func_lntsettings(void);
 extern void func_lntscrim(void);
 extern void func_lntoptions(void);
 extern void func_lntoptionstaskbar(void);
+extern void func_lntoptionspopups(void);
 extern void func_lntstartpins(void);
 extern void func_lntstartrefresh(void);
 extern void func_lntpacked(void);
@@ -28,6 +29,7 @@ const struct test winetest_testlist[] =
     { "lntscrim", func_lntscrim },
     { "lntoptions", func_lntoptions },
     { "lntoptionstaskbar", func_lntoptionstaskbar },
+    { "lntoptionspopups", func_lntoptionspopups },
     { "lntstartpins", func_lntstartpins },
     { "lntstartrefresh", func_lntstartrefresh },
     { "lntpacked", func_lntpacked },
