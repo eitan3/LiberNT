@@ -132,6 +132,12 @@ START_TEST(SettingsChoiceCommit)
     Key(Search.Combo, VK_RETURN);
     ok(LogPixels() == 120, "picking 125%% gave LogPixels %lu\n", LogPixels());
 
+    SendMessageW(Search.Combo, CB_SHOWDROPDOWN, TRUE, 0);
+    Key(Search.Combo, VK_UP);
+    Key(Search.Combo, VK_RETURN);
+    ok(LogPixels() == (Before ? Before : 96), "picking the first scale again gave LogPixels %lu, was %lu\n", LogPixels(),
+       Before);
+
 done:
     TerminateProcess(Info.hProcess, 0);
     WaitForSingleObject(Info.hProcess, 5000);

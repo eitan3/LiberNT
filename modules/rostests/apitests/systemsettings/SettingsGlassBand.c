@@ -95,7 +95,7 @@ START_TEST(SettingsGlassBand)
         ok(Key != 0, "The Earzu Settings window has no material key\n");
         ok(Surface == RGB(0, 0, 0),
            "The glass sidebar paints 0x%06lx instead of black where its extended frame shows the material (key "
-           "0x%06Ix)\n", Surface, Key ? Key - 1 : 0);
+           "0x%06lx)\n", Surface, Key ? (ULONG)(Key - 1) : 0);
         ok(Screen != RGB(0, 0, 0) && (!Key || Screen != (COLORREF)(Key - 1)),
            "The glass sidebar shows 0x%06lx on screen instead of the material\n", Screen);
         {
@@ -107,8 +107,8 @@ START_TEST(SettingsGlassBand)
             ok(Tree != NULL && Row > 0 && GetClientRect(Tree, &TreeClient) && TreeClient.bottom > 2 * Row,
                "The Settings navigation list is missing\n");
             ok(!Tree || SendMessageW(Tree, TVM_GETBKCOLOR, 0, 0) == RGB(0, 0, 0),
-               "The navigation list erases with 0x%06Ix instead of black on the glass sidebar\n",
-               Tree ? (ULONG_PTR)SendMessageW(Tree, TVM_GETBKCOLOR, 0, 0) : 0);
+               "The navigation list erases with 0x%06lx instead of black on the glass sidebar\n",
+               Tree ? (ULONG)SendMessageW(Tree, TVM_GETBKCOLOR, 0, 0) : 0);
             if (Tree && Row > 0 && TreeClient.bottom > 2 * Row)
             {
                 Item.x = TreeClient.right - MulDiv(3, GetDpiForWindow(Window), 96);
@@ -121,8 +121,8 @@ START_TEST(SettingsGlassBand)
                 Screen = GetPixel(Dc, Item.x, Item.y);
                 ReleaseDC(NULL, Dc);
                 ok(Surface == RGB(0, 0, 0),
-                   "The navigation list paints 0x%06lx instead of black on the glass sidebar (key 0x%06Ix)\n", Surface,
-                   Key ? Key - 1 : 0);
+                   "The navigation list paints 0x%06lx instead of black on the glass sidebar (key 0x%06lx)\n", Surface,
+                   Key ? (ULONG)(Key - 1) : 0);
                 ok(Screen != RGB(0, 0, 0) && (!Key || Screen != (COLORREF)(Key - 1)),
                    "The navigation list shows 0x%06lx on screen instead of the material\n", Screen);
             }
