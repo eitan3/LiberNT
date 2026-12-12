@@ -31,6 +31,7 @@ extern void func_flush_gone(void);
 extern void func_flush_held(void);
 extern void func_flush_remote(void);
 extern void func_flush_tree(void);
+extern void func_flush_undrawn(void);
 extern void func_frame_content(void);
 extern void func_frame_buttons(void);
 extern void func_frame_outline(void);
@@ -79,6 +80,7 @@ const struct test winetest_testlist[] =
     { "flush_held", func_flush_held },
     { "flush_remote", func_flush_remote },
     { "flush_tree", func_flush_tree },
+    { "flush_undrawn", func_flush_undrawn },
     { "frame_content", func_frame_content },
     { "frame_buttons", func_frame_buttons },
     { "frame_outline", func_frame_outline },
