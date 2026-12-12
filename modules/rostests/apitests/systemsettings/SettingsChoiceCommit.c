@@ -60,50 +60,70 @@ static void Key(HWND Window, WPARAM VirtualKey)
     SendMessageW(Window, WM_KEYDOWN, VirtualKey, 1);
     SendMessageW(Window, WM_KEYUP, VirtualKey, 0xC0000001);
     Sleep(1500);
-    ok(IsWindow(Window), "the Scale choice was destroyed after key %Iu\n", VirtualKey);
 }
 
-START_TEST(SettingsChoiceCommit)
+static void FindSettledScale(SEARCH *Search)
+{
+    HWND Last = Search->Combo;
+    DWORD Stable = GetTickCount(), Begin = GetTickCount();
+
+    while (GetTickCount() - Stable < 3000 && GetTickCount() - Begin < 60000)
+    {
+        Sleep(250);
+        Search->Combo = NULL;
+        EnumChildWindows(Search->Window, FindScale, (LPARAM)Search);
+        if (Search->Combo != Last)
+        {
+            Last = Search->Combo;
+            Stable = GetTickCount();
+        }
+    }
+}
+
+static BOOL OpenDisplayPage(PROCESS_INFORMATION *Info, SEARCH *Search)
 {
     WCHAR Path[MAX_PATH], Command[MAX_PATH + 32];
     STARTUPINFOW Startup = { sizeof(Startup) };
-    PROCESS_INFORMATION Info;
-    SEARCH Search = { 0 };
-    LRESULT Start, Browsed;
-    DWORD Before;
     int i;
 
     GetWindowsDirectoryW(Path, _countof(Path));
     lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
     wsprintfW(Command, L"\"%s\" ms-settings:display", Path);
-    if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
+    if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, Info))
+        return FALSE;
+    ZeroMemory(Search, sizeof(*Search));
+    Search->ProcessId = Info->dwProcessId;
+    for (i = 0; i < 100 && !Search->Combo; i++)
+    {
+        Sleep(200);
+        Search->Window = NULL;
+        EnumWindows(FindTop, (LPARAM)Search);
+        if (Search->Window)
+            EnumChildWindows(Search->Window, FindScale, (LPARAM)Search);
+    }
+    FindSettledScale(Search);
+    return TRUE;
+}
+
+static void CloseDisplayPage(PROCESS_INFORMATION *Info)
+{
+    TerminateProcess(Info->hProcess, 0);
+    WaitForSingleObject(Info->hProcess, 5000);
+    CloseHandle(Info->hProcess);
+    CloseHandle(Info->hThread);
+}
+
+START_TEST(SettingsChoiceCommit)
+{
+    PROCESS_INFORMATION Info;
+    SEARCH Search;
+    LRESULT Start, Browsed;
+    DWORD Before;
+
+    if (!OpenDisplayPage(&Info, &Search))
     {
         skip("systemsettings.exe did not start: %lu\n", GetLastError());
         return;
-    }
-    Search.ProcessId = Info.dwProcessId;
-    for (i = 0; i < 100 && !Search.Combo; i++)
-    {
-        Sleep(200);
-        Search.Window = NULL;
-        EnumWindows(FindTop, (LPARAM)&Search);
-        if (Search.Window)
-            EnumChildWindows(Search.Window, FindScale, (LPARAM)&Search);
-    }
-    {
-        HWND Last = Search.Combo;
-        DWORD Stable = GetTickCount(), Begin = GetTickCount();
-        while (Search.Combo && GetTickCount() - Stable < 3000 && GetTickCount() - Begin < 60000)
-        {
-            Sleep(250);
-            Search.Combo = NULL;
-            EnumChildWindows(Search.Window, FindScale, (LPARAM)&Search);
-            if (Search.Combo != Last)
-            {
-                Last = Search.Combo;
-                Stable = GetTickCount();
-            }
-        }
     }
     ok(Search.Combo != NULL, "the Scale choice of the Display page was not found\n");
     if (!Search.Combo)
@@ -132,6 +152,16 @@ START_TEST(SettingsChoiceCommit)
     Key(Search.Combo, VK_RETURN);
     ok(LogPixels() == 120, "picking 125%% gave LogPixels %lu\n", LogPixels());
 
+    /* The first window now asks for a restart and takes no other choice */
+    CloseDisplayPage(&Info);
+    if (!OpenDisplayPage(&Info, &Search))
+    {
+        ok(FALSE, "systemsettings.exe did not start again: %lu\n", GetLastError());
+        return;
+    }
+    ok(Search.Combo != NULL, "the Scale choice was not found after picking 125%%\n");
+    ok(SendMessageW(Search.Combo, CB_GETCURSEL, 0, 0) == 1, "the Scale choice starts at %Id after picking 125%%\n",
+       (INT_PTR)SendMessageW(Search.Combo, CB_GETCURSEL, 0, 0));
     SendMessageW(Search.Combo, CB_SHOWDROPDOWN, TRUE, 0);
     Key(Search.Combo, VK_UP);
     Key(Search.Combo, VK_RETURN);
@@ -139,8 +169,5 @@ START_TEST(SettingsChoiceCommit)
        Before);
 
 done:
-    TerminateProcess(Info.hProcess, 0);
-    WaitForSingleObject(Info.hProcess, 5000);
-    CloseHandle(Info.hProcess);
-    CloseHandle(Info.hThread);
+    CloseDisplayPage(&Info);
 }

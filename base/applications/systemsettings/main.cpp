@@ -5394,6 +5394,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         }
 
         LocalFree(argv);
+        FinishBroadcasts();
         return failures;
     }
     if (argv)
@@ -5432,6 +5433,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    FinishBroadcasts();
     Shutdown();
     CoUninitialize();
     return (int)msg.wParam;
