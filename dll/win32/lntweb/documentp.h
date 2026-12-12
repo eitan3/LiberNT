@@ -863,6 +863,7 @@ public:
     STDMETHODIMP open(BSTR Url, BSTR Name, BSTR Features, VARIANT_BOOL Replace, IHTMLWindow2 **Result) override;
     STDMETHODIMP close() override;
     STDMETHODIMP focus() override;
+    STDMETHODIMP toString(BSTR *String) override;
 
     STDMETHODIMP EnumConnectionPoints(IEnumConnectionPoints **Points) override;
     STDMETHODIMP FindConnectionPoint(REFIID Iid, IConnectionPoint **Point) override;
@@ -927,6 +928,8 @@ public:
     HRESULT InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
                          UINT *ArgError, IServiceProvider *Caller);
     HRESULT PostMessageCaller(DISPPARAMS *Params, VARIANT *Result, IServiceProvider *Caller);
+    HRESULT WindowMembers(const char *Interface, const char *Name, BridgeKind Kind, VARIANT *Args, UINT Count,
+                          VARIANT *Result);
 
 private:
     LONG m_Refs = 1;
@@ -940,6 +943,8 @@ private:
     WindowServices m_Services{ this };
     IHTMLDocument2 *m_Detached = nullptr;
     LocationProxy *m_Location = nullptr;
+    VARIANT m_Performance{};
+    bool m_OpenerSet = false;
     std::string m_DetachedUrl;
 };
 

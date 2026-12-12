@@ -4944,6 +4944,7 @@
         IOmNavigator: "DispHTMLNavigator", IOmHistory: "DispHTMLHistory", IHTMLScreen: "DispHTMLScreen",
         IHTMLDOMAttribute: "DispHTMLDOMAttribute", IHTMLDOMTextNode: "DispHTMLDOMTextNode", IHTMLCommentElement: "DispHTMLCommentElement",
         IDOMDocumentType: "DispDOMDocumentType", IHTMLDOMRange: "DispHTMLDOMRange", IHTMLElementCollection: "DispHTMLElementCollection", IHTMLW3CComputedStyle: "DispHTMLW3CComputedStyle",
+        IHTMLDOMImplementation: "DispHTMLDOMImplementation",
         IHTMLDOMChildrenCollection: "DispDOMChildrenCollection", IHTMLAttributeCollection: "DispHTMLAttributeCollection",
         IHTMLNamespaceCollection: "DispHTMLNamespaceCollection", IHTMLStyleSheet: "DispHTMLStyleSheet",
         IHTMLStyleSheetsCollection: "DispHTMLStyleSheetsCollection", IHTMLStyleSheetRulesCollection: "DispHTMLStyleSheetRulesCollection",
@@ -7512,6 +7513,9 @@
         "IHTMLWindow6.toStaticHTML": method(html => String(html).replace(/<script[\s\S]*?<\/script>/gi, "")),
         "IHTMLWindow6.msWriteProfilerMark": method(() => {}),
         "IHTMLWindow7.getComputedStyle": method(function (node) { return styleBridge.computed(node && node.nodeType === 1 ? node : null); }),
+        "IHTMLDocument5.implementation": value(() => tagged(document.implementation, documentMode(document) >= 9
+            ? "IHTMLDOMImplementation,IHTMLDOMImplementation2,IDOMImplementation" : "IHTMLDOMImplementation,IDOMImplementation")),
+        "IHTMLDOMImplementation.hasFeature": method(() => false),
         "IHTMLWindow7.styleMedia": value(() => tagged({ type: "screen", matchMedium: () => false }, "IHTMLStyleMedia")),
         "IHTMLEventObj.srcElement": value(function () {
             if (Object.prototype.hasOwnProperty.call(this, "srcElement"))

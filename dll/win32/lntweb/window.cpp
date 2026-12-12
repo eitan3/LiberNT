@@ -16,6 +16,7 @@ Window::Window(Document *Owner) : BridgeImplIHTMLWindow2(this), m_Owner(Owner)
 
 Window::~Window()
 {
+    VariantClear(&m_Performance);
     if (m_Location)
     {
         LocationProxy *Location = m_Location;
@@ -431,6 +432,24 @@ Window::InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
         return Result ? m_Owner->ToVariant(Factory, Result) : S_OK;
     }
 
+    if (Id == DISPID_VALUE && (Flags & DISPATCH_PROPERTYGET) && (!Params || !Params->cArgs))
+    {
+        /* the default value of the window is its object text, as it is for the other objects of the page */
+        BSTR Text = SysAllocString(L"[object]");
+
+        if (!Text)
+            return E_OUTOFMEMORY;
+        if (Result)
+        {
+            VariantInit(Result);
+            V_VT(Result) = VT_BSTR;
+            V_BSTR(Result) = Text;
+        }
+        else
+            SysFreeString(Text);
+        return S_OK;
+    }
+
     const BridgeEntry *Entry = m_Typed.Resolve(WindowBridges, Id);
 
     if (Entry)
@@ -705,7 +724,62 @@ Window::Bridge(const char *Interface, const char *Name, BridgeKind Kind, VARIANT
     }
     if (!strcmp(Interface, "IHTMLWindow4") && !strcmp(Name, "frameElement") && Kind == BridgeKind::Get && m_Owner->FrameParent())
         return FrameElementOf(m_Owner->FrameParent(), static_cast<IHTMLWindow2 *>(this), Result);
-    return m_Owner->BridgeCall("globalThis", Interface, Name, Kind, Args, Count, Result);
+    return WindowMembers(Interface, Name, Kind, Args, Count, Result);
+}
+
+HRESULT
+Window::WindowMembers(const char *Interface, const char *Name, BridgeKind Kind, VARIANT *Args, UINT Count, VARIANT *Result)
+{
+    HRESULT hr = m_Owner->BridgeCall("globalThis", Interface, Name, Kind, Args, Count, Result);
+
+    if (FAILED(hr))
+        return hr;
+    if (!strcmp(Interface, "IHTMLWindow7") && !strcmp(Name, "performance") && Result)
+    {
+        /* performance takes what it is given and gives it back with the same type (dom.c test_window) */
+        if (Kind == BridgeKind::Put && Count >= 1)
+        {
+            VariantClear(&m_Performance);
+            return VariantCopy(&m_Performance, &Args[0]);
+        }
+        if (Kind == BridgeKind::Get && V_VT(&m_Performance) != VT_EMPTY)
+            return VariantCopy(Result, &m_Performance);
+    }
+    else if (!strcmp(Interface, "IHTMLWindow2") && Kind == BridgeKind::Get && Result)
+    {
+        if (!strcmp(Name, "status"))
+        {
+            /* a status that was not set has no text: a NULL string, not an empty one */
+            if (V_VT(Result) == VT_BSTR && !*V_BSTR(Result))
+            {
+                SysFreeString(V_BSTR(Result));
+                V_BSTR(Result) = nullptr;
+            }
+        }
+        else if (!strcmp(Name, "opener"))
+        {
+            /* a window that nobody opened has no opener at all, which is an empty variant, not a null one */
+            if (!m_OpenerSet && V_VT(Result) == VT_NULL)
+                V_VT(Result) = VT_EMPTY;
+        }
+    }
+    else if (!strcmp(Interface, "IHTMLWindow2") && Kind == BridgeKind::Put && !strcmp(Name, "opener"))
+        m_OpenerSet = true;
+    else if (!strcmp(Interface, "IHTMLWindow2") && Kind == BridgeKind::Call && Result && V_VT(Result) == VT_EMPTY &&
+             (!strcmp(Name, "moveBy") || !strcmp(Name, "resizeBy")))
+    {
+        /* the frame was not moved or resized: S_FALSE */
+        return S_FALSE;
+    }
+    return hr;
+}
+
+STDMETHODIMP
+Window::toString(BSTR *String)
+{
+    if (!String)
+        return E_INVALIDARG;
+    return BridgeImplIHTMLWindow2::toString(String);
 }
 
 STDMETHODIMP
