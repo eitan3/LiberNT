@@ -140,6 +140,7 @@ list(APPEND SOURCE
     MonitorArrange.c
     MonitorDpi.c
     MultiMonitor.c
+    SnapZones.c
     PointerRect.c
     MinimizedPosition.c
     ModernUser32.c
