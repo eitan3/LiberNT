@@ -24,6 +24,7 @@ const int g_NumIcons = _countof(g_IconHandlers);
 
 SysTrayIconHandlers_t g_StandaloneHandlers[] = {
     { MOUSE_SERVICE_FLAG, MouseKeys_Init, MouseKeys_Shutdown, MouseKeys_Update, MouseKeys_Message },
+    { MICROPHONE_SERVICE_FLAG, Microphone_Init, Microphone_Shutdown, Microphone_Update, Microphone_Message },
 };
 
 CSysTray::CSysTray() : dwServicesEnabled(0)
@@ -108,8 +109,11 @@ void CSysTray::ConfigurePollTimer()
     // FIXME: VOLUME_SERVICE_FLAG should use mixerOpen(CALLBACK_WINDOW)
     // FIXME: POWER_SERVICE_FLAG should use WM_DEVICECHANGE, WM_POWERBROADCAST
 
+    /* The poll runs while a service that polls is enabled, or the microphone icon is enabled and has something to watch: no
+       enumerator or no notification client yet, or a capture endpoint; its client asks again when they change */
     DWORD fNeedsTimer = VOLUME_SERVICE_FLAG | POWER_SERVICE_FLAG;
-    if (this->dwServicesEnabled & fNeedsTimer)
+    if ((this->dwServicesEnabled & fNeedsTimer) ||
+        ((this->dwServicesEnabled & MICROPHONE_SERVICE_FLAG) && Microphone_NeedsPoll()))
         SetTimer(POLL_TIMER_ID, 2000, NULL);
     else
         KillTimer(POLL_TIMER_ID);
@@ -383,9 +387,17 @@ BOOL CSysTray::ProcessWindowMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM 
 
     case WM_TIMER:
         if (wParam == POLL_TIMER_ID)
+        {
             UpdateIcons();
+            if (this->dwServicesEnabled & MICROPHONE_SERVICE_FLAG)
+                Microphone_Update(this);
+        }
         else
             ProcessIconMessage(uMsg, wParam, lParam, lResult);
+        return TRUE;
+
+    case WM_SYSTRAY_AUDIOCHANGED:
+        ConfigurePollTimer();
         return TRUE;
 
     case WM_SETTINGCHANGE:

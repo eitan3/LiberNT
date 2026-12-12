@@ -25,6 +25,8 @@ IDI_VOLMUTE_CLASSIC ICON "resources/tray/classic/speaker_mute.ico"
 IDI_VOLUME0_CLASSIC ICON "resources/tray/classic/speaker.ico"
 IDI_VOLUME1_CLASSIC ICON "resources/tray/classic/speaker.ico"
 IDI_VOLUME3_CLASSIC ICON "resources/tray/classic/speaker.ico"
+IDI_MICROPHONE ICON "resources/tray/microphone.ico"
+IDI_MICROPHONE_LIGHT ICON "resources/tray/microphone_light.ico"
 
 IDI_BATTCAP0 ICON "resources/tray/battery_0.ico"
 IDI_BATTCAP1 ICON "resources/tray/battery_1.ico"

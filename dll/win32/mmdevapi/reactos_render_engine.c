@@ -19,6 +19,7 @@
 
 #include "reactos_capture_engine.h"
 #include "reactos_render_engine.h"
+#include "pcm_sample.h"
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
@@ -89,6 +90,7 @@ struct local_render_endpoint
     BOOL transport_started;
     BYTE *mix_buffer;
     UINT32 mix_buffer_frames;
+    pcm_dither dither;
     UINT64 completed_frames;
     UINT32 pending_chunk_head;
     UINT32 pending_chunk_count;
@@ -532,89 +534,6 @@ any_started_clients_locked(const struct local_render_endpoint *endpoint)
     return FALSE;
 }
 
-static INT32
-read_pcm_sample(const BYTE *data, WORD bits, WORD valid_bits)
-{
-    UINT32 raw;
-    WORD unused_bits;
-
-    if (!valid_bits || valid_bits > bits)
-        valid_bits = bits;
-    unused_bits = bits - valid_bits;
-
-    switch (bits)
-    {
-        case 8:
-            raw = data[0] & (0xffu << unused_bits);
-            return ((INT32)raw - 128) * 0x1000000;
-        case 16:
-            raw = data[0] | ((UINT32)data[1] << 8);
-            raw &= 0xffffu << unused_bits;
-            return (INT32)(raw << 16);
-        case 24:
-            raw = data[0] | ((UINT32)data[1] << 8) | ((UINT32)data[2] << 16);
-            raw &= 0xffffffu << unused_bits;
-            return (INT32)(raw << 8);
-        case 32:
-            memcpy(&raw, data, sizeof(raw));
-            raw &= 0xffffffffu << unused_bits;
-            return (INT32)raw;
-        default:
-            return 0;
-    }
-}
-
-static void
-write_pcm_sample(BYTE *data, WORD bits, WORD valid_bits, INT32 value)
-{
-    UINT32 raw = (UINT32)value;
-    WORD byte_index = 0;
-    WORD unused_bits;
-
-    if (!valid_bits || valid_bits > bits)
-        valid_bits = bits;
-    unused_bits = bits - valid_bits;
-
-    switch (bits)
-    {
-        case 8:
-            data[0] = (BYTE)(raw >> 24) ^ 0x80;
-            break;
-        case 16:
-            data[0] = (BYTE)(raw >> 16);
-            data[1] = (BYTE)(raw >> 24);
-            break;
-        case 24:
-            data[0] = (BYTE)(raw >> 8);
-            data[1] = (BYTE)(raw >> 16);
-            data[2] = (BYTE)(raw >> 24);
-            break;
-        case 32:
-            memcpy(data, &raw, sizeof(raw));
-            break;
-        default:
-            return;
-    }
-
-    while (unused_bits >= 8)
-    {
-        data[byte_index++] = 0;
-        unused_bits -= 8;
-    }
-    if (unused_bits)
-        data[byte_index] &= (BYTE)(0xffu << unused_bits);
-}
-
-static INT32
-saturate_sample(INT64 sample)
-{
-    if (sample > 0x7fffffffLL)
-        return 0x7fffffff;
-    if (sample < (-0x7fffffffLL - 1))
-        return (-0x7fffffff - 1);
-    return (INT32)sample;
-}
-
 static BOOL
 ensure_mix_buffer(struct local_render_endpoint *endpoint, UINT32 frames)
 {
@@ -804,9 +723,19 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
                     source, endpoint->format.Format.wBitsPerSample, endpoint->format.Samples.wValidBitsPerSample);
             }
 
-            write_pcm_sample(
-                destination + channel * sample_size, endpoint->format.Format.wBitsPerSample,
-                endpoint->format.Samples.wValidBitsPerSample, saturate_sample(mixed_sample));
+            if (endpoint->format.Samples.wValidBitsPerSample < 24)
+            {
+                /* Narrowing the 32-bit mix word to 16 or 8 bits is dithered; 24 and 32 keep every bit */
+                write_pcm_sample_dithered(
+                    destination + channel * sample_size, endpoint->format.Format.wBitsPerSample,
+                    endpoint->format.Samples.wValidBitsPerSample, saturate_sample(mixed_sample), &endpoint->dither);
+            }
+            else
+            {
+                write_pcm_sample(
+                    destination + channel * sample_size, endpoint->format.Format.wBitsPerSample,
+                    endpoint->format.Samples.wValidBitsPerSample, saturate_sample(mixed_sample));
+            }
         }
     }
 
@@ -1050,6 +979,7 @@ create_local_endpoint(
     endpoint->endpoint_index = endpoint_index;
     endpoint->format = *format;
     endpoint->transport_ops = *transport_ops;
+    endpoint->dither = (pcm_dither)PCM_DITHER_INIT;
     if (!get_current_process_start_time(&endpoint->process_start_time))
         ZeroMemory(&endpoint->process_start_time, sizeof(endpoint->process_start_time));
 
@@ -1106,6 +1036,97 @@ find_local_endpoint(DWORD endpoint_index, const WAVEFORMATEXTENSIBLE *format)
             return endpoint;
     }
     return NULL;
+}
+
+/* Whether a slot of a region that may be read only belongs to a live process */
+static BOOL
+slot_is_alive(const struct shared_render_slot *slot, const FILETIME *current_process_start_time)
+{
+    return slot->occupied && process_record_is_alive(slot->process_id, &slot->process_start_time, current_process_start_time);
+}
+
+/* The format the endpoint's shared engine runs at right now, while any process has a client or owns it */
+HRESULT
+reactos_shared_render_live_format(DWORD endpoint_index, WAVEFORMATEXTENSIBLE *format)
+{
+    WCHAR mapping_name[96], mutex_name[104];
+    struct local_render_endpoint *endpoint = NULL;
+    struct shared_render_region *region = NULL;
+    FILETIME process_start_time;
+    HANDLE mapping = NULL, mutex = NULL;
+    HRESULT hr = S_FALSE;
+    BOOL locked = FALSE, live = FALSE;
+    UINT32 i;
+
+    if (!format || FAILED(ensure_endpoint_list()))
+        return E_FAIL;
+    ZeroMemory(&process_start_time, sizeof(process_start_time));
+    get_current_process_start_time(&process_start_time);
+
+    EnterCriticalSection(&endpoint_list_lock);
+    for (endpoint = endpoint_list; endpoint; endpoint = endpoint->next)
+    {
+        if (endpoint->endpoint_index == endpoint_index)
+            break;
+    }
+    if (endpoint)
+    {
+        region = endpoint->region;
+        if (lock_endpoint(endpoint))
+        {
+            locked = TRUE;
+            remove_stale_clients_locked(endpoint);
+        }
+    }
+    LeaveCriticalSection(&endpoint_list_lock);
+
+    if (!region)
+    {
+        swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\ReactOS.CoreAudio.Render.%lu.v3", endpoint_index);
+        swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
+        mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, mapping_name);
+        mutex = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, mutex_name);
+        if (mapping && mutex)
+            region = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(*region));
+        if (region)
+        {
+            DWORD wait = WaitForSingleObject(mutex, 200);
+
+            locked = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+        }
+    }
+
+    if (region && locked && region->magic == RENDER_REGION_MAGIC && region->version == RENDER_REGION_VERSION)
+    {
+        for (i = 0; i < RENDER_CLIENT_CAPACITY; ++i)
+        {
+            if (slot_is_alive(&region->clients[i], &process_start_time))
+            {
+                live = TRUE;
+                break;
+            }
+        }
+        live = live || (region->owner_process_id &&
+                        process_record_is_alive(region->owner_process_id, &region->owner_process_start_time,
+                                                &process_start_time));
+        if (live)
+        {
+            *format = region->format;
+            hr = S_OK;
+        }
+    }
+
+    if (endpoint && locked)
+        unlock_endpoint(endpoint);
+    else if (region && locked)
+        ReleaseMutex(mutex);
+    if (region && !endpoint)
+        UnmapViewOfFile(region);
+    if (mapping)
+        CloseHandle(mapping);
+    if (mutex)
+        CloseHandle(mutex);
+    return hr;
 }
 
 HRESULT

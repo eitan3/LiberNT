@@ -161,6 +161,20 @@ CFunctionGroupNode::AddNode(ULONG NodeId)
         if (NT_SUCCESS(Status))
         {
             PinDefaultAssociation = PinConfigurationDefault.DefaultAssociation;
+            ULONG PinDefault = ((ULONG)PinConfigurationDefault.PortConnectivity << 30) |
+                               ((ULONG)PinConfigurationDefault.Location << 24) |
+                               ((ULONG)PinConfigurationDefault.DefaultDevice << 20) |
+                               ((ULONG)PinConfigurationDefault.ConnectionType << 16) |
+                               ((ULONG)PinConfigurationDefault.Color << 12) |
+                               ((ULONG)PinConfigurationDefault.Misc << 8) |
+                               ((ULONG)PinConfigurationDefault.DefaultAssociation << 4) |
+                               (ULONG)PinConfigurationDefault.Sequence;
+            DPRINT1("HDAUDIO: codec %u pin 0x%02x configuration default 0x%08x (port %u location 0x%02x device %u connection %u color %u misc %u association %u sequence %u)\n",
+                    m_CodecAddress, NodeId, PinDefault,
+                    PinConfigurationDefault.PortConnectivity, PinConfigurationDefault.Location,
+                    PinConfigurationDefault.DefaultDevice, PinConfigurationDefault.ConnectionType,
+                    PinConfigurationDefault.Color, PinConfigurationDefault.Misc,
+                    PinConfigurationDefault.DefaultAssociation, PinConfigurationDefault.Sequence);
         }
     }
 
@@ -174,7 +188,8 @@ CFunctionGroupNode::AddNode(ULONG NodeId)
     if (HasConnectionList)
     {
         // DPRINT1("HDAUDIO: NodeId %x has ConnectionList %x\n", NodeId, ConnectionList);
-        m_Adapter->TransferVerb(VerbTemplate | AC_PAR_CONNLIST_LEN, &ConnectionCount);
+        Status = m_Adapter->TransferVerb(VerbTemplate | AC_PAR_CONNLIST_LEN, &ConnectionCount);
+        // U11: the connection list length's own status decides, not the one of the call before it
         if (NT_SUCCESS(Status))
         {
             LongFormat = (ConnectionCount & 0x80);
@@ -207,6 +222,7 @@ CFunctionGroupNode::AddNode(ULONG NodeId)
     NodeContext->ChannelCount = ChannelCount;
     NodeContext->NodeType = NodeType;
     NodeContext->UnsolCapable = UnsolCapable;
+    NodeContext->InputAmp = (WidgetCaps & AC_WCAP_IN_AMP) ? 1 : 0;
     NodeContext->ConnectionCount = ConnectionCount;
 
     if (OverrideCount)
@@ -476,6 +492,33 @@ CFunctionGroupNode::ClearVisitedState()
     }
 }
 
+ULONG
+NTAPI
+CFunctionGroupNode::GetWidgets(
+    OUT PHDA_WIDGET Widgets,
+    ULONG Max)
+{
+    PLIST_ENTRY Entry;
+    PNODE_CONTEXT NodeContext;
+    ULONG Count = 0;
+
+    /* the widgets as the capture amplifier's selection sees them (capture_amps.h): one record each, its connection list the context's */
+    Entry = m_Nodes.Flink;
+    while (Entry != &m_Nodes && Count < Max)
+    {
+        NodeContext = (PNODE_CONTEXT)CONTAINING_RECORD(Entry, NODE_CONTEXT, ListEntry);
+        Widgets[Count].Id = NodeContext->NodeId;
+        Widgets[Count].Type = NodeContext->NodeType;
+        Widgets[Count].Digital = NodeContext->Digital;
+        Widgets[Count].ConnectionCount = NodeContext->ConnectionCount;
+        Widgets[Count].Connections = NodeContext->Connections;
+        Widgets[Count].InputAmp = NodeContext->InputAmp;
+        Count++;
+        Entry = Entry->Flink;
+    }
+    return Count;
+}
+
 NTSTATUS
 NTAPI
 CFunctionGroupNode::GetNodesWithType(IN UCHAR NodeType, OUT PULONG NodeCount, OUT PULONG *NodesAddress)
@@ -707,6 +750,7 @@ CFunctionGroupNode::GetAmplifierGainMute(
     IN ULONG NodeId,
     IN ULONG Input,
     IN ULONG Right,
+    IN ULONG Index,
     OUT PUCHAR Mute,
     OUT PUCHAR Gain)
 {
@@ -715,7 +759,8 @@ CFunctionGroupNode::GetAmplifierGainMute(
     NTSTATUS Status;
 
     Verb = (m_CodecAddress << 28) | (NodeId << 20) | (AC_VERB_GET_AMP_GAIN_MUTE << 8) |
-    (Input ? AC_AMP_GET_INPUT : AC_AMP_GET_OUTPUT) | (Right ? AC_AMP_GET_RIGHT : AC_AMP_GET_LEFT);
+    (Input ? AC_AMP_GET_INPUT : AC_AMP_GET_OUTPUT) | (Right ? AC_AMP_GET_RIGHT : AC_AMP_GET_LEFT) |
+    (Input ? ((Index << 0) & AC_AMP_GET_INDEX) : 0);
     Status = m_Adapter->TransferVerb(Verb, &Response);
     if (!NT_SUCCESS(Status))
     {
@@ -733,6 +778,7 @@ CFunctionGroupNode::SetAmplifierGainMute(
     IN ULONG NodeId,
     IN ULONG Input,
     IN ULONG Right,
+    IN ULONG Index,
     IN UCHAR Mute,
     IN UCHAR Gain)
 {
@@ -742,7 +788,7 @@ CFunctionGroupNode::SetAmplifierGainMute(
 
     Verb = (m_CodecAddress << 28) | (NodeId << 20) | (AC_VERB_SET_AMP_GAIN_MUTE << 8) |
     (Input ? AC_AMP_SET_INPUT : AC_AMP_SET_OUTPUT) | (Right ? AC_AMP_SET_RIGHT : AC_AMP_SET_LEFT) |
-    (Mute ? AC_AMP_MUTE : 0) | (Gain & AC_AMP_GAIN);
+    (Input ? ((Index << AC_AMP_SET_INDEX_SHIFT) & AC_AMP_SET_INDEX) : 0) | (Mute ? AC_AMP_MUTE : 0) | (Gain & AC_AMP_GAIN);
     Status = m_Adapter->TransferVerb(Verb, &Response);
     if (!NT_SUCCESS(Status))
     {

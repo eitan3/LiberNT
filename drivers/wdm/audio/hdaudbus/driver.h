@@ -99,16 +99,21 @@ static inline void udelay(LONG usec) {
 #define SklHdAudBusDebugLevel DEBUG_LEVEL_ERROR
 #define SklHdAudBusDebugCategories (DBG_INIT | DBG_PNP | DBG_IOCTL)
 
+/* DbgPrint is filtered as the DEFAULT component at INFO level, which the default masks hide; the IHVAUDIO component at ERROR level stays visible */
 #define SklHdAudBusPrint(dbglevel, dbgcategory, fmt, ...) {          \
     if (SklHdAudBusDebugLevel >= dbglevel &&                         \
         (SklHdAudBusDebugCategories & dbgcategory))                 \
 		    {                                                           \
-        DbgPrint(DRIVERNAME);                                   \
-        DbgPrint(fmt, ##__VA_ARGS__);                             \
+        DbgPrintEx(DPFLTR_IHVAUDIO_ID, DPFLTR_ERROR_LEVEL, DRIVERNAME fmt, ##__VA_ARGS__);                             \
 		    }                                                           \
 }
 #else
 #define SklHdAudBusPrint(dbglevel, fmt, ...) {                       \
 }
 #endif
+
+/* A line that carries data the session's log is read for (the NHLT summary, the machine's DMI strings and quirk, the NHLT parse status): printed in every build, as intcdsp's IntcDspLog is (R5-03); the lines that only narrate stay SklHdAudBusPrint's, gated by level and category in the checked build */
+#define SklHdAudBusReport(fmt, ...) {            \
+    DbgPrintEx(DPFLTR_IHVAUDIO_ID, DPFLTR_ERROR_LEVEL, DRIVERNAME fmt, ##__VA_ARGS__);               \
+    }
 #endif

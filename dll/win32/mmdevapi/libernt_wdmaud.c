@@ -39,6 +39,8 @@
 #include "reactos_capture_engine.h"
 #include "reactos_render_engine.h"
 #include "reactos_wavert.h"
+#include "pcm_sample.h"
+#include "endpoint_props.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 
@@ -1056,6 +1058,43 @@ static BOOL query_preferred_wave_format(EDataFlow flow, DWORD index,
     return TRUE;
 }
 
+/*
+ * Whether the driver accepts an exact format, asked through the KS data
+ * intersection. S_OK when it does, S_FALSE when it refuses it and a failure
+ * code when it cannot be asked (an older wdmaud without the IOCTL): callers
+ * fall back to the legacy capability flags then.
+ */
+static HRESULT query_wave_format_supported(EDataFlow flow, DWORD index,
+                                           const WAVEFORMATEX *format)
+{
+    WDMAUD_DEVICE_INFO info;
+    WORD cbSize;
+
+    if (!format)
+        return E_INVALIDARG;
+    cbSize = format->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+             format->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX) ?
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX) : 0;
+
+    ZeroMemory(&info, sizeof(info));
+    info.DeviceType = device_type_from_flow(flow);
+    info.DeviceIndex = index;
+    memcpy(&info.u.WaveFormatExtensible, format, sizeof(WAVEFORMATEX));
+    if (cbSize)
+        memcpy((BYTE *)&info.u.WaveFormatExtensible + sizeof(WAVEFORMATEX),
+               (const BYTE *)format + sizeof(WAVEFORMATEX), cbSize);
+    info.u.WaveFormatEx.cbSize = cbSize;
+
+    if (!wdmaud_ioctl(IOCTL_QUERY_WAVE_FORMAT, &info))
+    {
+        DWORD error = GetLastError();
+
+        return error == ERROR_NOT_SUPPORTED ? AUDCLNT_E_UNSUPPORTED_FORMAT :
+               HRESULT_FROM_WIN32(error ? error : ERROR_GEN_FAILURE);
+    }
+    return info.Flags ? S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
+}
+
 static DWORD query_endpoint_state(EDataFlow flow, DWORD index)
 {
     WDMAUD_DEVICE_INFO info;
@@ -1093,10 +1132,11 @@ static void get_device_display_name(EDataFlow flow, DWORD index, WCHAR *name, UI
 
     if (caps_name && caps_name[0])
         lstrcpynW(name, caps_name, name_len);
+    /* no name from the driver: the endpoint is not named by the wave device's index, which changes with the devices present (FD-02) */
     else if (flow == eCapture)
-        swprintf(name, name_len, L"ReactOS WDMAUD Capture %lu", index);
+        swprintf(name, name_len, L"ReactOS WDMAUD Capture");
     else
-        swprintf(name, name_len, L"ReactOS WDMAUD Render %lu", index);
+        swprintf(name, name_len, L"ReactOS WDMAUD Render");
 }
 
 static unsigned int align_uint(unsigned int value, unsigned int align)
@@ -1173,58 +1213,140 @@ static void fill_endpoint_ids(struct get_endpoint_ids_params *params)
 
 static DWORD channel_mask_from_count(WORD channels)
 {
-    switch (channels)
-    {
-        case 1:
-            return KSAUDIO_SPEAKER_MONO;
-        case 2:
-            return KSAUDIO_SPEAKER_STEREO;
-        case 4:
-            return KSAUDIO_SPEAKER_QUAD;
-        case 6:
-            return KSAUDIO_SPEAKER_5POINT1;
-        case 8:
-            return KSAUDIO_SPEAKER_7POINT1;
-        default:
-            return KSAUDIO_SPEAKER_DIRECTOUT;
-    }
+    DWORD mask;
+
+    return endpoint_physical_speakers(channels, &mask) ? mask : KSAUDIO_SPEAKER_DIRECTOUT;
 }
 
-static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+static void set_pcm_format(WAVEFORMATEXTENSIBLE *fmt, DWORD samples_per_sec, WORD bits_per_sample, WORD channels);
+static BOOL is_pcm_format(const WAVEFORMATEX *fmt);
+static HRESULT validate_pcm_format(const WAVEFORMATEX *fmt);
+static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt);
+static BOOL fill_shared_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt);
+static void copy_wdmaud_format(WAVEFORMATEXTENSIBLE *dst, const WAVEFORMATEX *src);
+
+/* The format the driver prefers for an endpoint, before the user's choice */
+static BOOL fill_driver_format(EDataFlow flow, DWORD index, WAVEFORMATEXTENSIBLE *fmt, DWORD *formats, WORD *max_channels)
 {
     WDMAUD_DEVICE_INFO caps;
-    DWORD index = 0, formats = 0, preferred;
+    DWORD preferred;
     DWORD samples_per_sec = 48000;
     WORD bits_per_sample = 16, channels = 2;
+
+    *formats = 0;
+    *max_channels = 0;
+    if (query_device_caps(flow, index, &caps))
+    {
+        if (flow == eCapture && caps.u.WaveInCaps.wChannels)
+        {
+            channels = caps.u.WaveInCaps.wChannels;
+            *formats = caps.u.WaveInCaps.dwFormats;
+        }
+        else if (flow == eRender && caps.u.WaveOutCaps.wChannels)
+        {
+            channels = caps.u.WaveOutCaps.wChannels;
+            *formats = caps.u.WaveOutCaps.dwFormats;
+        }
+        *max_channels = channels;
+    }
+
+    /* Win11 opens capture endpoints at 44.1 kHz and render endpoints at 48 kHz when the pin admits both */
+    if (flow == eCapture && (*formats & WAVE_FORMAT_4S16))
+        preferred = WAVE_FORMAT_4S16;
+    else
+        preferred = RosSoundChooseBestLegacyFormat(*formats);
+    if (preferred)
+        RosSoundLegacyFlagToWaveFormatFields(preferred, &samples_per_sec, &bits_per_sample, &channels);
+    else if (query_preferred_wave_format(flow, index, fmt))
+        return TRUE;
+
+    set_pcm_format(fmt, samples_per_sec, bits_per_sample, channels);
+    return TRUE;
+}
+
+BOOL reactos_driver_device_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+{
+    DWORD index = 0, formats;
     EDataFlow parsed_flow = flow;
+    WORD max_channels;
+
+    if (!device || !parse_device_name(device, &parsed_flow, &index) || is_loopback_device_name(device))
+        return FALSE;
+    return fill_driver_format(parsed_flow, index, fmt, &formats, &max_channels);
+}
+
+/*
+ * Windows 11 mixes in the "Default Format" the user picked for the endpoint
+ * (PKEY_AudioEngine_DeviceFormat) when the device still offers it.
+ */
+static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+{
+    WAVEFORMATEXTENSIBLE user;
+    DWORD index = 0, formats, flag;
+    EDataFlow parsed_flow = flow;
+    WORD max_channels;
+    char name[64];
+    HRESULT hr;
 
     if (device)
         parse_device_name(device, &parsed_flow, &index);
 
-    if (query_device_caps(parsed_flow, index, &caps))
+    fill_driver_format(parsed_flow, index, fmt, &formats, &max_channels);
+
+    format_device_name(parsed_flow, index, name, sizeof(name));
+    if (!reactos_user_device_format(parsed_flow, name, &user) ||
+        FAILED(validate_pcm_format(&user.Format)) ||
+        user.Format.nChannels > max_channels)
     {
-        if (parsed_flow == eCapture && caps.u.WaveInCaps.wChannels)
-        {
-            channels = caps.u.WaveInCaps.wChannels;
-            formats = caps.u.WaveInCaps.dwFormats;
-        }
-        else if (parsed_flow == eRender && caps.u.WaveOutCaps.wChannels)
-        {
-            channels = caps.u.WaveOutCaps.wChannels;
-            formats = caps.u.WaveOutCaps.dwFormats;
-        }
+        return TRUE;
     }
 
-    /* Win11 opens capture endpoints at 44.1 kHz and render endpoints at 48 kHz when the pin admits both */
-    if (parsed_flow == eCapture && (formats & WAVE_FORMAT_4S16))
-        preferred = WAVE_FORMAT_4S16;
-    else
-        preferred = RosSoundChooseBestLegacyFormat(formats);
-    if (preferred)
-        RosSoundLegacyFlagToWaveFormatFields(preferred, &samples_per_sec, &bits_per_sample, &channels);
-    else if (query_preferred_wave_format(parsed_flow, index, fmt))
+    /* The driver's answer covers every depth and rate; the legacy flags are
+       the fallback for a wdmaud that cannot be asked. */
+    hr = query_wave_format_supported(parsed_flow, index, &user.Format);
+    if (hr == S_OK)
+    {
+        copy_wdmaud_format(fmt, &user.Format);
         return TRUE;
+    }
+    if (FAILED(hr) && hr != AUDCLNT_E_UNSUPPORTED_FORMAT)
+    {
+        flag = RosSoundWaveFormatFieldsToLegacyFlag(user.Format.nSamplesPerSec, user.Format.wBitsPerSample,
+                                                    user.Format.nChannels);
+        if (flag && (formats & flag))
+            set_pcm_format(fmt, user.Format.nSamplesPerSec, user.Format.wBitsPerSample, user.Format.nChannels);
+    }
+    return TRUE;
+}
 
+/*
+ * The mix format of a shared stream: a shared engine that is already running
+ * keeps its format for the streams it serves, so streams opened from now on
+ * run on that engine until the last of them goes away instead of failing to
+ * open; the user's format applies again to the next engine of the endpoint.
+ */
+static BOOL fill_shared_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+{
+    WAVEFORMATEXTENSIBLE live = { { 0 } };
+    EDataFlow parsed_flow = flow;
+    DWORD index = 0;
+    HRESULT hr = S_FALSE;
+
+    if (!fill_mix_format(device, flow, fmt))
+        return FALSE;
+    if (device)
+        parse_device_name(device, &parsed_flow, &index);
+    if (parsed_flow == eRender)
+        hr = reactos_shared_render_live_format(index, &live);
+    else if (parsed_flow == eCapture)
+        hr = reactos_shared_capture_live_format(index, &live);
+    if (hr == S_OK && validate_pcm_format(&live.Format) == S_OK)
+        *fmt = live;
+    return TRUE;
+}
+
+static void set_pcm_format(WAVEFORMATEXTENSIBLE *fmt, DWORD samples_per_sec, WORD bits_per_sample, WORD channels)
+{
     ZeroMemory(fmt, sizeof(*fmt));
     fmt->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
     fmt->Format.nChannels = (WORD)channels;
@@ -1236,8 +1358,6 @@ static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENS
     fmt->Samples.wValidBitsPerSample = fmt->Format.wBitsPerSample;
     fmt->dwChannelMask = channel_mask_from_count(channels);
     fmt->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
-
-    return TRUE;
 }
 
 static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
@@ -1275,18 +1395,76 @@ static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
     return buffer;
 }
 
+/* The endpoint properties the driver's side answers: devenum.c's devicepath_key and the physical
+ * speakers of sdk/include/psdk/mmdeviceapi.idl (PKEY_AudioEndpoint_PhysicalSpeakers) from the wave
+ * connector the endpoint's pin resolves to, and the device interface's wave filter path with the
+ * "{2}." prefix as Windows 11 reports it */
+
+/* Whether a property key is Key */
+static BOOL is_property_key(const PROPERTYKEY *prop, const PROPERTYKEY *key)
+{
+    return prop->pid == key->pid && IsEqualGUID(&prop->fmtid, &key->fmtid);
+}
+
 static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
 {
+    static const PROPERTYKEY devicepath_key = {
+        {0xb3f8fa53, 0x0004, 0x438e, {0x90, 0x03, 0x51, 0xa4, 0x6e, 0x13, 0x9b, 0xfc}}, 2
+    };
+    static const PROPERTYKEY speakers_key = {
+        {0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}}, 3
+    };
     static const PROPERTYKEY deviceinterface_key = {
         {0x233164c8, 0x1b2c, 0x4c7d, {0xbc, 0x68, 0xb6, 0x71, 0x68, 0x7a, 0x25, 0x67}}, 1
     };
     static const WCHAR prefix[] = L"{2}.";
+
+    PROPVARIANT *value = params->value;
+    WAVEFORMATEXTENSIBLE format;
     EDataFlow flow;
-    DWORD index;
+    DWORD answer, index;
     WCHAR *path;
+    ULONG pin;
     unsigned int size;
+    HRESULT hr;
 
     assert(params && params->prop && params->value && params->buffer_size);
+
+    if (is_property_key(params->prop, &devicepath_key))
+    {
+        hr = reactos_wave_connector(params->guid, &path, &pin);
+        if (FAILED(hr))
+            return hr;
+        size = (lstrlenW(path) + 1) * sizeof(WCHAR);
+        /* the caller allocates the string's buffer and asks again */
+        if (params->buffer && *params->buffer_size >= size)
+        {
+            memcpy(params->buffer, path, size);
+            value->vt = VT_LPWSTR;
+            value->pwszVal = params->buffer;
+            hr = S_OK;
+        }
+        else
+        {
+            hr = E_NOT_SUFFICIENT_BUFFER;
+        }
+        free(path);
+        *params->buffer_size = size;
+        return hr;
+    }
+
+    if (is_property_key(params->prop, &speakers_key))
+    {
+        if (reactos_driver_device_format(params->device, params->flow, &format) &&
+            endpoint_physical_speakers(format.Format.nChannels, &answer))
+        {
+            value->vt = VT_UI4;
+            value->ulVal = answer;
+            return S_OK;
+        }
+        return E_NOTIMPL;
+    }
+
     if (IsEqualGUID(&params->prop->fmtid, &PKEY_AudioEndpoint_FormFactor.fmtid) &&
         params->prop->pid == PKEY_AudioEndpoint_FormFactor.pid)
     {
@@ -1316,8 +1494,8 @@ static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
     }
     swprintf(params->buffer, size / sizeof(WCHAR), L"%ls%ls", prefix, path);
     free(path);
-    params->value->vt = VT_LPWSTR;
-    params->value->pwszVal = params->buffer;
+    value->vt = VT_LPWSTR;
+    value->pwszVal = params->buffer;
     return S_OK;
 }
 
@@ -1565,6 +1743,14 @@ static HRESULT validate_format(const char *device, EDataFlow flow, const WAVEFOR
 
     if (device)
         parse_device_name(device, &parsed_flow, &index);
+
+    /* An exclusive stream is what the application and the device exchange
+       directly: any format the driver accepts goes, at any depth. */
+    hr = query_wave_format_supported(parsed_flow, index, fmt);
+    if (hr == S_OK)
+        return S_OK;
+    if (hr == AUDCLNT_E_UNSUPPORTED_FORMAT)
+        return hr;
 
     if (!query_device_caps(parsed_flow, index, &caps))
         return AUDCLNT_E_DEVICE_INVALIDATED;
@@ -2118,9 +2304,6 @@ failed:
     return FALSE;
 }
 
-static INT32 read_pcm_sample(const BYTE *data, WORD bits, WORD valid_bits);
-static void write_pcm_sample(BYTE *data, WORD bits, WORD valid_bits,
-                             INT32 value);
 
 /* Grows one of the stream's frame buffers in place. Shared by every buffer the
    stream owns so the overflow guard and growth policy exist in one place. */
@@ -3374,7 +3557,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     {
         BOOL conversion;
 
-        if (!fill_mix_format(params->device, params->flow, &mix) ||
+        if (!fill_shared_mix_format(params->device, params->flow, &mix) ||
             !shared_render_conversion_supported(params->fmt, &mix.Format,
                                                 (params->flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM) != 0))
         {
@@ -3515,7 +3698,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     {
         if (flow == eCapture)
         {
-            if (!fill_mix_format(params->device, params->flow, &mix))
+            if (!fill_shared_mix_format(params->device, params->flow, &mix))
             {
                 params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
                 goto failed;
@@ -3531,7 +3714,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
         {
             WAVEFORMATEXTENSIBLE engine_format;
 
-            if (!fill_mix_format(params->device, params->flow, &mix))
+            if (!fill_shared_mix_format(params->device, params->flow, &mix))
             {
                 params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
                 goto failed;
@@ -4378,79 +4561,6 @@ static NTSTATUS reactos_release_capture_buffer(struct release_capture_buffer_par
     return STATUS_SUCCESS;
 }
 
-static INT32 read_pcm_sample(const BYTE *data, WORD bits, WORD valid_bits)
-{
-    UINT32 raw;
-    WORD unused_bits;
-
-    if (!valid_bits || valid_bits > bits)
-        valid_bits = bits;
-    unused_bits = bits - valid_bits;
-
-    switch (bits)
-    {
-        case 8:
-            raw = data[0] & (0xffu << unused_bits);
-            return ((INT32)raw - 128) * 0x1000000;
-        case 16:
-            raw = data[0] | ((UINT32)data[1] << 8);
-            raw &= 0xffffu << unused_bits;
-            return (INT32)(raw << 16);
-        case 24:
-            raw = data[0] | ((UINT32)data[1] << 8) |
-                  ((UINT32)data[2] << 16);
-            raw &= 0xffffffu << unused_bits;
-            return (INT32)(raw << 8);
-        case 32:
-            memcpy(&raw, data, sizeof(raw));
-            raw &= 0xffffffffu << unused_bits;
-            return (INT32)raw;
-        default:
-            return 0;
-    }
-}
-
-static void write_pcm_sample(BYTE *data, WORD bits, WORD valid_bits,
-                             INT32 value)
-{
-    UINT32 raw = (UINT32)value;
-    WORD byte_index = 0;
-    WORD unused_bits;
-
-    if (!valid_bits || valid_bits > bits)
-        valid_bits = bits;
-    unused_bits = bits - valid_bits;
-
-    switch (bits)
-    {
-        case 8:
-            data[0] = (BYTE)(raw >> 24) ^ 0x80;
-            break;
-        case 16:
-            data[0] = (BYTE)(raw >> 16);
-            data[1] = (BYTE)(raw >> 24);
-            break;
-        case 24:
-            data[0] = (BYTE)(raw >> 8);
-            data[1] = (BYTE)(raw >> 16);
-            data[2] = (BYTE)(raw >> 24);
-            break;
-        case 32:
-            memcpy(data, &raw, sizeof(raw));
-            break;
-        default:
-            return;
-    }
-
-    while (unused_bits >= 8)
-    {
-        data[byte_index++] = 0;
-        unused_bits -= 8;
-    }
-    if (unused_bits)
-        data[byte_index] &= (BYTE)(0xffu << unused_bits);
-}
-
 static UINT32 convert_capture_frames(struct reactos_stream *stream, const BYTE *source, UINT32 source_frames, BYTE *destination, UINT32 destination_capacity)
 {
     const WAVEFORMATEX *source_format = &stream->device_format.Format;
@@ -4888,7 +4998,7 @@ static NTSTATUS reactos_is_format_supported(struct is_format_supported_params *p
         WAVEFORMATEXTENSIBLE mix;
 
         params->result =
-            fill_mix_format(params->device, params->flow, &mix) &&
+            fill_shared_mix_format(params->device, params->flow, &mix) &&
             shared_render_conversion_supported(params->fmt_in, &mix.Format, FALSE) ?
                 S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
         return STATUS_SUCCESS;
@@ -4939,7 +5049,7 @@ static NTSTATUS reactos_get_loopback_capture_device(struct get_loopback_capture_
 
 static NTSTATUS reactos_get_mix_format(struct get_mix_format_params *params)
 {
-    fill_mix_format(params->device, params->flow, params->fmt);
+    fill_shared_mix_format(params->device, params->flow, params->fmt);
     float_mix_format_from_device(params->fmt);
     params->result = S_OK;
     return STATUS_SUCCESS;

@@ -5,9 +5,12 @@ list(APPEND SOURCE
     buspdo.cpp
     fdo.cpp
     hdac_controller.cpp
+    hdac_bdl.c
     hdac_stream.cpp
     hdaudio.cpp
     nhlt.cpp
+    policy.c
+    policy_dmi.c
     sgpc.cpp
     sklhdaudbus.cpp
     sof-tplg.cpp)
@@ -17,7 +20,7 @@ set_module_type(hdaudbus kmdfdriver)
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
     target_compile_options(hdaudbus PRIVATE -Wno-write-strings)
 endif()
-target_link_libraries(hdaudbus libcntpr ${PSEH_LIB})
+target_link_libraries(hdaudbus libcntpr ${PSEH_LIB} nhlt)
 add_importlibs(hdaudbus wdfldr ntoskrnl hal)
 add_cd_file(TARGET hdaudbus DESTINATION reactos/system32/drivers FOR all)
 add_driver_inf(hdaudbus hdaudbus.inf)

@@ -3946,8 +3946,9 @@ VOID TrayVolume_SetCachedState(int nPercent, BOOL bMute)
 
 #define TFY_WM_VOLUMECHANGED (WM_APP + 43)
 
+/* bDeviceChanged: the default output changed, so the flyouts show another device */
 static VOID
-TfyBroadcastVolume(VOID)
+TfyBroadcastVolume(BOOL bDeviceChanged = FALSE)
 {
     static const LPCWSTR s_Classes[] = { L"TrayVolumeFlyout", L"TrayQuickSettingsFlyout", L"ROSVolumeMixer" };
 
@@ -3955,7 +3956,7 @@ TfyBroadcastVolume(VOID)
     {
         HWND hwnd = NULL;
         while ((hwnd = FindWindowExW(NULL, hwnd, s_Classes[i], NULL)) != NULL)
-            PostMessageW(hwnd, TFY_WM_VOLUMECHANGED, 0, 0);
+            PostMessageW(hwnd, TFY_WM_VOLUMECHANGED, bDeviceChanged, 0);
     }
     PlasmaTray_Refresh();
 }
@@ -4011,7 +4012,10 @@ public:
     STDMETHODIMP OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR pwstrDefaultDeviceId)
     {
         if (flow == eRender && role == eMultimedia)
+        {
             SetEvent(m_hDeviceChanged);
+            TfyBroadcastVolume(TRUE);
+        }
         return S_OK;
     }
 
@@ -5826,6 +5830,24 @@ BOOL TrayVolume_HandleAppCommand(UINT uAppCmd)
 
 VOID TrayMixer_Open(const RECT *prcAnchor);
 
+/* Outlives the flyout: a device menu's modal loop can return after the window was destroyed under it */
+struct TFYMENU_GUARD
+{
+    LONG References;
+    BOOL Alive;
+};
+
+/* The guard's release as each flyout's OnDestroy makes it: for a flyout whose Create failed, whose OnDestroy never runs (R7-05) */
+static VOID TfyMenuGuardRelease(TFYMENU_GUARD **ppGuard)
+{
+    if (!*ppGuard)
+        return;
+    (*ppGuard)->Alive = FALSE;
+    if (!InterlockedDecrement(&(*ppGuard)->References))
+        delete *ppGuard;
+    *ppGuard = NULL;
+}
+
 class CTrayVolumeWnd :
     public CWindowImpl<CTrayVolumeWnd, CWindow, CTrayFlyoutTraits>,
     public CTrayFlyoutAnimation
@@ -5852,18 +5874,27 @@ public:
     int m_iHotRow;
     BOOL m_bHotMute;
     BOOL m_bHotMixer;
+    BOOL m_bHotDevice;
+    BOOL m_bMenu;
+    BOOL m_bRebuildAfterMenu;
     BOOL m_bTracking;
+    TFYMENU_GUARD *m_pMenuGuard;
     SIZE m_size;
-    RECT m_rcMasterRow, m_rcMasterSlider, m_rcMasterMute, m_rcMixerLink;
+    RECT m_rcMasterRow, m_rcMasterSlider, m_rcMasterMute, m_rcMixerLink, m_rcDevice;
 
     CTrayVolumeWnd() : m_bComVolume(FALSE), m_bAudioLoaded(FALSE), m_bOpenBelow(FALSE),
                        m_hFont(NULL), m_hFontSmall(NULL),
                        m_nMaster(0), m_bMasterMute(FALSE),
                        m_iDragRow(-2), m_iHotRow(-2), m_bHotMute(FALSE), m_bHotMixer(FALSE),
-                       m_bTracking(FALSE)
+                       m_bHotDevice(FALSE), m_bMenu(FALSE), m_bRebuildAfterMenu(FALSE), m_bTracking(FALSE),
+                       m_pMenuGuard(NULL)
     {
         ZeroMemory(&m_Pal, sizeof(m_Pal));
         ZeroMemory(&m_size, sizeof(m_size));
+        ZeroMemory(&m_rcDevice, sizeof(m_rcDevice));
+        m_pMenuGuard = new TFYMENU_GUARD();
+        m_pMenuGuard->References = 1;
+        m_pMenuGuard->Alive = TRUE;
         m_nMaster = (int)InterlockedCompareExchange(&g_TfyAudioPercent, 0, 0);
         m_bMasterMute = InterlockedCompareExchange(&g_TfyAudioMute, 0, 0) != 0;
         StringCchCopyW(m_szDevice, _countof(m_szDevice), L"Speakers");
@@ -6016,6 +6047,7 @@ public:
         m_size.cx = Sc(320);
         int y = Sc(10);
 
+        SetRect(&m_rcDevice, Sc(8), Sc(6), m_size.cx - Sc(8), Sc(8) + Sc(20));
         y += Sc(20);
         SetRect(&m_rcMasterRow, Sc(8), y, m_size.cx - Sc(8), y + Sc(40));
         LayoutSliderRow(&m_rcMasterRow, &m_rcMasterMute, &m_rcMasterSlider);
@@ -6199,7 +6231,16 @@ public:
         HGDIOBJ hFontOld = SelectObject(hdcMem, m_hFontSmall);
 
         WCHAR szBuf[128];
-        RECT rcDevice = { Sc(12), Sc(8), rc.right - Sc(12), Sc(8) + Sc(18) };
+        if (m_bHotDevice || m_bMenu)
+        {
+            HBRUSH hbrHot = CreateSolidBrush(TfyMix(m_Pal.PanelBg, m_Pal.HotFill, 140));
+            FillRect(hdcMem, &m_rcDevice, hbrHot);
+            DeleteObject(hbrHot);
+        }
+        RECT rcChevron = { m_rcDevice.right - Sc(16), (m_rcDevice.top + m_rcDevice.bottom) / 2 - Sc(6),
+                           m_rcDevice.right - Sc(4), (m_rcDevice.top + m_rcDevice.bottom) / 2 + Sc(6) };
+        TfyDrawFluent(hdcMem, &rcChevron, IDI_FLU_CHEVDOWN);
+        RECT rcDevice = { m_rcDevice.left + Sc(4), m_rcDevice.top, rcChevron.left - Sc(4), m_rcDevice.bottom };
         SetTextColor(hdcMem, m_Pal.DimText);
         StringCchPrintfW(szBuf, _countof(szBuf), L"%s \x2014 %d", m_szDevice, m_nMaster);
         DrawTextW(hdcMem, szBuf, -1, &rcDevice,
@@ -6343,12 +6384,14 @@ public:
         const RECT *prcSlider;
         int iRow = RowHitTest(pt, &bMute, &prcSlider);
         BOOL bMixer = PtInRect(&m_rcMixerLink, pt);
+        BOOL bDevice = PtInRect(&m_rcDevice, pt);
 
-        if (iRow != m_iHotRow || bMute != m_bHotMute || bMixer != m_bHotMixer)
+        if (iRow != m_iHotRow || bMute != m_bHotMute || bMixer != m_bHotMixer || bDevice != m_bHotDevice)
         {
             m_iHotRow = iRow;
             m_bHotMute = bMute;
             m_bHotMixer = bMixer;
+            m_bHotDevice = bDevice;
             InvalidateRect(NULL, FALSE);
         }
         if (!m_bTracking)
@@ -6363,11 +6406,12 @@ public:
     LRESULT OnMouseLeave(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         m_bTracking = FALSE;
-        if (m_iHotRow != -2 || m_bHotMixer)
+        if (m_iHotRow != -2 || m_bHotMixer || m_bHotDevice)
         {
             m_iHotRow = -2;
             m_bHotMute = FALSE;
             m_bHotMixer = FALSE;
+            m_bHotDevice = FALSE;
             InvalidateRect(NULL, FALSE);
         }
         return 0;
@@ -6441,7 +6485,59 @@ public:
             FadeOut();
             TrayMixer_Open(&rcSelf);
         }
+        else if (PtInRect(&m_rcDevice, pt))
+        {
+            ShowDeviceMenu();
+        }
         return 0;
+    }
+
+    /* Windows 11 lists the output devices behind the volume slider and makes the chosen one the default */
+    VOID ShowDeviceMenu()
+    {
+        CAtlArray<TFYAUDIODEV> Devices;
+        TFYMENU_GUARD *pGuard = m_pMenuGuard;
+
+        EnsureAudioLoaded();
+        TfyEnumRenderDevices(m_pEnum, Devices);
+        if (Devices.GetCount() == 0 || m_bMenu || !pGuard)
+            return;
+        InterlockedIncrement(&pGuard->References);
+        HMENU hMenu = CreatePopupMenu();
+        if (!hMenu)
+        {
+            if (!InterlockedDecrement(&pGuard->References))
+                delete pGuard;
+            return;
+        }
+        for (SIZE_T i = 0; i < Devices.GetCount(); i++)
+            AppendMenuW(hMenu, MF_STRING | (Devices[i].bDefault ? MF_CHECKED : 0), (UINT_PTR)(i + 1), Devices[i].szName);
+        POINT pt = { m_rcDevice.left, m_rcDevice.bottom + Sc(2) };
+        ClientToScreen(&pt);
+        m_bMenu = TRUE;
+        InvalidateRect(NULL, FALSE);
+        int cmd = TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                                   pt.x, pt.y, m_hWnd, NULL);
+        DestroyMenu(hMenu);
+        /* The flyout may have been destroyed under the menu: nothing of it is touched unless the guard says it lives */
+        BOOL bAlive = pGuard->Alive;
+        if (!InterlockedDecrement(&pGuard->References))
+        {
+            delete pGuard;
+            bAlive = FALSE;
+        }
+        if (!bAlive)
+            return;
+        m_bMenu = FALSE;
+        if (cmd > 0 && (SIZE_T)cmd <= Devices.GetCount() && !Devices[cmd - 1].bDefault)
+            TfySetDefaultRenderDevice(Devices[cmd - 1].szId);
+        /* A default-device change that arrived under the menu rebuilds the flyout now that its copy is gone */
+        if (m_bRebuildAfterMenu)
+        {
+            m_bRebuildAfterMenu = FALSE;
+            PostMessage(TFY_WM_VOLUMECHANGED, TRUE, 0);
+        }
+        InvalidateRect(NULL, FALSE);
     }
 
     LRESULT OnMouseWheel(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
@@ -6456,7 +6552,7 @@ public:
 
     LRESULT OnActivate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
-        if (LOWORD(wParam) == WA_INACTIVE)
+        if (LOWORD(wParam) == WA_INACTIVE && !m_bMenu)
             FadeOut();
         return 0;
     }
@@ -6477,6 +6573,13 @@ public:
         KillTimer(TFY_TIMER_ANIM);
         KillTimer(TFY_TIMER_AUDIOLOAD);
         FreeRows();
+        if (m_pMenuGuard)
+        {
+            m_pMenuGuard->Alive = FALSE;
+            if (!InterlockedDecrement(&m_pMenuGuard->References))
+                delete m_pMenuGuard;
+            m_pMenuGuard = NULL;
+        }
         m_pSessionMgr.Release();
         m_pEndpointVolume.Release();
         m_pDevice.Release();
@@ -6489,6 +6592,21 @@ public:
 
     LRESULT OnVolumeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
+        /* Another default output: show its name, volume and sessions. The device menu holds its own
+         * device list, so the rebuild waits until it closes. */
+        if (wParam && m_bAudioLoaded && m_iDragRow == -2 && m_AnimPhase != TFY_CLOSE)
+        {
+            if (m_bMenu)
+            {
+                m_bRebuildAfterMenu = TRUE;
+                return 0;
+            }
+            BuildAudio();
+            Layout();
+            Reposition();
+            InvalidateRect(NULL, FALSE);
+            return 0;
+        }
         if (m_iDragRow != -1)
         {
             m_nMaster = (int)InterlockedCompareExchange(&g_TfyAudioPercent, 0, 0);
@@ -6558,6 +6676,7 @@ VOID TrayVolume_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 
     if (!pVolume->Create(hwndOwner, CWindow::rcDefault, NULL))
     {
+        TfyMenuGuardRelease(&pVolume->m_pMenuGuard);
         delete pVolume;
         return;
     }
@@ -6633,15 +6752,20 @@ public:
     RECT m_rcDeviceGroup, m_rcAppsGroup, m_rcDevLabel;
     SIZE m_size;
     int m_nTick;
+    /* declared last, as the constructor initialises it last (the compiler's reorder warning) */
+    TFYMENU_GUARD *m_pMenuGuard;
 
     CVolumeMixerWnd() : m_bAudioLoaded(FALSE), m_hFont(NULL), m_hFontSmall(NULL),
                         m_nMaster(0), m_bMasterMute(FALSE), m_bMasterActive(TRUE),
                         m_fMasterPeak(0.0f), m_bDevHot(FALSE), m_bMenu(FALSE), m_bTracking(FALSE),
-                        m_iDragCol(-2), m_nTick(0)
+                        m_iDragCol(-2), m_nTick(0), m_pMenuGuard(NULL)
     {
         ZeroMemory(&m_Pal, sizeof(m_Pal));
         ZeroMemory(&m_size, sizeof(m_size));
         ZeroMemory(&m_rcDevLabel, sizeof(m_rcDevLabel));
+        m_pMenuGuard = new TFYMENU_GUARD();
+        m_pMenuGuard->References = 1;
+        m_pMenuGuard->Alive = TRUE;
         ZeroMemory(&m_rcMasterMeter, sizeof(m_rcMasterMeter));
         m_nMaster = (int)InterlockedCompareExchange(&g_TfyAudioPercent, 0, 0);
         m_bMasterMute = InterlockedCompareExchange(&g_TfyAudioMute, 0, 0) != 0;
@@ -7155,12 +7279,19 @@ public:
 
     VOID ShowDeviceMenu()
     {
+        TFYMENU_GUARD *pGuard = m_pMenuGuard;
+
         EnsureAudioLoaded();
-        if (m_Devices.GetCount() == 0 || m_bMenu)
+        if (m_Devices.GetCount() == 0 || m_bMenu || !pGuard)
             return;
+        InterlockedIncrement(&pGuard->References);
         HMENU hMenu = CreatePopupMenu();
         if (!hMenu)
+        {
+            if (!InterlockedDecrement(&pGuard->References))
+                delete pGuard;
             return;
+        }
         for (SIZE_T i = 0; i < m_Devices.GetCount(); i++)
         {
             AppendMenuW(hMenu, MF_STRING | (m_Devices[i].bDefault ? MF_CHECKED : 0),
@@ -7173,8 +7304,17 @@ public:
         InvalidateRect(NULL, FALSE);
         int cmd = TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
                                    pt.x, pt.y, m_hWnd, NULL);
-        m_bMenu = FALSE;
         DestroyMenu(hMenu);
+        /* The flyout may have been destroyed under the menu: nothing of it is touched unless the guard says it lives (R3-05's guard, FC-02) */
+        BOOL bAlive = pGuard->Alive;
+        if (!InterlockedDecrement(&pGuard->References))
+        {
+            delete pGuard;
+            bAlive = FALSE;
+        }
+        if (!bAlive)
+            return;
+        m_bMenu = FALSE;
         if (cmd > 0 && (SIZE_T)cmd <= m_Devices.GetCount() && !m_Devices[cmd - 1].bDefault)
         {
             TfySetDefaultRenderDevice(m_Devices[cmd - 1].szId);
@@ -7485,6 +7625,14 @@ public:
         KillTimer(TFY_TIMER_MIXSTATE);
         KillTimer(TFY_TIMER_MIXMETER);
         FreeCols();
+        /* the device menu's guard dies with the window: a menu still open under it reads so and touches nothing of the flyout (R3-05's guard, FC-02) */
+        if (m_pMenuGuard)
+        {
+            m_pMenuGuard->Alive = FALSE;
+            if (!InterlockedDecrement(&m_pMenuGuard->References))
+                delete m_pMenuGuard;
+            m_pMenuGuard = NULL;
+        }
         m_pSessionMgr.Release();
         m_pMasterMeter.Release();
         m_pEndpointVolume.Release();
@@ -7578,6 +7726,7 @@ VOID TrayMixer_Open(const RECT *prcAnchor)
 
     if (!pMixer->Create(NULL, CWindow::rcDefault, NULL))
     {
+        TfyMenuGuardRelease(&pMixer->m_pMenuGuard);
         delete pMixer;
         return;
     }
@@ -11904,6 +12053,8 @@ public:
     WCHAR m_szEzDevice[128];
     RECT m_rcEzConn, m_rcEzSide, m_rcEzFocus, m_rcEzEdit, m_rcEzMedia;
     RECT m_rcEzRow[3], m_rcEzOrb[3], m_rcEzMini[2], m_rcEzMediaBtn[3];
+    /* declared last, as the constructor initialises it last (the compiler's reorder warning) */
+    TFYMENU_GUARD *m_pMenuGuard;
 
     CTrayQuickSettingsWnd() : m_hwndOwner(NULL), m_hFont(NULL), m_hFontTitle(NULL), m_hFontSmall(NULL),
                               m_cTiles(0), m_bHasWlan(FALSE), m_bWifiOn(FALSE), m_bNetConnected(FALSE),
@@ -11913,7 +12064,7 @@ public:
                               m_iHot(TFY_QSHIT_NONE), m_iPressed(TFY_QSHIT_NONE), m_bTracking(FALSE),
                               m_bPane(FALSE), m_iPaneSlider(-1), m_hFontPaneTitle(NULL), m_hFontPane(NULL),
                               m_hFontPaneSmall(NULL), m_bEarzu(FALSE), m_bEzMedia(FALSE), m_hFontEzTitle(NULL),
-                              m_hFontEzBody(NULL), m_hFontEzStrong(NULL), m_hFontEzMini(NULL)
+                              m_hFontEzBody(NULL), m_hFontEzStrong(NULL), m_hFontEzMini(NULL), m_pMenuGuard(NULL)
     {
         ZeroMemory(&m_Ez, sizeof(m_Ez));
         ZeroMemory(&m_EzMedia, sizeof(m_EzMedia));
@@ -11928,6 +12079,9 @@ public:
         ZeroMemory(m_rcEzMini, sizeof(m_rcEzMini));
         ZeroMemory(m_rcEzMediaBtn, sizeof(m_rcEzMediaBtn));
         ZeroMemory(&m_Pal, sizeof(m_Pal));
+        m_pMenuGuard = new TFYMENU_GUARD();
+        m_pMenuGuard->References = 1;
+        m_pMenuGuard->Alive = TRUE;
         m_szLang[0] = UNICODE_NULL;
         SetRectEmpty(&m_rcPaneTitle);
         SetRectEmpty(&m_rcPaneSection);
@@ -12891,22 +13045,38 @@ public:
         canvas.Line(0, 0, 0, rc.bottom, m_Pal.Border);
     }
 
-    UINT PaneTrackMenu(HMENU hMenu, int iTile)
+    /* A pane menu's modal loop can return after the flyout was destroyed under it: the guard's reference is held across TrackPopupMenuEx, and *pbAlive says whether the flyout lives once the menu is gone (R3-05's guard, N5-03) */
+    UINT PaneTrackMenu(HMENU hMenu, int iTile, BOOL *pbAlive)
     {
         POINT pt = { m_rcPaneTiles[iTile].right, m_rcPaneTiles[iTile].top };
+        TFYMENU_GUARD *pGuard = m_pMenuGuard;
+        UINT uCmd;
 
+        *pbAlive = FALSE;
+        if (!pGuard)
+            return 0;
+        InterlockedIncrement(&pGuard->References);
         ClientToScreen(&pt);
-        return (UINT)TrackPopupMenuEx(hMenu, TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+        uCmd = (UINT)TrackPopupMenuEx(hMenu, TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
                                       pt.x, pt.y, m_hWnd, NULL);
+        *pbAlive = pGuard->Alive;
+        if (!InterlockedDecrement(&pGuard->References))
+        {
+            delete pGuard;
+            *pbAlive = FALSE;
+        }
+        return uCmd;
     }
 
-    VOID PaneNotificationsMenu()
+    /* The pane menus return FALSE when the flyout was destroyed under their menu: the caller then touches nothing of the flyout. The command the user chose is done anyway (R3-05's guard, N5-03) */
+    BOOL PaneNotificationsMenu()
     {
         HMENU hMenu = CreatePopupMenu();
         UINT uCmd;
+        BOOL bAlive;
 
         if (!hMenu)
-            return;
+            return TRUE;
         if (TrayNotifications_IsHidden())
         {
             AppendMenuW(hMenu, MF_STRING, 1, L"Show notifications");
@@ -12921,22 +13091,24 @@ public:
         ShellFrame::SetMenuGlyph(hMenu, 60, FALSE, L"alert_snooze_16_regular");
         ShellFrame::SetMenuGlyph(hMenu, 180, FALSE, L"alert_snooze_16_regular");
         ShellFrame::SetMenuGlyph(hMenu, 480, FALSE, L"alert_snooze_16_regular");
-        uCmd = PaneTrackMenu(hMenu, TFY_PANE_NOTIFICATIONS);
+        uCmd = PaneTrackMenu(hMenu, TFY_PANE_NOTIFICATIONS, &bAlive);
         DestroyMenu(hMenu);
         if (uCmd == 1)
             g_TfyNotifHideUntil = 0;
         else if (uCmd)
             g_TfyNotifHideUntil = GetTickCount64() + (ULONGLONG)uCmd * 60000;
+        return bAlive;
     }
 
-    VOID PanePowerMenu()
+    BOOL PanePowerMenu()
     {
         HWND hwndOwner = m_hwndOwner;
         HMENU hMenu = CreatePopupMenu();
         UINT uCmd;
+        BOOL bAlive;
 
         if (!hMenu)
-            return;
+            return TRUE;
         if (StartMenu2_IsPowerCommandAllowed(SM2F_SLEEP))
             AppendMenuW(hMenu, MF_STRING, SM2F_SLEEP, L"Sleep");
         if (StartMenu2_IsPowerCommandAllowed(SM2F_HIBERNATE))
@@ -12947,24 +13119,28 @@ public:
         ShellFrame::SetMenuGlyph(hMenu, SM2F_HIBERNATE, FALSE, L"sleep_20_regular");
         ShellFrame::SetMenuGlyph(hMenu, SM2F_SHUTDOWN, FALSE, L"power_20_regular");
         ShellFrame::SetMenuGlyph(hMenu, SM2F_RESTART, FALSE, L"arrow_counterclockwise_16_regular");
-        uCmd = PaneTrackMenu(hMenu, TFY_PANE_POWER);
+        uCmd = PaneTrackMenu(hMenu, TFY_PANE_POWER, &bAlive);
         DestroyMenu(hMenu);
         if (!uCmd)
-            return;
-        FadeOut();
+            return bAlive;
+        /* the flyout fades only while it lives: the command was chosen, and is done whatever became of it */
+        if (bAlive)
+            FadeOut();
         StartMenu2_DoPowerCommand(hwndOwner, (INT)uCmd);
+        return bAlive;
     }
 
-    VOID PaneKeyboardMenu()
+    BOOL PaneKeyboardMenu()
     {
         HKL ahkl[32];
         HKL hklCur = GetKeyboardLayout(0);
         int n = GetKeyboardLayoutList(_countof(ahkl), ahkl);
         HMENU hMenu;
         UINT uCmd;
+        BOOL bAlive;
 
         if (n <= 0 || !(hMenu = CreatePopupMenu()))
-            return;
+            return TRUE;
         for (int i = 0; i < n; i++)
         {
             LCID lcid = MAKELCID(LOWORD((ULONG_PTR)ahkl[i]), SORT_DEFAULT);
@@ -12982,14 +13158,16 @@ public:
             AppendMenuW(hMenu, MF_STRING | (ahkl[i] == hklCur ? MF_CHECKED : 0), (UINT_PTR)(i + 1), szItem);
             ShellFrame::SetMenuGlyph(hMenu, i + 1, FALSE, L"keyboard_20_regular");
         }
-        uCmd = PaneTrackMenu(hMenu, TFY_PANE_KEYBOARD);
+        uCmd = PaneTrackMenu(hMenu, TFY_PANE_KEYBOARD, &bAlive);
         DestroyMenu(hMenu);
         if (!uCmd || uCmd > (UINT)n)
-            return;
+            return bAlive;
         SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG, 0, &ahkl[uCmd - 1], SPIF_SENDCHANGE);
         ActivateKeyboardLayout(ahkl[uCmd - 1], 0);
         ::PostMessageW(HWND_BROADCAST, WM_INPUTLANGCHANGEREQUEST, 0, (LPARAM)ahkl[uCmd - 1]);
-        PaneLanguage(ahkl[uCmd - 1]);
+        if (bAlive)
+            PaneLanguage(ahkl[uCmd - 1]);
+        return bAlive;
     }
 
     VOID OpenPaneLink(int i)
@@ -13055,13 +13233,15 @@ public:
                 m_iPaneSlider = (m_iPaneSlider == TFY_PANE_BRIGHTNESS) ? -1 : TFY_PANE_BRIGHTNESS;
                 break;
             case TFY_PANE_NOTIFICATIONS:
-                PaneNotificationsMenu();
+                if (!PaneNotificationsMenu())
+                    return;
                 break;
             case TFY_PANE_POWER:
                 PanePowerMenu();
                 return;
             default:
-                PaneKeyboardMenu();
+                if (!PaneKeyboardMenu())
+                    return;
                 break;
         }
         Layout();
@@ -13660,6 +13840,14 @@ public:
             ShellFrame::Shutdown();
             m_bFrameStarted = FALSE;
         }
+        /* the pane menus' guard dies with the window: a menu still open under it reads so and touches nothing of the flyout (R3-05's guard, N5-03) */
+        if (m_pMenuGuard)
+        {
+            m_pMenuGuard->Alive = FALSE;
+            if (!InterlockedDecrement(&m_pMenuGuard->References))
+                delete m_pMenuGuard;
+            m_pMenuGuard = NULL;
+        }
         m_Fallback.Close();
         if (::IsWindow(m_hwndOwner))
             ::InvalidateRect(m_hwndOwner, NULL, FALSE);
@@ -13758,6 +13946,7 @@ VOID TrayQuickSettings_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
         return;
     if (!pQuickSettings->Create(hwndOwner, CWindow::rcDefault, NULL))
     {
+        TfyMenuGuardRelease(&pQuickSettings->m_pMenuGuard);
         delete pQuickSettings;
         return;
     }

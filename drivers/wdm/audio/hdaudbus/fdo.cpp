@@ -1,6 +1,8 @@
 #include "driver.h"
 #include "nhlt.h"
 #include "sof-tplg.h"
+#include <wmistr.h>
+#include <wmidata.h>
 
 EVT_WDF_DEVICE_PREPARE_HARDWARE Fdo_EvtDevicePrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE Fdo_EvtDeviceReleaseHardware;
@@ -12,6 +14,262 @@ EVT_WDF_INTERRUPT_ENABLE Fdo_EvtInterruptEnable;
 EVT_WDF_INTERRUPT_DISABLE Fdo_EvtInterruptDisable;
 
 void CheckHDAGraphicsRegistryKeys(PFDO_CONTEXT fdoCtx);
+
+static
+VOID
+Fdo_ReportNhlt(
+    _In_ PFDO_CONTEXT fdoCtx)
+{
+    const NHLT_SUMMARY* Summary = &fdoCtx->nhltSummary;
+    UINT8 Index;
+
+    SklHdAudBusReport(
+        "NHLT table (0x%I64x bytes): %s, header length %u, parsed %u bytes, %u of %u endpoints\n",
+        fdoCtx->nhltSz,
+        NhltParseStatusName(fdoCtx->nhltStatus),
+        Summary->HeaderLength,
+        Summary->ParsedLength,
+        Summary->EndpointsParsed,
+        Summary->EndpointsCount);
+
+    for (Index = 0; Index < Summary->EndpointsParsed && Index < NHLT_SUMMARY_ENDPOINTS; Index++) {
+        const NHLT_ENDPOINT_SUMMARY* Entry = &Summary->Endpoints[Index];
+
+        SklHdAudBusReport(
+            "NHLT endpoint %u: %s vendor %04x device %04x revision %04x subsystem %08x device type %u direction %u instance %u bus %u, %u bytes, device config %u, %u formats, %u devices\n",
+            Index,
+            NhltLinkTypeName(Entry->LinkType),
+            Entry->VendorId,
+            Entry->DeviceId,
+            Entry->RevisionId,
+            Entry->SubsystemId,
+            Entry->DeviceType,
+            Entry->Direction,
+            Entry->InstanceId,
+            Entry->VirtualBusId,
+            Entry->Length,
+            Entry->DeviceConfigSize,
+            Entry->FormatsCount,
+            Entry->DevicesCount);
+    }
+
+    SklHdAudBusReport(
+        "NHLT links: HDA %u DSP %u PDM %u SSP %u SLIMBUS %u SDW %u UAOL %u other %u; OED config %u bytes, %u bytes after the endpoints\n",
+        Summary->LinkCounts[NHLT_LINKTYPE_HDA],
+        Summary->LinkCounts[NHLT_LINKTYPE_DSP],
+        Summary->LinkCounts[NHLT_LINKTYPE_PDM],
+        Summary->LinkCounts[NHLT_LINKTYPE_SSP],
+        Summary->LinkCounts[NHLT_LINKTYPE_SLIMBUS],
+        Summary->LinkCounts[NHLT_LINKTYPE_SDW],
+        Summary->LinkCounts[NHLT_LINKTYPE_UAOL],
+        Summary->OtherLinkCount,
+        Summary->OedConfigSize,
+        Summary->TrailingBytes);
+}
+
+static
+VOID
+Fdo_WriteAudioPath(
+    _In_ WDFDEVICE Device,
+    _In_ DSP_AUDIO_PATH Path)
+{
+    DECLARE_CONST_UNICODE_STRING(SettingsName, L"Settings");
+    DECLARE_CONST_UNICODE_STRING(ValueName, L"DspAudioPath");
+    UNICODE_STRING pathWide;
+    ANSI_STRING pathAnsi;
+    WDFKEY deviceKey;
+    WDFKEY settingsKey;
+    NTSTATUS status;
+
+    RtlInitAnsiString(&pathAnsi, DspAudioPathName(Path));
+    status = RtlAnsiStringToUnicodeString(&pathWide, &pathAnsi, TRUE);
+    if (!NT_SUCCESS(status)) {
+        goto fail;
+    }
+
+    status = WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DEVICE, KEY_SET_VALUE, NULL, &deviceKey);
+    if (!NT_SUCCESS(status)) {
+        goto freePath;
+    }
+
+    status = WdfRegistryCreateKey(deviceKey, &SettingsName, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE,
+        NULL, WDF_NO_OBJECT_ATTRIBUTES, &settingsKey);
+    if (!NT_SUCCESS(status)) {
+        goto closeDevice;
+    }
+
+    status = WdfRegistryAssignValue(settingsKey, &ValueName, REG_SZ, pathWide.Length + sizeof(WCHAR), pathWide.Buffer);
+    WdfRegistryClose(settingsKey);
+
+closeDevice:
+    WdfRegistryClose(deviceKey);
+
+freePath:
+    RtlFreeUnicodeString(&pathWide);
+
+fail:
+    if (!NT_SUCCESS(status)) {
+        SklHdAudBusPrint(DEBUG_LEVEL_ERROR, DBG_PNP,
+            "Could not record the audio path under Settings: 0x%08lx\n", status);
+    }
+}
+
+static
+VOID
+Fdo_ReadAudioPathOverride(
+    _In_ WDFDEVICE Device,
+    _Inout_ DSP_AUDIO_PATH_EVIDENCE* Evidence)
+{
+    DECLARE_CONST_UNICODE_STRING(SettingsName, L"Settings");
+    DECLARE_CONST_UNICODE_STRING(ValueName, L"DspAudioPathOverride");
+    WCHAR buffer[DSP_DMI_STRING_BYTES];
+    char narrow[DSP_DMI_STRING_BYTES];
+    WDFKEY deviceKey;
+    WDFKEY settingsKey;
+    ULONG type = 0, queried = 0, Index;
+    NTSTATUS status;
+
+    Evidence->OverrideSet = FALSE;
+    status = WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DEVICE, KEY_READ, NULL, &deviceKey);
+    if (!NT_SUCCESS(status)) {
+        return;
+    }
+
+    status = WdfRegistryOpenKey(deviceKey, &SettingsName, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &settingsKey);
+    WdfRegistryClose(deviceKey);
+    if (!NT_SUCCESS(status)) {
+        return;
+    }
+
+    status = WdfRegistryQueryValue(settingsKey, &ValueName, sizeof(buffer), buffer, &queried, &type);
+    WdfRegistryClose(settingsKey);
+    if (!NT_SUCCESS(status) || type != REG_SZ || queried < sizeof(WCHAR) || (queried & 1) != 0) {
+        return;
+    }
+
+    for (Index = 0; Index < queried / sizeof(WCHAR) && Index < DSP_DMI_STRING_BYTES - 1; Index++) {
+        if (buffer[Index] == 0) {
+            break;
+        }
+        if (buffer[Index] > 0x7F) {
+            return;
+        }
+        narrow[Index] = (char)buffer[Index];
+    }
+    narrow[Index] = 0;
+    Evidence->OverrideSet = DspAudioPathParseName(narrow, &Evidence->Override);
+}
+
+/* The raw SMBIOS table is a data block the kernel itself answers for (MSSmBios_RawSMBiosTables) */
+static
+DSP_DMI_STATUS
+Fdo_ReadDmi(
+    _Out_ DSP_DMI_STRINGS* Strings)
+{
+    PVOID DataBlockObject = NULL;
+    PWNODE_ALL_DATA AllData;
+    PUCHAR Instance;
+    DSP_DMI_STATUS dmiStatus = DmiNoData;
+    ULONG BufferSize = 0;
+    NTSTATUS status;
+
+    status = IoWMIOpenBlock(&MSSmBios_RawSMBiosTables_GUID, WMIGUID_QUERY, &DataBlockObject);
+    if (!NT_SUCCESS(status)) {
+        return DmiNoData;
+    }
+
+    status = IoWMIQueryAllData(DataBlockObject, &BufferSize, NULL);
+    if (status != STATUS_BUFFER_TOO_SMALL && !NT_SUCCESS(status)) {
+        IoWMIHandleClose(DataBlockObject);
+        return DmiNoData;
+    }
+    AllData = (PWNODE_ALL_DATA)ExAllocatePoolZero(PagedPool, BufferSize, SKLHDAUDBUS_POOL_TAG);
+    if (AllData == NULL) {
+        IoWMIHandleClose(DataBlockObject);
+        return DmiNoData;
+    }
+
+    status = IoWMIQueryAllData(DataBlockObject, &BufferSize, AllData);
+    IoWMIHandleClose(DataBlockObject);
+    if (!NT_SUCCESS(status)) {
+        ExFreePoolWithTag(AllData, SKLHDAUDBUS_POOL_TAG);
+        return DmiNoData;
+    }
+
+    if (AllData->InstanceCount >= 1 && (AllData->WnodeHeader.Flags & WNODE_FLAG_FIXED_INSTANCE_SIZE) &&
+        AllData->FixedInstanceSize >= DSP_DMI_RAW_HEADER_BYTES &&
+        (SIZE_T)AllData->DataBlockOffset + AllData->FixedInstanceSize <= BufferSize) {
+        Instance = (PUCHAR)AllData + AllData->DataBlockOffset;
+        dmiStatus = DmiParseRawSMBiosTables(Instance, AllData->FixedInstanceSize, Strings);
+    } else {
+        dmiStatus = DmiBadLength;
+    }
+    ExFreePoolWithTag(AllData, SKLHDAUDBUS_POOL_TAG);
+    return dmiStatus;
+}
+
+static
+VOID
+Fdo_ReportAudioPath(
+    _In_ WDFDEVICE Device,
+    _In_ PFDO_CONTEXT fdoCtx)
+{
+    DSP_AUDIO_PATH_EVIDENCE evidence;
+    DSP_AUDIO_PATH path;
+    DSP_DMI_STRINGS dmi;
+    DSP_DMI_STATUS dmiStatus;
+    UINT16 codecMask = fdoCtx->codecMask;
+
+    if (fdoCtx->UseSGPCCodec && fdoCtx->GraphicsCodecAddress < HDA_MAX_CODECS) {
+        codecMask &= (UINT16)~(1UL << fdoCtx->GraphicsCodecAddress);
+    }
+
+    RtlZeroMemory(&dmi, sizeof(dmi));
+    dmiStatus = Fdo_ReadDmi(&dmi);
+    fdoCtx->Dmi = dmi;
+    fdoCtx->DmiStatus = dmiStatus;
+
+    RtlZeroMemory(&evidence, sizeof(evidence));
+    evidence.CodecMask = codecMask;
+    evidence.NonHdaEndpoints = fdoCtx->nhltSummary.NonHdaEndpoints;
+    evidence.DspPresent = (fdoCtx->ppcap != NULL);
+    evidence.NhltTableValid = (fdoCtx->nhltStatus == NhltParseOk || fdoCtx->nhltStatus == NhltParseTruncated);
+    evidence.Dmi = (dmiStatus == DmiOk || dmiStatus == DmiTruncated) ? &dmi : NULL;
+    Fdo_ReadAudioPathOverride(Device, &evidence);
+    path = DspAudioPathDecide(&evidence);
+    fdoCtx->AudioPath = path;
+
+    /* the quirk is looked up for the report alone */
+    {
+        const DSP_DMI_QUIRK* quirk = DspAudioPathDmiMatch(evidence.Dmi);
+
+        SklHdAudBusReport(
+            "DMI %s: SMBIOS %u.%u DMI %u, vendor \"%s\" product \"%s\" version \"%s\" board \"%s\" \"%s\", quirk %s\n",
+            DmiStatusName(dmiStatus),
+            dmi.SmbiosMajorVersion,
+            dmi.SmbiosMinorVersion,
+            dmi.DmiRevision,
+            dmi.Strings[DSP_DMI_SYS_VENDOR],
+            dmi.Strings[DSP_DMI_SYS_PRODUCT],
+            dmi.Strings[DSP_DMI_SYS_VERSION],
+            dmi.Strings[DSP_DMI_BOARD_VENDOR],
+            dmi.Strings[DSP_DMI_BOARD_NAME],
+            quirk != NULL ? DspAudioPathName(quirk->Path) : "none");
+    }
+
+    SklHdAudBusReport(
+        "audio path %s on PCI %04x:%04x: codec mask 0x%04x, DSP %s, NHLT %s, %u endpoints not on the HDA link%s\n",
+        DspAudioPathName(path),
+        fdoCtx->venId,
+        fdoCtx->devId,
+        codecMask,
+        evidence.DspPresent ? "present" : "absent",
+        NhltParseStatusName(fdoCtx->nhltStatus),
+        evidence.NonHdaEndpoints,
+        evidence.OverrideSet ? ", forced by Settings\\DspAudioPathOverride" : "");
+
+    Fdo_WriteAudioPath(Device, path);
+}
 
 static
 VOID
@@ -401,6 +659,97 @@ Fdo_EvtInterruptDisable(
     return STATUS_SUCCESS;
 }
 
+/* Intel controllers whose DSP lives in PCI BAR4 behind the ACE register block and that Linux drives with IPC4 through the shared hda_dsp_probe: sound/soc/sof/intel/pci-mtl.c (HDA_MTL 0x7e28, HDA_ARL_S 0x7f50, HDA_ARL 0x7728), pci-lnl.c (HDA_LNL_P 0xa828) and pci-ptl.c (HDA_PTL 0xe428, HDA_PTL_H 0xe328); studied under LICENSING.md rule 7 */
+static const UINT16 Fdo_AdspControllers[] =
+{
+    0x7E28, 0x7F50, 0x7728, 0xA828, 0xE428, 0xE328
+};
+
+static
+BOOLEAN
+Fdo_ResourceIsPciBar4(
+    _In_ PFDO_CONTEXT fdoCtx,
+    _In_ PHYSICAL_ADDRESS Start)
+{
+    /* A memory BAR decodes as the in-tree PCI bus driver reads it (drivers/bus/pci/pdo.c): bit 0 clear, bits 2:1 the width, the address above bit 3, the next register as the high half of a 64-bit BAR */
+    PCI_COMMON_HEADER Header;
+    ULONGLONG Base;
+    ULONG Bar;
+
+    RtlZeroMemory(&Header, sizeof(Header));
+    if (fdoCtx->BusInterface.GetBusData == NULL ||
+        fdoCtx->BusInterface.GetBusData(fdoCtx->BusInterface.Context, PCI_WHICHSPACE_CONFIG, &Header, 0,
+            sizeof(Header)) != sizeof(Header))
+        return FALSE;
+    Bar = Header.u.type0.BaseAddresses[4];
+    fdoCtx->Bar4Register = Bar;
+    if ((Bar & PCI_ADDRESS_IO_SPACE) != 0 || (Bar & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_20BIT)
+        return FALSE;
+    Base = Bar & PCI_ADDRESS_MEMORY_ADDRESS_MASK;
+    if ((Bar & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_64BIT)
+        Base |= (ULONGLONG)Header.u.type0.BaseAddresses[5] << 32;
+    return Base == (ULONGLONG)Start.QuadPart;
+}
+
+static
+BOOLEAN
+Fdo_PpCapSane(
+    _In_ PVOID Ppcap)
+{
+    /* The capability header names the capability and its version, PPCTL holds the global processing enable (hda_registers.h HDA_CAP_HDR_* and HDA_REG_PP_PPCTL, Intel HD Audio specification) */
+    UINT32 Header = read32(Ppcap);
+    UINT32 PpCtl = read32((PVOID)((UINT8*)Ppcap + HDA_REG_PP_PPCTL));
+
+    return Header != 0 && Header != 0xffffffff && PpCtl != 0xffffffff &&
+        ((Header & HDA_CAP_HDR_ID_MASK) >> HDA_CAP_HDR_ID_OFF) == HDA_PP_CAP_ID;
+}
+
+/* The DSP child is created only for a controller whose DSP the intcdsp driver knows, whose BAR4 is really the PCI BAR4 resource and whose processing capabilities answer */
+static
+BOOLEAN
+Fdo_WantsAdspChild(
+    _In_ PFDO_CONTEXT fdoCtx)
+{
+    const char* Reason = NULL;
+    ULONG Index;
+
+    if (fdoCtx->venId != VEN_INTEL)
+        Reason = "not an Intel controller";
+    else
+    {
+        for (Index = 0; Index < RTL_NUMBER_OF(Fdo_AdspControllers) && Fdo_AdspControllers[Index] != fdoCtx->devId; Index++)
+            ;
+        if (Index == RTL_NUMBER_OF(Fdo_AdspControllers))
+            Reason = "not an ACE-era Intel controller";
+        else if (!fdoCtx->m_BAR4.Base.Base)
+            Reason = "no BAR4 resource";
+        else if (!fdoCtx->Bar4IsPciBar4)
+            Reason = "the second memory resource is not the PCI BAR4 resource";
+        else if (!fdoCtx->ppcap || !fdoCtx->PpCapSane)
+            Reason = "no readable processing capabilities";
+    }
+    if (Reason)
+    {
+        SklHdAudBusReport(
+            "ADSP child not created on PCI %04x:%04x (subclass %02x): %s\n",
+            fdoCtx->venId,
+            fdoCtx->devId,
+            fdoCtx->subClass,
+            Reason);
+        return FALSE;
+    }
+    SklHdAudBusReport(
+        "ADSP child created on PCI %04x:%04x (subclass %02x): BAR4 register 0x%08x, 0x%lx bytes mapped at %p, processing capabilities at BAR0 +0x%I64x\n",
+        fdoCtx->venId,
+        fdoCtx->devId,
+        fdoCtx->subClass,
+        fdoCtx->Bar4Register,
+        fdoCtx->m_BAR4.Len,
+        fdoCtx->m_BAR4.Base.Base,
+        (ULONGLONG)(fdoCtx->ppcap - fdoCtx->m_BAR0.Base.baseptr));
+    return TRUE;
+}
+
 NTSTATUS
 NTAPI
 Fdo_EvtDevicePrepareHardware(
@@ -411,6 +760,8 @@ Fdo_EvtDevicePrepareHardware(
 {
     PCM_PARTIAL_RESOURCE_DESCRIPTOR bar0Descriptor = NULL;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR bar4Descriptor = NULL;
+    /* the raw list's entry of BAR4, as the bus decoded the register: the one Fdo_ResourceIsPciBar4 compares the register with (R1-15) */
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR bar4RawDescriptor = NULL;
     WDF_INTERRUPT_INFO interruptInfo;
     NTSTATUS status;
     PFDO_CONTEXT fdoCtx;
@@ -553,6 +904,12 @@ Fdo_EvtDevicePrepareHardware(
             else if (bar4Descriptor == NULL)
             {
                 bar4Descriptor = pDescriptor;
+                if (i < rawResourceCount)
+                {
+                    bar4RawDescriptor = WdfCmResourceListGetDescriptor(ResourcesRaw, i);
+                    if (bar4RawDescriptor != NULL && bar4RawDescriptor->Type != CmResourceTypeMemory)
+                        bar4RawDescriptor = NULL;
+                }
             }
             else
             {
@@ -658,6 +1015,16 @@ Fdo_EvtDevicePrepareHardware(
                 bar4Descriptor->u.Memory.Start.QuadPart,
                 fdoCtx->m_BAR4.Len,
                 fdoCtx->m_BAR4.Base.Base);
+            /* the register holds the address the bus decoded, which a bridge may have translated on the way to the resource: the comparison is with the raw entry (R1-15) */
+            fdoCtx->Bar4IsPciBar4 = Fdo_ResourceIsPciBar4(fdoCtx, bar4RawDescriptor != NULL ? bar4RawDescriptor->u.Memory.Start : bar4Descriptor->u.Memory.Start);
+            if (!fdoCtx->Bar4IsPciBar4)
+            {
+                SklHdAudBusPrint(DEBUG_LEVEL_ERROR, DBG_PNP,
+                    "The second memory resource 0x%I64x (raw 0x%I64x) is not the resource of PCI BAR4 (register 0x%08x); the ADSP child is not created\n",
+                    bar4Descriptor->u.Memory.Start.QuadPart,
+                    bar4RawDescriptor != NULL ? bar4RawDescriptor->u.Memory.Start.QuadPart : bar4Descriptor->u.Memory.Start.QuadPart,
+                    fdoCtx->Bar4Register);
+            }
         }
         else
         {
@@ -724,6 +1091,7 @@ Fdo_EvtDevicePrepareHardware(
                 SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
                     "Found PP capability offset=%x\n", offset);
                 fdoCtx->ppcap = fdoCtx->m_BAR0.Base.baseptr + offset;
+                fdoCtx->PpCapSane = Fdo_PpCapSane(fdoCtx->ppcap);
                 break;
 
             case HDA_SPB_CAP_ID:
@@ -835,6 +1203,7 @@ Fdo_EvtDevicePrepareHardware(
 
     fdoCtx->nhlt = NULL;
     fdoCtx->nhltSz = 0;
+    fdoCtx->nhltStatus = NhltParseNoTable;
 
     { //Check NHLT for Intel SST
         NTSTATUS status2 = NHLTCheckSupported(Device);
@@ -849,11 +1218,18 @@ Fdo_EvtDevicePrepareHardware(
                 nhltBaseAddr.QuadPart = nhltAddr;
 
                 if (nhltAddr != 0 && nhltSz != 0) {
-                    fdoCtx->nhlt = MmMapIoSpace(nhltBaseAddr, nhltSz, MmCached);
+                    fdoCtx->nhlt = MmMapIoSpace(nhltBaseAddr, (SIZE_T)nhltSz, MmCached);
                     if (!fdoCtx->nhlt) {
-                        return STATUS_NO_MEMORY;
+                        SklHdAudBusPrint(DEBUG_LEVEL_ERROR, DBG_PNP,
+                            "Could not map the NHLT table at 0x%I64x (length 0x%I64x); continuing without it\n",
+                            nhltAddr,
+                            nhltSz);
                     }
-                    fdoCtx->nhltSz = nhltSz;
+                    else {
+                        fdoCtx->nhltSz = nhltSz;
+                        fdoCtx->nhltStatus = NhltParseTable((const UINT8*)fdoCtx->nhlt, nhltSz, &fdoCtx->nhltSummary);
+                        Fdo_ReportNhlt(fdoCtx);
+                    }
                 }
             }
         }
@@ -867,8 +1243,14 @@ Fdo_EvtDevicePrepareHardware(
         NTSTATUS status2 = GetSOFTplg(Device, &sofTplg);
         if (NT_SUCCESS(status2) && sofTplg.magic == SOFTPLG_MAGIC) {
             fdoCtx->sofTplg = ExAllocatePoolUninitialized(NonPagedPool, sofTplg.length, SKLHDAUDBUS_POOL_TAG);
-            RtlCopyMemory(fdoCtx->sofTplg, &sofTplg, sofTplg.length);
-            fdoCtx->sofTplgSz = sofTplg.length;
+            if (!fdoCtx->sofTplg) {
+                SklHdAudBusPrint(DEBUG_LEVEL_ERROR, DBG_PNP,
+                    "Could not allocate the SOF topology names; continuing without them\n");
+            }
+            else {
+                RtlCopyMemory(fdoCtx->sofTplg, &sofTplg, sofTplg.length);
+                fdoCtx->sofTplgSz = sofTplg.length;
+            }
         }
     }
 
@@ -956,14 +1338,22 @@ Fdo_EvtDeviceReleaseHardware(
         MmUnmapIoSpace(fdoCtx->m_BAR4.Base.Base, fdoCtx->m_BAR4.Len);
         fdoCtx->m_BAR4.Base.Base = NULL;
         fdoCtx->m_BAR4.Len = 0;
+        fdoCtx->Bar4IsPciBar4 = FALSE;
+        fdoCtx->Bar4Register = 0;
     }
 
     fdoCtx->mlcap = NULL;
     fdoCtx->ppcap = NULL;
+    fdoCtx->PpCapSane = FALSE;
     fdoCtx->spbcap = NULL;
     fdoCtx->InterruptConnected = FALSE;
     fdoCtx->InterruptResourcePresent = FALSE;
     fdoCtx->ControllerEnabled = FALSE;
+    /* U6: the PCI bus interface was referenced by the query of every preparation (Fdo_EvtDevicePrepareHardware); the reference goes back with the hardware */
+    if (fdoCtx->BusInterface.InterfaceDereference) {
+        fdoCtx->BusInterface.InterfaceDereference(fdoCtx->BusInterface.Context);
+    }
+    RtlZeroMemory(&fdoCtx->BusInterface, sizeof(fdoCtx->BusInterface));
 
     return STATUS_SUCCESS;
 }
@@ -1175,13 +1565,16 @@ Fdo_EnumerateCodec(
     UINT32 cmdTmpl = (addr << 28) | (AC_NODE_ROOT << 20) |
         (AC_VERB_PARAMETERS << 8);
     ULONG funcType = 0, vendorDevice, subsysId, revId, nodeCount;
-    if (!NT_SUCCESS(RunSingleHDACmd(fdoCtx, cmdTmpl | AC_PAR_VENDOR_ID, &vendorDevice))) {
-        return;
+    NTSTATUS status = RunSingleHDACmd(fdoCtx, cmdTmpl | AC_PAR_VENDOR_ID, &vendorDevice);
+    if (NT_SUCCESS(status)) {
+        status = RunSingleHDACmd(fdoCtx, cmdTmpl | AC_PAR_REV_ID, &revId);
     }
-    if (!NT_SUCCESS(RunSingleHDACmd(fdoCtx, cmdTmpl | AC_PAR_REV_ID, &revId))) {
-        return;
+    if (NT_SUCCESS(status)) {
+        status = RunSingleHDACmd(fdoCtx, cmdTmpl | AC_PAR_NODE_COUNT, &nodeCount);
     }
-    if (!NT_SUCCESS(RunSingleHDACmd(fdoCtx, cmdTmpl | AC_PAR_NODE_COUNT, &nodeCount))) {
+    if (!NT_SUCCESS(status)) {
+        SklHdAudBusReport(
+            "HDA codec %u does not answer on the link (0x%08lx)\n", addr, status);
         return;
     }
 
@@ -1210,6 +1603,16 @@ Fdo_EnumerateCodec(
         cmd = (addr << 28) | (nid << 20) |
             (AC_VERB_GET_SUBSYSTEM_ID << 8);
         RunSingleHDACmd(fdoCtx, cmd, &subsysId);
+
+        SklHdAudBusReport(
+            "HDA codec %u: vendor %04x device %04x revision %04x subsystem %08x, function group %02x at node %u\n",
+            addr,
+            (vendorDevice >> 16) & 0xFFFF,
+            vendorDevice & 0xFFFF,
+            (revId >> 8) & 0xFFFF,
+            subsysId,
+            funcType & 0xFF,
+            nid);
 
         PDO_IDENTIFICATION_DESCRIPTION description;
         RtlZeroMemory(&description, sizeof(description));
@@ -1306,8 +1709,10 @@ Fdo_EvtDeviceSelfManagedIoInit(
 #endif
 
     fdoCtx->dspInterruptCallback = NULL;
-    if (fdoCtx->m_BAR4.Base.Base && fdoCtx->subClass == PCI_SUBCLASS_MM_AUDIO_DEV) { //Populate ADSP if present
+    if (Fdo_WantsAdspChild(fdoCtx)) { //Populate ADSP if present
         PDO_IDENTIFICATION_DESCRIPTION description;
+        // U7: the description is zeroed before its fields are set, as the codec's is; the bytes not set are compared by the child list
+        RtlZeroMemory(&description, sizeof(description));
         //
         // Initialize the description with the information about the detected codec.
         //
@@ -1341,6 +1746,8 @@ Fdo_EvtDeviceSelfManagedIoInit(
     }
 
     WdfChildListEndScan(WdfFdoGetDefaultChildList(Device));
+
+    Fdo_ReportAudioPath(Device, fdoCtx);
 
     SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
         "hda scan complete\n");

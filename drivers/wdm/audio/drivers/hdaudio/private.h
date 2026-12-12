@@ -16,7 +16,9 @@
 #include <ddk/ntstrsafe.h>
 
 #include "hda_verbs.h"
+#include "hdaudio_format.h"
 #include "tables.h"
+#include "capture_amps.h"
 
 #define TAG_HDAUDIO 'UADH'
 #define HDAUDIO_MAX_FORMAT_RANGES 3
@@ -82,6 +84,7 @@ typedef struct
     UCHAR ChannelCount;
     UCHAR NodeType;
     UCHAR UnsolCapable;
+    UCHAR InputAmp;
     UCHAR ConnectionCount;
     USHORT Connections[1];
 }NODE_CONTEXT, *PNODE_CONTEXT;
@@ -413,13 +416,15 @@ class CFunctionGroupNode
     NTSTATUS NTAPI EnumConnections();
     VOID NTAPI PrintNodeInfo(UCHAR NodeType, ULONG NodeId);
     NTSTATUS NTAPI GetNodesWithType(IN UCHAR NodeType, OUT PULONG NodeCount, OUT PULONG *NodesAddress);
+    /* The widgets of the group as the capture amplifier's selection sees them (capture_amps.h HDA_CAPTURE_AMP): one record each, its connection list the context's; the count written, at most Max */
+    ULONG NTAPI GetWidgets(OUT PHDA_WIDGET Widgets, ULONG Max);
     NTSTATUS NTAPI GetSupportedPCMSizeRates(ULONG NodeId, OUT PNODE_PCM_RATES OutRates);
     NTSTATUS NTAPI GetPinConfigurationDefault(IN ULONG NodeId, IN PPIN_CONFIGURATION_DEFAULT PinConfiguration);
     NTSTATUS NTAPI AddNode(ULONG NodeId);
     PNODE_CONTEXT NTAPI FindNodeId(ULONG NodeId);
     NTSTATUS NTAPI GetAmplifierDetails(IN ULONG NodeId, IN ULONG Input, OUT PAMPLIFIER_CAPABILITIES Caps);
-    NTSTATUS NTAPI GetAmplifierGainMute(IN ULONG NodeId, IN ULONG Input, IN ULONG Right, OUT PUCHAR Mute, OUT PUCHAR Gain);
-    NTSTATUS NTAPI SetAmplifierGainMute(IN ULONG NodeId, IN ULONG Input, IN ULONG Right, IN UCHAR Mute, IN UCHAR Gain);
+    NTSTATUS NTAPI GetAmplifierGainMute(IN ULONG NodeId, IN ULONG Input, IN ULONG Right, IN ULONG Index, OUT PUCHAR Mute, OUT PUCHAR Gain);
+    NTSTATUS NTAPI SetAmplifierGainMute(IN ULONG NodeId, IN ULONG Input, IN ULONG Right, IN ULONG Index, IN UCHAR Mute, IN UCHAR Gain);
     NTSTATUS NTAPI ActivateAmplifier(IN ULONG NodeId, IN ULONG Input, IN ULONG Index);
     NTSTATUS NTAPI GetPinCapabilities(IN ULONG NodeId, OUT PPIN_CAPABILITIES PinCaps);
     NTSTATUS NTAPI GetPinSense(IN ULONG NodeId, IN PULONG DevicePresent);
@@ -508,6 +513,29 @@ class CFunctionGroupNode
     LIST_ENTRY m_Nodes;
 };
 
+/*
+ * The amplifiers a topology's volume and mute act on (prophnd.cpp): the
+ * DACs' output amps, or the Audio Input converters' input amps that make the
+ * capture gain, each at the connection that reaches the jack. The set is
+ * found once at the miniport's initialization (HDAUDIO_InitAmplifiers) and
+ * kept until the miniport goes: no request walks the widgets, asks the codec
+ * for the pin's capabilities, or allocates (R1-12).
+ */
+typedef struct _HDA_AMP_SET
+{
+    PULONG Nids;
+    PULONG Indices;
+    ULONG Count;
+    ULONG Channels;
+    AMPLIFIER_CAPABILITIES Caps;
+    BOOLEAN Input;
+} HDA_AMP_SET, *PHDA_AMP_SET;
+
+/* A set's arrays go back to the pool and the set is empty again */
+VOID
+HdaFreeAmpSet(
+    IN PHDA_AMP_SET Set);
+
 class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
 {
   public:
@@ -522,7 +550,7 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
         PPCFILTER_DESCRIPTOR Filter,
         BOOLEAN Capture)
         : m_Port(0), m_Node(Node), m_Adapter(Adapter), m_PortEvents(NULL), m_FilterDescription(Filter), m_PinCount(0),
-          m_Capture(Capture), m_Levels()
+          mAmps(), m_Capture(Capture), m_Levels()
     {
         InitializeListHead(&m_JackEntry);
         KeInitializeMutex(&m_LevelLock, 0);
@@ -540,6 +568,7 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
     }
     virtual ~CMiniportTopology()
     {
+        HdaFreeAmpSet(&mAmps);
         if (!IsListEmpty(&m_JackEntry))
         {
             m_Adapter->UnregisterJackTopology(&m_JackEntry);
@@ -587,6 +616,13 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
         return m_PinIds[Index];
     }
 
+    /* The amplifiers of the topology's volume and mute, found at the initialization; an empty set when the topology has none */
+    PHDA_AMP_SET
+    GetAmps()
+    {
+        return &mAmps;
+    }
+
     BOOLEAN
     IsCapture()
     {
@@ -626,6 +662,7 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
     PCPIN_DESCRIPTOR m_Pins[2];
     ULONG m_PinCount;
     ULONG m_PinIds[16];
+    HDA_AMP_SET mAmps;
     BOOLEAN m_Capture;
     LONG m_Levels[2];
     KMUTEX m_LevelLock;
@@ -742,6 +779,10 @@ HDAUDIO_NewMiniportTopology(
     IN CAdapterCommon * Adapter,
     IN PPCFILTER_DESCRIPTOR FilterDescription,
     IN BOOLEAN Capture);
+
+VOID
+HDAUDIO_InitAmplifiers(
+    IN CMiniportTopology *Miniport);
 
 VOID
 HDAUDIO_RestoreMasterSettings(

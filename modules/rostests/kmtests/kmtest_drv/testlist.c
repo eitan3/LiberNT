@@ -226,6 +226,13 @@ KMT_TESTFUNC Test_HalPortIo;
 KMT_TESTFUNC Test_HalBusDataIrql;
 KMT_TESTFUNC Test_HalDmaAlignment;
 KMT_TESTFUNC Test_HdAudBusInterface;
+KMT_TESTFUNC Test_NhltParser;
+KMT_TESTFUNC Test_Policy;
+KMT_TESTFUNC Test_SofIpc4;
+KMT_TESTFUNC Test_Disco;
+KMT_TESTFUNC Test_Softplg;
+KMT_TESTFUNC Test_Fwload;
+KMT_TESTFUNC Test_SofIpc;
 KMT_TESTFUNC Test_KsCreateItemSlot;
 KMT_TESTFUNC Test_KsDispatchFileObject;
 KMT_TESTFUNC Test_HalRealTimeClock;
@@ -720,6 +727,23 @@ const KMT_TEST TestList[] =
     { "HalBusDataIrql",                     Test_HalBusDataIrql },
     { "HalDmaAlignment",                    Test_HalDmaAlignment },
     { "HdAudBusInterface",                  Test_HdAudBusInterface },
+    /*
+     * NhltParser to SofIpc, seven: the Intel SST drivers' unit tests.
+     * kmtest_drv compiles a second copy of their sources beside the fake DSP
+     * and the fake bus (submodules/host-tests/fwload), and none of the seven
+     * opens a device. Their green says the code compiles and runs with the
+     * kernel's allocator; it says nothing about the installed drivers
+     * (DriverEntry and AddDevice, PnP start, the bus interface the real bus
+     * exposes, IRP dispatch, the IPC registers, DMA). A real-device kmtest is
+     * a separate task, not this list.
+     */
+    { "NhltParser",                         Test_NhltParser },
+    { "Policy",                             Test_Policy },
+    { "SofIpc4",                            Test_SofIpc4 },
+    { "Disco",                              Test_Disco },
+    { "Softplg",                            Test_Softplg },
+    { "Fwload",                             Test_Fwload },
+    { "SofIpc",                             Test_SofIpc },
     { "KsCreateItemSlot",                   Test_KsCreateItemSlot },
     { "KsDispatchFileObject",               Test_KsDispatchFileObject },
     { "HalRealTimeClock",                   Test_HalRealTimeClock },

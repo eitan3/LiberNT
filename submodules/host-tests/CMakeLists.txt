@@ -50,6 +50,18 @@ option(HOST_TEST_SERCX2 "Build native serial class extension tests" ON)
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
+option(HOST_TEST_AUDIOFMT "Build native audio format rule tests" ON)
+option(HOST_TEST_PCMSAMPLE "Build native Core Audio PCM sample and dither tests" ON)
+option(HOST_TEST_DSPPATH "Build native Intel SST audio path rule tests" ON)
+option(HOST_TEST_DSPPARSERS "Build native Intel SST IPC4 and DisCo parser tests" ON)
+option(HOST_TEST_FWLOAD "Build native Intel SST firmware loader boot tests" ON)
+option(HOST_TEST_IPC "Build native Intel SST IPC4 transport tests" ON)
+option(HOST_TEST_DSPPCM "Build native Intel SST DSP endpoint driver tests" ON)
+option(HOST_TEST_HDAUDIO "Build native HDAudio codec driver capture amplifier selection tests" ON)
+option(HOST_TEST_DSPLOOP "Build native Intel SST DSP endpoint loop comparison tests" ON)
+option(HOST_TEST_DSPIDENTITY "Build native Intel SST DSP PCM device identity tests" ON)
+option(HOST_TEST_MMDEVAPI "Build native Core Audio device enumerator notification tests" ON)
+option(HOST_TEST_APITEST "Build native API test expected-switch decision tests" ON)
 option(HOST_TEST_WINED3D "Build native Direct3D runtime tests" ON)
 option(HOST_TEST_BUILDSYS "Run build system helper tests" ON)
 
@@ -109,6 +121,54 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_APPLEAGX)
     add_subdirectory(appleagx)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_AUDIOFMT)
+    add_subdirectory(audiofmt)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PCMSAMPLE)
+    add_subdirectory(pcmsample)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DSPPATH)
+    add_subdirectory(dsppath)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DSPPARSERS)
+    add_subdirectory(dspparsers)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_FWLOAD)
+    add_subdirectory(fwload)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_IPC)
+    add_subdirectory(ipc)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DSPPCM)
+    add_subdirectory(dsppcm)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_HDAUDIO)
+    add_subdirectory(hdaudio)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DSPLOOP)
+    add_subdirectory(dsploop)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DSPIDENTITY)
+    add_subdirectory(dspidentity)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MMDEVAPI)
+    add_subdirectory(mmdevapi)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_APITEST)
+    add_subdirectory(apitest)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINED3D)

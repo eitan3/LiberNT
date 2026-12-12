@@ -460,6 +460,7 @@ public:
             GetForegroundWindow() == m_hwnd && !IsIconic(m_hwnd))
             SetFocus(m_Search);
     }
+    PageId Page() const override { return m_Page; }
 
     void Refresh() override
     {
@@ -5151,6 +5152,7 @@ public:
         delete job;
     }
     void SetTimerRefresh(UINT milliseconds) override {}
+    PageId Page() const override { return PageId::None; }
 };
 
 static int

@@ -88,7 +88,13 @@ static HKEY cache_root_key( HKEY root, const WCHAR *key, const WCHAR **path )
         if (wcsnicmp( key, entry->prefix, entry->prefix_len )) continue;
         if (path) *path = key + entry->prefix_len;
 
+#ifdef __REACTOS__
+        if (entry->hkey != (HKEY)-1) return entry->hkey;
+        if (RegOpenKeyExW( root, entry->prefix, 0, KEY_ALL_ACCESS, &hkey ) &&
+            RegOpenKeyExW( root, entry->prefix, 0, KEY_READ, &hkey )) return entry->hkey;
+#else
         if (entry->hkey != (HKEY)-1 || RegOpenKeyExW( root, entry->prefix, 0, KEY_ALL_ACCESS, &hkey )) return entry->hkey;
+#endif
         if (InterlockedCompareExchangePointer( (void *)&entry->hkey, hkey, (HKEY)-1 ) != (HKEY)-1) RegCloseKey( hkey );
         return entry->hkey;
     }

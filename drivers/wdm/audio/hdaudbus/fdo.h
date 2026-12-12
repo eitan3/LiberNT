@@ -11,7 +11,10 @@ typedef struct _PCI_BAR {
     ULONG Len;
 } PCI_BAR, * PPCI_BAR;
 
+#include <nhlt_parse.h>
+#include "policy.h"
 #include "adsp.h"
+#include "hdac_bdl.h"
 
 #define HDA_UNSOL_QUEUE_SIZE	64
 #define MAX_NOTIF_EVENTS 16
@@ -37,13 +40,6 @@ typedef struct _HDAC_ISR_CALLBACK {
     PHDAUDIO_BDL_ISR IsrCallback;
     PVOID CallbackContext;
 } HDAC_ISR_CALLBACK, *PHDAC_ISR_CALLBACK;
-
-typedef struct _HDAC_BDLENTRY {
-    UINT32 lowAddr;
-    UINT32 highAddr;
-    UINT32 len;
-    UINT32 ioc;
-} HDAC_BDLENTRY, *PHDAC_BDLENTRY;
 
 typedef struct _HDAC_STREAM {
     struct _FDO_CONTEXT* FdoContext;
@@ -126,7 +122,12 @@ typedef struct _FDO_CONTEXT
 
     PCI_BAR m_BAR0; //required
     PCI_BAR m_BAR4; //Intel AudioDSP
+    BOOLEAN Bar4IsPciBar4; //the second memory resource sits at the PCI BAR4 register
+    ULONG Bar4Register; //the raw PCI BAR4 register
+    BOOLEAN PpCapSane; //the processing capabilities header and PPCTL read back
     BUS_INTERFACE_STANDARD BusInterface; //PCI Bus Interface
+    /* what the DSP child's last SetDspPowerGating read of the controller's two gating registers after each of its forms (dspgating.h), for the driver's line when a bit did not change */
+    HDA_DSP_GATING_READBACK DspPowerGating;
     WDFINTERRUPT Interrupt;
     BOOLEAN InterruptResourcePresent;
     BOOLEAN InterruptConnected;
@@ -165,8 +166,14 @@ typedef struct _FDO_CONTEXT
     PVOID dspInterruptContext;
     PVOID nhlt;
     UINT64 nhltSz;
+    NHLT_SUMMARY nhltSummary;
+    NHLT_PARSE_STATUS nhltStatus;
     PVOID sofTplg;
     UINT64 sofTplgSz;
+    /* the machine's DMI strings as the audio path read them, for the DSP child's topology selection */
+    DSP_DMI_STRINGS Dmi;
+    DSP_DMI_STATUS DmiStatus;
+    DSP_AUDIO_PATH AudioPath;
 
     //bit flags of detected codecs
     UINT16 codecMask;

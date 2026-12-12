@@ -507,14 +507,16 @@ NtPlugPlayControl(
 
     PAGED_CODE();
 
-    if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
-    {
-        return STATUS_PRIVILEGE_NOT_HELD;
-    }
-
     if (PlugPlayControlClass >= MaxPlugPlayControl)
     {
         return STATUS_INVALID_PARAMETER;
+    }
+
+    /* Listing device interfaces is open to every caller, as CM_Get_Device_Interface_List is */
+    if (PlugPlayControlClass != PlugPlayControlGetInterfaceDeviceList &&
+        !SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+    {
+        return STATUS_PRIVILEGE_NOT_HELD;
     }
 
     if (Buffer == NULL || BufferSize == 0) return STATUS_INVALID_PARAMETER;

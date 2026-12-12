@@ -292,8 +292,8 @@ HDA_ChangeBandwidthAllocation(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
@@ -331,8 +331,8 @@ HDA_FreeDmaEngine(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
@@ -344,6 +344,14 @@ HDA_FreeDmaEngine(
 	}
 
 	stream->PdoContext = NULL;
+	/* the stream goes back to the pool and forgets the events its owner registered on it, as a
+	 * stream of the DSP child does (ADSPFreeStream, N10-01): the codec's client (portcls) unregisters
+	 * its pin's notification event at the pin's close, before the stream is freed, so no freed event is
+	 * left on the record today, but that is the client's doing and not the bus's; a record that holds
+	 * no event whatever its owner did is the bus's own rule, set under the interrupt lock the DPC
+	 * reads the events under (hdac_controller.cpp hda_dpc) */
+	RtlZeroMemory(stream->registeredEvents, sizeof(stream->registeredEvents));
+	InterlockedExchange(&stream->notificationPending, FALSE);
 	WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
 
 	WdfDeviceResumeIdle(devData->FdoContext->WdfDevice);
@@ -365,32 +373,12 @@ HDA_SetDmaEngineState(
 	}
 
 	for (ULONG i = 0; i < NumberOfHandles; i++) {
-		PHDAC_STREAM stream = (PHDAC_STREAM)Handles[i];
-		if (stream->PdoContext != devData) {
+		PHDAC_STREAM stream = HdaStreamOf(devData, Handles[i]);
+		if (stream == NULL) {
 			return STATUS_INVALID_HANDLE;
 		}
 
-		WdfInterruptAcquireLock(devData->FdoContext->Interrupt);
-
-		if (StreamState == RunState && !stream->running) {
-			InterlockedExchange(&stream->notificationPending, FALSE);
-			hdac_stream_setup(stream);
-			hdac_stream_start(stream);
-			stream->running = TRUE;
-		}
-		else if ((StreamState == PauseState || StreamState == StopState) && stream->running) {
-			hdac_stream_stop(stream);
-			stream->running = FALSE;
-			InterlockedExchange(&stream->notificationPending, FALSE);
-		}
-		else if (StreamState == ResetState) {
-			if (!stream->running) {
-				hdac_stream_reset(stream);
-				hdac_stream_setup(stream);
-			}
-		}
-
-		WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
+		hdac_stream_set_state(stream, StreamState);
 	}
 
 	return STATUS_SUCCESS;
@@ -403,8 +391,9 @@ HDA_GetWallClockRegister(
 	_Out_ PULONG* Wallclock
 ) {
 	PPDO_DEVICE_DATA devData = (PPDO_DEVICE_DATA)_context;
-	if (!devData->FdoContext) {
-		*Wallclock = NULL;
+	/* the wall clock is a BAR0 register: none is handed out while the controller is not started (R5-02) */
+	*Wallclock = NULL;
+	if (!HdaControllerStarted(devData->FdoContext)) {
 		return;
 	}
 	*Wallclock = (ULONG *)((devData->FdoContext)->m_BAR0.Base.baseptr + HDA_REG_WALLCLKA);
@@ -421,13 +410,17 @@ HDA_GetLinkPositionRegister(
 	if (!devData->FdoContext) {
 		return STATUS_NO_SUCH_DEVICE;
 	}
+	/* the stream's registers sit in BAR0 and its record is the controller's: a controller that is not started answers before the handle is looked at (R5-02) */
+	if (!HdaControllerStarted(devData->FdoContext)) {
+		return STATUS_DEVICE_NOT_READY;
+	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
-	*Position = (ULONG*)(stream->sdAddr + HDA_REG_SD_LPIBA);
+	*Position = hdac_stream_position_register(stream);
 
 	return STATUS_SUCCESS;
 }
@@ -481,7 +474,14 @@ HDA_UnregisterEventCallback(
 	if (!_context)
 		return STATUS_NO_SUCH_DEVICE;
 
+	if (Tag >= MAX_UNSOLICIT_CALLBACKS)
+		return STATUS_INVALID_PARAMETER;
+
 	PPDO_DEVICE_DATA devData = (PPDO_DEVICE_DATA)_context;
+	// U8: the tag indexes the table of callbacks, and is the caller's
+	if (Tag >= MAX_UNSOLICIT_CALLBACKS) {
+		return STATUS_INVALID_PARAMETER;
+	}
 	if (!devData->unsolitCallbacks[Tag].inUse) {
 		return STATUS_NOT_FOUND;
 	}
@@ -496,6 +496,11 @@ HDA_UnregisterEventCallback(
 
 	if (devData->FdoContext) {
 		WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
+	}
+
+	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+	while (InterlockedCompareExchange(&devData->unsolitCallbacksRunning, 0, 0) != 0) {
+		YieldProcessor();
 	}
 
 	return STATUS_SUCCESS;
@@ -561,148 +566,18 @@ HDA_AllocateDmaBufferWithNotification(
 	_Out_ PUCHAR StreamId,
 	_Out_ PULONG FifoSize
 ) {
-	if (KeGetCurrentIrql() > PASSIVE_LEVEL) {
-		return STATUS_UNSUCCESSFUL;
-	}
-
 	PPDO_DEVICE_DATA devData = (PPDO_DEVICE_DATA)_context;
 	if (!devData->FdoContext) {
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
-	if (stream->running) {
-		return STATUS_INVALID_DEVICE_REQUEST;
-	}
-
-	if (stream->mdlBuf) {
-		return STATUS_INVALID_DEVICE_REQUEST;
-	}
-
-	PHYSICAL_ADDRESS zeroAddr;
-	zeroAddr.QuadPart = 0;
-	PHYSICAL_ADDRESS maxAddr;
-	maxAddr.QuadPart = devData->FdoContext->is64BitOK ? MAXULONG64 : MAXULONG32;
-
-	UINT32 bufferSize = (UINT32)min(RequestedBufferSize, (SIZE_T)HDA_MAX_BDL_ENTRIES * PAGE_SIZE);
-	UINT32 allocOffset = 0;
-	UINT32 halfSize = 0;
-	if (NotificationCount == 2) {
-		UINT32 frameSize = (stream->streamFormat.ContainerSize / 8) * stream->streamFormat.NumberOfChannels;
-		UINT32 align = 128;
-		while (frameSize && align % frameSize)
-			align += 128;
-		UINT32 maxHalf = (HDA_MAX_BDL_ENTRIES / 2) * PAGE_SIZE / align * align;
-		halfSize = (UINT32)min(RequestedBufferSize / 2, (SIZE_T)maxHalf);
-		halfSize = min((halfSize + align - 1) / align * align, maxHalf);
-		bufferSize = halfSize * 2;
-		allocOffset = PAGE_SIZE - (halfSize % PAGE_SIZE);
-	}
-	UINT32 allocSize = bufferSize + allocOffset;
-
-	PMDL mdl = MmAllocatePagesForMdl(zeroAddr, maxAddr, zeroAddr, allocSize);
-	if (!mdl) {
-		return STATUS_NO_MEMORY;
-	}
-	if (MmGetMdlByteCount(mdl) < allocSize) {
-		MmFreePagesFromMdl(mdl);
-		ExFreePool(mdl);
-		return STATUS_INSUFFICIENT_RESOURCES;
-	}
-
-	WdfInterruptAcquireLock(devData->FdoContext->Interrupt);
-	stream->mdlBuf = mdl;
-	stream->bufSz = bufferSize;
-
-	*BufferMdl = mdl;
-	*AllocatedBufferSize = bufferSize;
-	*OffsetFromFirstPage = allocOffset;
-	*StreamId = stream->streamTag;
-
-	{
-		UINT16 numBlocks = 0;
-		UINT16 pageNum = 0;
-
-		//Set up the BDL
-		PHDAC_BDLENTRY bdl = stream->bdl;
-		UINT32 size = bufferSize;
-
-		PPFN_NUMBER pfnArray = MmGetMdlPfnArray(mdl);
-		UINT32 offset = allocOffset;
-		while (halfSize > 0) {
-			if (numBlocks >= HDA_MAX_BDL_ENTRIES) {
-				SklHdAudBusPrint(DEBUG_LEVEL_ERROR, DBG_IOCTL, "%s Too many BDL entries!\n", __func__);
-				numBlocks = HDA_MAX_BDL_ENTRIES;
-				break;
-			}
-
-			UINT32 pageOff = offset % PAGE_SIZE;
-			UINT32 chunk = (pageOff == 0) ? PAGE_SIZE : (PAGE_SIZE - pageOff);
-			if (halfSize < chunk)
-				chunk = halfSize;
-
-			PFN_NUMBER pfn = pfnArray[pageNum];
-			PHYSICAL_ADDRESS addr = { 0 };
-			addr.QuadPart = pfn << PAGE_SHIFT;
-
-			bdl->lowAddr = addr.LowPart + pageOff;
-			bdl->highAddr = addr.HighPart;
-			bdl->len = chunk;
-
-			halfSize -= chunk;
-			size -= chunk;
-
-			//Program interrupt for when buffer is halfway
-			bdl->ioc = (halfSize > 0) ? 0 : 1;
-			bdl++;
-			numBlocks++;
-			offset += chunk;
-			if ((offset % PAGE_SIZE) == 0)
-				pageNum++; //Only increment page num if we go past page boundary
-		}
-
-		while (size > 0) {
-			if (numBlocks >= HDA_MAX_BDL_ENTRIES) {
-				SklHdAudBusPrint(DEBUG_LEVEL_ERROR, DBG_IOCTL, "%s Too many BDL entries!\n", __func__);
-				numBlocks = HDA_MAX_BDL_ENTRIES;
-				break;
-			}
-
-			UINT32 pageOff = offset % PAGE_SIZE;
-			UINT32 chunk = (pageOff == 0) ? PAGE_SIZE : (PAGE_SIZE - pageOff);
-			if (size < chunk)
-				chunk = size;
-
-			PFN_NUMBER pfn = pfnArray[pageNum];
-			PHYSICAL_ADDRESS addr = { 0 };
-			addr.QuadPart = pfn << PAGE_SHIFT;
-			bdl->lowAddr = addr.LowPart + pageOff;
-			bdl->highAddr = addr.HighPart;
-			bdl->len = chunk;
-
-			size -= chunk;
-			//Program interrupt for when buffer ends
-			bdl->ioc = (size > 0) ? 0 : 1;
-			bdl++;
-			numBlocks++;
-			offset += chunk;
-			if ((offset % PAGE_SIZE) == 0)
-				pageNum++; //Only increment page num if we go past page boundary
-		}
-		stream->numBlocks = numBlocks;
-	}
-
-	WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
-
-	hdac_stream_reset(stream);
-	hdac_stream_setup(stream);
-
-	*FifoSize = stream->fifoSize;
-	return STATUS_SUCCESS;
+	return hdac_stream_allocate_buffer(stream, NotificationCount, RequestedBufferSize, BufferMdl, AllocatedBufferSize,
+		OffsetFromFirstPage, StreamId, FifoSize);
 }
 
 NTSTATUS
@@ -716,43 +591,17 @@ HDA_FreeDmaBufferWithNotification(
 	UNREFERENCED_PARAMETER(BufferMdl);
 	UNREFERENCED_PARAMETER(BufferSize);
 
-	if (KeGetCurrentIrql() > PASSIVE_LEVEL) {
-		return STATUS_UNSUCCESSFUL;
-	}
-
 	PPDO_DEVICE_DATA devData = (PPDO_DEVICE_DATA)_context;
 	if (!devData->FdoContext) {
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
-	if (stream->running) {
-		return STATUS_INVALID_DEVICE_REQUEST;
-	}
-
-	if (!stream->mdlBuf) {
-		return STATUS_INVALID_DEVICE_REQUEST;
-	}
-
-	WdfInterruptAcquireLock(devData->FdoContext->Interrupt);
-
-	stream_write32(stream, SD_BDLPL, 0);
-	stream_write32(stream, SD_BDLPU, 0);
-	stream_write32(stream, SD_CTL, 0);
-
-	PMDL mdl = stream->mdlBuf;
-	stream->mdlBuf = NULL;
-
-	WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
-
-	MmFreePagesFromMdl(mdl);
-	ExFreePool(mdl);
-
-	return STATUS_SUCCESS;
+	return hdac_stream_free_buffer(stream);
 }
 
 NTSTATUS
@@ -781,8 +630,8 @@ HDA_FreeDmaBuffer(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
@@ -801,22 +650,12 @@ HDA_RegisterNotificationEvent(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
-	BOOL registered = FALSE;
-
-	for (int i = 0; i < MAX_NOTIF_EVENTS; i++) {
-		if (stream->registeredEvents[i])
-			continue;
-		stream->registeredEvents[i] = NotificationEvent;
-		registered = true;
-		break;
-	}
-
-	return registered ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+	return hdac_stream_register_event(stream, NotificationEvent) ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
 NTSTATUS
@@ -831,22 +670,12 @@ HDA_UnregisterNotificationEvent(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
-	BOOL registered = FALSE;
-
-	for (int i = 0; i < MAX_NOTIF_EVENTS; i++) {
-		if (stream->registeredEvents[i] != NotificationEvent)
-			continue;
-		stream->registeredEvents[i] = NULL;
-		registered = true;
-		break;
-	}
-
-	return registered ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+	return hdac_stream_unregister_event(stream, NotificationEvent) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }
 
 NTSTATUS
@@ -863,8 +692,8 @@ HDA_RegisterNotificationCallback(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
@@ -900,16 +729,17 @@ HDA_UnregisterNotificationCallback(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
 	BOOL registered = FALSE;
 
 	for (int i = 0; i < MAX_NOTIF_EVENTS; i++) {
-		if (stream->registeredCallbacks[i].InUse &&
-			stream->registeredCallbacks[i].NotificationCallback != NotificationCallback &&
+		// U5: the entry to unregister is one in use whose callback and whose context both match; a free entry is never one
+		if (!stream->registeredCallbacks[i].InUse ||
+			stream->registeredCallbacks[i].NotificationCallback != NotificationCallback ||
 			stream->registeredCallbacks[i].CallbackContext != CallbackContext)
 			continue;
 
@@ -944,8 +774,8 @@ HDA_SetupDmaEngineWithBdl(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
@@ -997,8 +827,8 @@ HDA_FreeContiguousDmaBuffer(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 
@@ -1050,8 +880,8 @@ HDA_AllocateContiguousDmaBuffer(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	PHDAC_STREAM stream = (PHDAC_STREAM)Handle;
-	if (stream->PdoContext != devData) {
+	PHDAC_STREAM stream = HdaStreamOf(devData, Handle);
+	if (stream == NULL) {
 		return STATUS_INVALID_HANDLE;
 	}
 

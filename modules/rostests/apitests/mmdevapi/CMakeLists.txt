@@ -26,13 +26,18 @@ add_dependencies(mmdevapi_child dxsdk)
 
 add_executable(mmdevapi_apitest
     capturestream.c
+    defaultdevice.c
     deviceenum.c
     deviceremoval.c
+    deviceformat.c
     devicetopology.c
+    endpointdriver.c
     endpointvolume.c
     exclusivestream.c
+    notifylock.c
     renderendpoint.c
     renderstream.c
+    micprivacy.c
     sandboxaudio.c
     sessionapi.c
     sessioncrossproc.c
@@ -41,6 +46,7 @@ add_executable(mmdevapi_apitest
     sharedtiming.c
     testlist.c
     wdmaudbroker.c
+    waveformat.c
     ${SESSION_SOURCE})
 target_compile_definitions(mmdevapi_apitest PRIVATE _FORCENAMELESSUNION _FORCENAMELESSSTRUCT "CONST_VTABLE=")
 set_module_type(mmdevapi_apitest win32cui)
