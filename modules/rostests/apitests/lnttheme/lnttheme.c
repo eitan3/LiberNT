@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <math.h>
+#include <zlib.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wingdi.h>
@@ -126,6 +127,70 @@ CreateFixture(VOID)
            WriteFixtureFile(L"widgets\\parity.svg", FixtureParity, sizeof(FixtureParity) - 1) &&
            WriteFixtureFile(L"widgets\\elements.svg", FixtureElements, sizeof(FixtureElements) - 1) &&
            WriteFixtureFile(L"widgets\\packed.svgz", FixturePacked, sizeof(FixturePacked));
+}
+
+static BOOL
+WriteInflatedFixture(PCWSTR Name, SIZE_T Padding)
+{
+    SIZE_T Size = sizeof(FixtureFrame) - 1 + Padding, Bound;
+    PBYTE Plain, Packed;
+    z_stream Stream = { 0 };
+    BOOL Ok = FALSE;
+
+    if (deflateInit2(&Stream, Z_BEST_SPEED, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        return FALSE;
+    Bound = deflateBound(&Stream, (uLong)Size);
+    Plain = VirtualAlloc(NULL, Size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    Packed = VirtualAlloc(NULL, Bound, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (Plain && Packed)
+    {
+        CopyMemory(Plain, FixtureFrame, sizeof(FixtureFrame) - 1);
+        FillMemory(Plain + sizeof(FixtureFrame) - 1, Padding, '\n');
+        Stream.next_in = Plain;
+        Stream.avail_in = (uInt)Size;
+        Stream.next_out = Packed;
+        Stream.avail_out = (uInt)Bound;
+        Ok = deflate(&Stream, Z_FINISH) == Z_STREAM_END && WriteFixtureFile(Name, Packed, (DWORD)Stream.total_out);
+    }
+    deflateEnd(&Stream);
+    if (Plain)
+        VirtualFree(Plain, 0, MEM_RELEASE);
+    if (Packed)
+        VirtualFree(Packed, 0, MEM_RELEASE);
+    return Ok;
+}
+
+static VOID
+TestPackedSize(VOID)
+{
+    static const struct { PCWSTR File, Image; SIZE_T Padding; BOOL Loads; } Cases[] =
+    {
+        { L"widgets\\short.svgz", L"widgets/short", 4096, TRUE },
+        { L"widgets\\long.svgz", L"widgets/long", 64 * 1024 * 1024, FALSE },
+    };
+    HLNTSTYLE Style = NULL;
+    WCHAR Path[MAX_PATH];
+    UINT Index;
+
+    ok(pOpenStyle(FixtureRoot, NULL, 0, &Style) == S_OK && Style, "The fixture style was not opened\n");
+    if (!Style)
+        return;
+    for (Index = 0; Index < _countof(Cases); Index++)
+    {
+        HBITMAP Bitmap = NULL;
+        HRESULT Result;
+
+        ok(WriteInflatedFixture(Cases[Index].File, Cases[Index].Padding), "%ls was not written\n", Cases[Index].File);
+        Result = pRender(Style, Cases[Index].Image, NULL, LNT_FRAME_BORDER_ALL, 40, 40, 96, LntColorSetWindow,
+                         LntSvgStatusNormal, &Bitmap);
+        ok((Result == S_OK && Bitmap) == Cases[Index].Loads, "An image with %Iu bytes more than needed gave 0x%lx\n",
+           Cases[Index].Padding, Result);
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        wsprintfW(Path, L"%s\\%s", FixtureRoot, Cases[Index].File);
+        DeleteFileW(Path);
+    }
+    pCloseStyle(Style);
 }
 
 static VOID
@@ -9910,6 +9975,18 @@ START_TEST(lnttaskbar)
         return;
     }
     TestTaskbar();
+}
+
+START_TEST(lntpacked)
+{
+    if (!LoadEngine())
+        return;
+    if (!CreateFixture())
+    {
+        ok(0, "The fixture theme could not be written, error %lu\n", GetLastError());
+        return;
+    }
+    TestPackedSize();
 }
 
 START_TEST(lntrender)

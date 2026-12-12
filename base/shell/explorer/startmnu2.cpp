@@ -1894,7 +1894,8 @@ public:
 
     VOID WarmStep()
     {
-        if (IsWindowVisible())
+        /* Kickoff shows the same items */
+        if (IsWindowVisible() || Kickoff_IsVisible())
         {
             KillTimer(SM2_TIMER_WARM);
             return;
@@ -4691,7 +4692,7 @@ HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL 
     if (Launcher != LntLauncherDefault)
     {
         /* TODO: Kicker and the application dashboard open Kickoff until they exist */
-        hr = Kickoff_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, prcStartBtn, uPosition);
+        hr = Kickoff_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, prcStartBtn, uPosition, bFromClick);
         if (hr != E_NOTIMPL)
             return hr;
     }

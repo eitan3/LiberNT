@@ -12,6 +12,7 @@
 #include <libernt/dwmframe.h>
 #include <libernt/lnttheme.h>
 #include <libernt/startpins.h>
+#include "events.h"
 
 #define MAX_THEMES 32
 #define SavedOptionsKey LNT_THEME_KEY L"\\OptionsBeforeTest"
@@ -712,4 +713,57 @@ START_TEST(lntstartpins)
     }
     else
         RegDeleteKeyValueW(HKEY_CURRENT_USER, START_PINS_KEY, START_PINS_VALUE);
+}
+
+static INT
+SearchesInTimer(HWND Window)
+{
+    SetPropW(Window, LNT_TEST_SEARCH_PROP, (HANDLE)1);
+    SendMessageW(Window, WM_NULL, 2, 0);
+    return (INT)(INT_PTR)RemovePropW(Window, LNT_TEST_SEARCH_PROP) - 2;
+}
+
+START_TEST(lntstartrefresh)
+{
+    HWND Taskbar = FindWindowW(L"Shell_TrayWnd", NULL), Data = FindWindowW(L"StartMenu2", NULL), Start;
+    HMODULE Hold = LoadLibraryW(L"lnttheme_hold.dll");
+    HOOKPROC Counter = Hold ? (HOOKPROC)GetProcAddress(Hold, "CountSearchesHook") : NULL;
+    BOOL ClientAnimation = TRUE;
+    SAVED_SELECTION Saved;
+    HHOOK Hook;
+    DWORD Thread;
+    INT Count;
+
+    if (!Taskbar || !Data || !Counter || !LoadOptions())
+    {
+        skip("No taskbar is running or lnttheme_hold.dll is missing\n");
+        return;
+    }
+    SaveSelection(&Saved);
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &ClientAnimation, 0);
+    SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)FALSE, 0);
+    ok(pApply(L"org.kde.breeze.desktop") == S_OK, "Breeze could not be applied\n");
+    RefreshTaskbar(Taskbar);
+    Thread = GetWindowThreadProcessId(Data, NULL);
+    Hook = SetWindowsHookExW(WH_CALLWNDPROC, Counter, Hold, Thread);
+    ok(Hook != NULL, "The hook was not set, error %lu\n", GetLastError());
+    Count = SearchesInTimer(Data);
+    ok(Count > 0, "The closed Start menu read %d folders to refresh its apps\n", Count);
+    Start = OpenStart(Taskbar);
+    ok(Start && Start != Data, "Kickoff did not open\n");
+    if (Start && Start != Data)
+    {
+        Count = SearchesInTimer(Data);
+        ok(Count == 0, "The apps an open Kickoff shows were replaced under it, %d folders were read\n", Count);
+        SendMessageW(Start, WM_ACTIVATE, WA_INACTIVE, 0);
+        Count = SearchesInTimer(Data);
+        ok(Count > 0, "The apps are not refreshed again after Kickoff closed, %d folders were read\n", Count);
+    }
+    UnhookWindowsHookEx(Hook);
+    SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)(ULONG_PTR)ClientAnimation, 0);
+    RestoreSelection(&Saved);
+    if (Saved.HadTheme)
+        pApply(Saved.Theme);
+    else
+        pClearSelection();
 }

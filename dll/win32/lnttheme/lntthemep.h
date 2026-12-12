@@ -47,6 +47,9 @@ std::string WideToUtf8(const std::wstring &Text);
 std::wstring Utf8ToWide(const std::string &Text);
 bool ReadWholeFile(const std::wstring &Path, std::string &Data);
 bool FileExists(const std::wstring &Path);
+/* No theme file is larger than this, packed or not */
+const size_t MaxFileSize = 64 * 1024 * 1024;
+
 bool Gunzip(const std::string &Compressed, std::string &Data);
 std::vector<std::wstring> ThemeRoots(VOID);
 bool ReadSelection(PCWSTR Value, std::wstring &Name);

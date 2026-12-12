@@ -1,4 +1,6 @@
 add_executable(lnttheme_apitest lnttheme.c options.c testlist.c)
+target_include_directories(lnttheme_apitest PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+target_link_libraries(lnttheme_apitest zlib)
 set_module_type(lnttheme_apitest win32cui)
 if(ARCH STREQUAL "i386")
     # %Iu is right for SIZE_T, which is an unsigned long of the same size there

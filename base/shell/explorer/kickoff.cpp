@@ -2330,14 +2330,14 @@ public:
         return 0;
     }
 
-    HRESULT Popup(HLNTSTYLE Style, ITrayWindow *Tray, HWND hwndTray, const RECT *prcBtn, UINT uPos)
+    HRESULT Popup(HLNTSTYLE Style, ITrayWindow *Tray, HWND hwndTray, const RECT *prcBtn, UINT uPos, BOOL bFromClick)
     {
         MONITORINFO Monitor = { sizeof(Monitor) };
         RECT rcTray, rcFinal;
         POINT ptRef = { prcBtn->left, prcBtn->top };
         INT x, y;
 
-        if (IsWindowVisible() || GetTickCount64() - m_LastDismiss < 300)
+        if (IsWindowVisible() || (bFromClick && GetTickCount64() - m_LastDismiss < 300))
         {
             ShellClosePlasmaStyle(&Style);
             return S_FALSE;
@@ -2438,6 +2438,8 @@ public:
     {
         WCHAR szSettings[MAX_PATH];
 
+        if (!IsWindowVisible())
+            return 0;
         SettingsPath(szSettings, _countof(szSettings));
         for (SIZE_T i = 0; i < m_Entries.GetCount(); i++)
         {
@@ -2484,7 +2486,8 @@ public:
 
 static CKickoffWnd *g_pKickoff;
 
-HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition)
+HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition,
+                      IN BOOL bFromClick)
 {
     HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(LNT_STYLE_TRANSLUCENT);
 
@@ -2506,7 +2509,7 @@ HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prc
             return E_FAIL;
         }
     }
-    return g_pKickoff->Popup(Style, Tray, hwndTray, prcStartBtn, uPosition);
+    return g_pKickoff->Popup(Style, Tray, hwndTray, prcStartBtn, uPosition, bFromClick);
 }
 
 BOOL Kickoff_IsVisible(VOID)
