@@ -840,6 +840,7 @@
                 dispatchIE(g, event);
                 const fired = storageEvent("storage", { url, data: null, origin: null, source: null, srcElement: null }, g.Event);
                 try { Object.defineProperty(fired, Symbol.toStringTag, { configurable: true, value: "MSEventObj" }); } catch (e) {}
+                try { Object.defineProperty(fired, "__lntWritableUrl", { configurable: true, value: true }); } catch (e) {}
                 ieFired.add(fired);
                 dispatchIE(g.document, fired);
             }, 0);
@@ -7516,7 +7517,14 @@
         "IHTMLEventObj5.source": value(function () { return g.MessageEvent && this instanceof g.MessageEvent && this.source ? this.source : null; }),
         "IHTMLEventObj5.origin": value(function () { return g.MessageEvent && this instanceof g.MessageEvent && this.origin !== undefined ? this.origin : null; },
                                        () => failWith(0x80020003)),
-        "IHTMLEventObj5.url": value(() => null, () => failWith(0x80020003)),
+        "IHTMLEventObj5.url": value(function () { return this.__lntWritableUrl === true && typeof this.url === "string" ? this.url : null; },
+                                    function (v) {
+                                        if (this.__lntWritableUrl !== true)
+                                            failWith(0x80020003);
+                                        if (v === null)
+                                            failWith(0x80004003);
+                                        this.url = String(v);
+                                    }),
         "IHTMLEventObj.qualifier": constant(null),
         "IHTMLEventObj.srcFilter": constant(null),
         "IHTMLEventObj.x": value(function () { return this.clientX || 0; }),

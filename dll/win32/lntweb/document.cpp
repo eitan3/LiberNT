@@ -1328,6 +1328,23 @@ ScriptObject::Bridge(const char *Interface, const char *Name, BridgeKind Kind, V
         VariantInit(Result);
         return m_Owner->Refresh(0, nullptr, nullptr, false);
     }
+    if (!strcmp(Interface, "IHTMLEventObj5") && Kind == BridgeKind::Put && !strcmp(Name, "url") && Count >= 1 &&
+        V_VT(&Args[0]) == VT_BSTR && !V_BSTR(&Args[0]))
+    {
+        /* a NULL url is a pointer error only where the url takes a new one (the event object of a document's onstorage handler) */
+        VARIANT Current;
+        HRESULT hr;
+
+        VariantInit(&Current);
+        hr = m_Owner->BridgeCall(Target(), Interface, Name, BridgeKind::Get, nullptr, 0, &Current);
+        if (SUCCEEDED(hr) && V_VT(&Current) == VT_BSTR && V_BSTR(&Current))
+        {
+            VariantClear(&Current);
+            VariantInit(Result);
+            return E_POINTER;
+        }
+        VariantClear(&Current);
+    }
     return m_Owner->BridgeCall(Target(), Interface, Name, Kind, Args, Count, Result);
 }
 
