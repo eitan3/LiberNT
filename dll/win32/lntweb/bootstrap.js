@@ -1566,10 +1566,9 @@
         };
         const open = function () {
             stream = "";
-            /* the document type is the first child of the document but, by a quirk of the DOM, not its child
-             * for the DOM (its parentNode is null): it stays */
+            /* a document type stays when its document is opened */
             for (const node of [...document.childNodes])
-                if (node.parentNode === document)
+                if (node.parentNode === document && node.nodeType !== 10)
                     document.removeChild(node);
             setReadyState("loading");
             return document;
