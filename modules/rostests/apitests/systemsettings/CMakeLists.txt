@@ -2,6 +2,9 @@
 list(APPEND SOURCE
     AddAccountMembership.c
     DefaultAppPage.c
+    ArrangeControl.c
+    ArrangeLayout.c
+    DisplayArrangement.c
     BackgroundGallery.c
     ContentScrollBar.c
     RemoteDesktopPage.c
@@ -17,7 +20,8 @@ list(APPEND SOURCE
     ThemeChoice.c
     ThemeParts.c
     ThemePick.c
-    testlist.c)
+    testlist.c
+    ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/arrangectl.c)
 
 add_executable(systemsettings_apitest ${SOURCE})
 target_link_libraries(systemsettings_apitest wine uuid)

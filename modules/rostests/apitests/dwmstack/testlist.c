@@ -13,6 +13,9 @@ extern void func_composition_effects(void);
 extern void func_composition_info(void);
 extern void func_dcomp_detach(void);
 extern void func_destroy_frames(void);
+extern void func_canvas(void);
+extern void func_gpu_layout(void);
+extern void func_gpu_output(void);
 extern void func_motion_cost(void);
 extern void func_opaque_layers(void);
 extern void func_present_cost(void);
@@ -72,6 +75,9 @@ const struct test winetest_testlist[] =
     { "composition_info", func_composition_info },
     { "dcomp_detach", func_dcomp_detach },
     { "destroy_frames", func_destroy_frames },
+    { "canvas", func_canvas },
+    { "gpu_layout", func_gpu_layout },
+    { "gpu_output", func_gpu_output },
     { "motion_cost", func_motion_cost },
     { "opaque_layers", func_opaque_layers },
     { "present_cost", func_present_cost },

@@ -8,6 +8,7 @@ list(APPEND SOURCE
     FilesRows.c
     FolderNavigation.c
     LiveTheme.c
+    MinimizeTarget.c
     RoundShapes.c
     SecondaryTaskbars.c
     StartButton.c
