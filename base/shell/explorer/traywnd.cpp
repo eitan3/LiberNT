@@ -1511,6 +1511,10 @@ class CTrayWindow :
     BOOL m_Dock;
     BOOL m_DockRelayout;
     INT m_DockHeight;
+    LNT_PANEL_ALIGNMENT m_DockAlign;
+    BOOL m_DockFill;
+    BOOL m_DockCustom;
+    BOOL m_TrayLeft;
     BOOL m_DockGlass;
     COLORREF m_DockTint;
     BOOL m_TraySplit;
@@ -1592,6 +1596,10 @@ public:
         m_Dock(FALSE),
         m_DockRelayout(FALSE),
         m_DockHeight(0),
+        m_DockAlign(LntPanelAlignCenter),
+        m_DockFill(FALSE),
+        m_DockCustom(FALSE),
+        m_TrayLeft(FALSE),
         m_DockGlass(FALSE),
         m_DockTint(0),
         m_TraySplit(FALSE),
@@ -2560,7 +2568,7 @@ GetPrimaryRect:
                 pRect->top = pRect->bottom - DockBand();
                 return;
             }
-            pRect->left = pScreen->left + (pScreen->right - pScreen->left - Width) / 2;
+            pRect->left = pScreen->left + DockLeft(pScreen->right - pScreen->left, Width, DockGap());
             pRect->right = pRect->left + Width;
             pRect->bottom = pScreen->bottom - (DockBand() - DockScale(m_DockHeight)) / 2;
             pRect->top = pRect->bottom - DockScale(m_DockHeight);
@@ -3103,7 +3111,7 @@ ChangePos:
 
     LRESULT OnGetDockCell(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
-        return m_Dock ? MAKELRESULT(DockScale(48), DockScale(36)) : 0;
+        return m_Dock ? MAKELRESULT(DockCellSize(), MulDiv(DockCellSize(), 3, 4)) : 0;
     }
 
     LRESULT OnDockContentChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
@@ -3284,19 +3292,19 @@ ChangePos:
             StartSize.cx = MulDiv(StartSize.cy, 6, 5);
         }
         BOOL Dock = m_Dock && Horizontal;
-        INT DockPad = DockInset(), DockCell = DockScale(48), DockSpacing = DockScale(2);
-        INT DockLeft = 0, DockRight = rcClient.right;
+        INT DockPad = DockInset(), DockCell = DockCellSize(), DockSpacing = DockScale(2);
+        INT BarLeft = 0, BarRight = rcClient.right;
         POINT ptStart = { 0, 0 };
 
         if (Dock && m_DockSolid)
         {
-            DockLeft = max(0, (INT)(rcClient.right - DockContentWidth()) / 2);
-            DockRight = min((INT)rcClient.right, DockLeft + DockContentWidth());
+            BarLeft = DockLeft(rcClient.right, DockContentWidth(), 0);
+            BarRight = min((INT)rcClient.right, BarLeft + DockContentWidth());
         }
         if (Dock)
         {
             StartSize.cx = StartSize.cy = DockCell;
-            ptStart.x = DockLeft + DockPad;
+            ptStart.x = BarLeft + DockPad;
             ptStart.y = (rcClient.bottom - DockCell) / 2;
         }
 
@@ -3331,7 +3339,7 @@ ChangePos:
 
         if (m_TraySplit)
         {
-            ptTrayNotify.x = DockRight - DockPad;
+            ptTrayNotify.x = BarRight - DockPad;
             ptTrayNotify.y = rcClient.bottom;
         }
         else if (m_TrayNotify != NULL &&
@@ -3342,7 +3350,7 @@ ChangePos:
         {
             /* Move the tray notification window to the desired location */
             if (Horizontal)
-                ptTrayNotify.x = DockRight - TraySize.cx - (Dock ? DockPad : 0);
+                ptTrayNotify.x = BarRight - TraySize.cx - (Dock ? DockPad : 0);
             else
                 ptTrayNotify.y = rcClient.bottom - TraySize.cy;
 
@@ -3419,7 +3427,7 @@ ChangePos:
         HWND hwndDesk = m_pShowDesktopButton ? m_pShowDesktopButton->m_hWnd : NULL;
         INT Band = DockBand(), Box = DockScale(48), PadX = DockScale(8);
         INT PadY = DockScale(6), Right = DockScale(12), Peek = g_TaskbarSettings.bShowDesktopButton ? DockScale(12) : 0;
-        INT Top, Width;
+        INT Top, Width, Edge = m_TrayLeft ? Right : 0;
         SIZE Content = { 0, Box - 2 * PadY };
         RECT rcScreen = m_TrayRects[m_Position], rcBox, rcPeek;
         HRGN hRgn, hPeek;
@@ -3431,13 +3439,13 @@ ChangePos:
         if (!::SendMessageW(m_TrayNotify, TNWM_GETMINIMUMSIZE, TRUE, (LPARAM)&Content))
             return;
         Width = PadX + Content.cx + PadX + Right;
-        Top = Band == DockBandTarget() ? Band - DockScale(m_DockSolid ? 6 : 14) - Box : (Band - Box) / 2;
+        Top = Band == DockBandTarget() && !m_DockCustom ? Band - DockScale(m_DockSolid ? 6 : 14) - Box : (Band - Box) / 2;
         ATLASSERT(Top >= 0 && Peek <= Right);
-        ::SetWindowPos(m_TrayNotify, NULL, PadX, Top + PadY, Content.cx, Content.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+        ::SetWindowPos(m_TrayNotify, NULL, Edge + PadX, Top + PadY, Content.cx, Content.cy, SWP_NOZORDER | SWP_NOACTIVATE);
         if (hwndDesk && ::GetParent(hwndDesk) == m_TrayPanel.m_hWnd)
-            ::SetWindowPos(hwndDesk, NULL, Width - Peek, 0, Peek, Band, SWP_NOZORDER | SWP_NOACTIVATE);
-        SetRect(&rcBox, 0, Top, Width - Right, Top + Box);
-        SetRect(&rcPeek, Width - Peek, 0, Width, Band);
+            ::SetWindowPos(hwndDesk, NULL, m_TrayLeft ? 0 : Width - Peek, 0, Peek, Band, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetRect(&rcBox, Edge, Top, Edge + Width - Right, Top + Box);
+        SetRect(&rcPeek, m_TrayLeft ? 0 : Width - Peek, 0, m_TrayLeft ? Peek : Width, Band);
         m_TrayPanel.SetInteractive(&rcBox, &rcPeek);
         hRgn = CreateRectRgnIndirect(&rcBox);
         hPeek = CreateRectRgnIndirect(&rcPeek);
@@ -3466,7 +3474,7 @@ ChangePos:
             DeleteObject(hRgn);
         if (hPeek)
             DeleteObject(hPeek);
-        m_TrayPanel.SetWindowPos(NULL, rcScreen.right - Width, rcScreen.bottom - Band, Width, Band,
+        m_TrayPanel.SetWindowPos(NULL, m_TrayLeft ? rcScreen.left : rcScreen.right - Width, rcScreen.bottom - Band, Width, Band,
                                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         m_TrayPanel.RedrawWindow(NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
     }
@@ -3793,15 +3801,25 @@ ChangePos:
     {
         const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
         LNT_PANEL_LAYOUT Layout;
+        UINT Panel;
 
         m_Dock = FALSE;
         m_DockHeight = 0;
-        if (Engine && m_PlasmaStyle && Engine->ActivePanelLayout(&Layout) == S_OK && ShellPanelIsDock(&Layout))
+        m_DockAlign = LntPanelAlignCenter;
+        m_DockFill = m_DockCustom = m_TrayLeft = FALSE;
+        if (m_PlasmaStyle && ShellActiveDock(&Layout))
         {
             m_Dock = TRUE;
             m_DockHeight = Layout.Height;
+            m_DockAlign = Layout.Alignment;
+            m_DockFill = Layout.LengthMode != LntPanelLengthFit;
+            m_DockCustom = (Layout.Flags & LNT_PANEL_CUSTOMIZED) != 0;
         }
         m_TraySplit = m_Dock && ShellTrayPanelSplit();
+        if (m_TraySplit && Engine->ActiveWidgetPanel(L"org.kde.plasma.systemtray", &Layout, &Panel) == S_OK)
+            m_TrayLeft = Layout.Alignment == LntPanelAlignLeft;
+        ATLASSERT(!m_TraySplit || m_DockAlign == LntPanelAlignCenter ||
+                  m_TrayLeft == (m_DockAlign == LntPanelAlignRight));
         UpdateTrayPanel();
         HookDockSolid(m_Dock);
         m_DockSolid = DockTouched();
@@ -3856,6 +3874,8 @@ ChangePos:
 
         if (!m_Dock || m_Position != ABE_BOTTOM)
             return FALSE;
+        if (m_DockFill)
+            return TRUE;
         Touch.rcMonitor = m_TrayRects[m_Position];
         GetScreenRect(m_Monitor, &Touch.rcMonitor);
         Touch.Threshold = Touch.rcMonitor.bottom - DockScale(m_DockHeight) - 2 * DockGap();
@@ -4229,23 +4249,37 @@ ChangePos:
         return 0;
     }
 
+    INT DockCellSize()
+    {
+        return DockScale(m_DockCustom ? MulDiv(m_DockHeight, 48, LNT_PANEL_HEIGHT_DEFAULT) : 48);
+    }
+
+    INT DockLeft(INT Available, INT Width, INT Gap)
+    {
+        if (m_DockAlign == LntPanelAlignLeft)
+            return max(0, min(Gap, Available - Width));
+        if (m_DockAlign == LntPanelAlignRight)
+            return max(0, Available - Width - Gap);
+        return max(0, (Available - Width) / 2);
+    }
+
     INT DockInset()
     {
-        return max(0, (DockScale(m_DockHeight) - DockScale(48)) / 2);
+        return max(0, (DockScale(m_DockHeight) - DockCellSize()) / 2);
     }
 
     INT DockContentWidth()
     {
         SIZE TraySize = { 0, DockScale(m_DockHeight) };
-        INT Width = 2 * DockInset() + (m_StartButton.m_hWnd ? DockScale(48) + DockScale(2) : 0);
+        INT Width = 2 * DockInset() + (m_StartButton.m_hWnd ? DockCellSize() + DockScale(2) : 0);
 
         if (m_TraySplit)
         {
             INT Ideal = m_TaskSwitch ? (INT)::SendMessageW(m_TaskSwitch, TSWM_GETIDEALWIDTH, 0, 0) : 0;
 
-            Width = 2 * DockInset() + (m_StartButton.m_hWnd ? DockScale(48) : 0);
+            Width = 2 * DockInset() + (m_StartButton.m_hWnd ? DockCellSize() : 0);
             if (Ideal > 0)
-                Width += DockScale(2) + Ideal - MulDiv(4, DockScale(48), 48);
+                Width += DockScale(2) + Ideal - MulDiv(4, DockCellSize(), 48);
             return Width;
         }
 

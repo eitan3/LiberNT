@@ -71,6 +71,8 @@ typedef HRESULT(WINAPI *PFN_LNT_ADAPTIVE_GLASS)(HLNTSTYLE, PCWSTR, ULONG, COLORR
 typedef HRESULT(WINAPI *PFN_LNT_SCHEME_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
 typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_LAUNCHER)(LNT_LAUNCHER *);
 typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_PANEL_LAYOUT)(PLNT_PANEL_LAYOUT);
+typedef HRESULT(WINAPI *PFN_LNT_GET_OPTION)(LNT_THEME_OPTION, PULONG);
+typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_WIDGET_PANEL)(PCWSTR, PLNT_PANEL_LAYOUT, PUINT);
 typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_LAYOUT)(LNT_LAYOUT *);
 typedef HRESULT(WINAPI *PFN_LNT_OPEN_LAYOUT_STYLE)(DWORD, HLNTSTYLE *);
 #define TWM_DOCKCONTENTCHANGED (WM_APP + 0x102)
@@ -94,6 +96,8 @@ typedef struct _SHELL_THEME_ENGINE
     PFN_LNT_STYLE_RUNNING_DOTS StyleRunningDots;
     PFN_LNT_ACTIVE_LAUNCHER ActiveLauncher;
     PFN_LNT_ACTIVE_PANEL_LAYOUT ActivePanelLayout;
+    PFN_LNT_ACTIVE_WIDGET_PANEL ActiveWidgetPanel;
+    PFN_LNT_GET_OPTION GetOption;
     PFN_LNT_ACTIVE_LAYOUT ActiveLayout;
     PFN_LNT_OPEN_LAYOUT_STYLE OpenLayoutStyle;
     PFN_LNT_BACKDROP_LUMA BackdropLuma;
@@ -106,10 +110,33 @@ const SHELL_THEME_ENGINE *ShellThemeEngine(VOID);
 HRESULT ShellOpenTaskbarStyle(DWORD Flags, HLNTSTYLE *Style);
 
 static inline BOOL
-ShellPanelIsDock(const LNT_PANEL_LAYOUT *Layout)
+ShellActiveDock(PLNT_PANEL_LAYOUT Layout)
 {
-    return Layout->Location == LntPanelBottom && Layout->LengthMode == LntPanelLengthFit &&
-           Layout->Alignment == LntPanelAlignCenter && Layout->Height > 0;
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+
+    return Engine && Engine->ActivePanelLayout(Layout) == S_OK && LntPanelIsDock(Layout);
+}
+
+static inline INT
+ShellThemeOption(LNT_THEME_OPTION Option, INT Default)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    ULONG Value;
+
+    return Engine && Engine->GetOption(Option, &Value) == S_OK ? (INT)Value : Default;
+}
+
+static inline LONG
+ShellPopupLeft(const RECT *prcScreen, const RECT *prcAnchor, LONG Width, LONG Gap)
+{
+    LONG Center = (prcAnchor->left + prcAnchor->right) / 2, Third = (prcScreen->right - prcScreen->left) / 3;
+    LONG First = prcScreen->left + Gap, Last = prcScreen->right - Gap - Width;
+
+    if (Center >= prcScreen->right - Third)
+        return Last;
+    if (Center < prcScreen->left + Third)
+        return First;
+    return max(First, min(Center - Width / 2, Last));
 }
 
 static inline BOOL

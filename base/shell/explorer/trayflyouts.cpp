@@ -249,7 +249,7 @@ TfyEarzuPosition(const RECT *prcAnchor, SIZE size, POINT *ppt)
 
     mi.cbSize = sizeof(mi);
     GetMonitorInfoW(MonitorFromRect(prcAnchor, MONITOR_DEFAULTTONEAREST), &mi);
-    ppt->x = mi.rcMonitor.right - ShellScaleForDpi(12) - size.cx;
+    ppt->x = ShellPopupLeft(&mi.rcMonitor, prcAnchor, size.cx, ShellScaleForDpi(12));
     ppt->y = mi.rcWork.bottom - ShellScaleForDpi(4) - size.cy;
 }
 
@@ -10769,7 +10769,7 @@ TfyW11Position(HWND hwndOwner, const RECT *prcAnchor, SIZE size, BOOL bCenter, P
     if (bCenter)
         ppt->x = (prcAnchor->left + prcAnchor->right - size.cx) / 2;
     else
-        ppt->x = mi.rcMonitor.right - nGap - size.cx;
+        ppt->x = ShellPopupLeft(&mi.rcMonitor, prcAnchor, size.cx, nGap);
     if (ppt->x + size.cx > mi.rcMonitor.right - nGap)
         ppt->x = mi.rcMonitor.right - nGap - size.cx;
     if (ppt->x < mi.rcMonitor.left + nGap)

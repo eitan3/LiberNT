@@ -9,6 +9,9 @@ extern void func_lnttaskbar(void);
 extern void func_lntmaterial(void);
 extern void func_lntsettings(void);
 extern void func_lntscrim(void);
+extern void func_lntoptions(void);
+extern void func_lntoptionstaskbar(void);
+extern void func_lntstartpins(void);
 
 const struct test winetest_testlist[] =
 {
@@ -20,5 +23,8 @@ const struct test winetest_testlist[] =
     { "lntmaterial", func_lntmaterial },
     { "lntsettings", func_lntsettings },
     { "lntscrim", func_lntscrim },
+    { "lntoptions", func_lntoptions },
+    { "lntoptionstaskbar", func_lntoptionstaskbar },
+    { "lntstartpins", func_lntstartpins },
     { 0, 0 }
 };

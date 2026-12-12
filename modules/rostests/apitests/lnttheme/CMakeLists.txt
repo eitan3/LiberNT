@@ -1,5 +1,9 @@
-add_executable(lnttheme_apitest lnttheme.c testlist.c)
+add_executable(lnttheme_apitest lnttheme.c options.c testlist.c)
 set_module_type(lnttheme_apitest win32cui)
+if(ARCH STREQUAL "i386")
+    # %Iu is right for SIZE_T, which is an unsigned long of the same size there
+    target_compile_options(lnttheme_apitest PRIVATE -Wno-format)
+endif()
 add_importlibs(lnttheme_apitest uxtheme advapi32 shell32 dwmapi user32 gdi32 msvcrt kernel32)
 add_rostests_file(TARGET lnttheme_apitest)
 

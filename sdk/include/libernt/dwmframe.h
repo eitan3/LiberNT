@@ -336,6 +336,27 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_OPEN_TRANSITION      L"LiberNT.Dwm.OpenTransition"
 #define DWM_PROP_COMPOSITION_HOLD     L"LiberNT.Dwm.CompositionHold"
 #define DWM_COMPOSITION_HOLD_MS       1000u
+/* On the desktop window: how long window, menu and flyout animations take, in percent of their own duration */
+#define DWM_PROP_ANIMATION_SCALE      L"LiberNT.Dwm.AnimationScale"
+#define DWM_ANIMATION_SCALE_MIN       25u
+#define DWM_ANIMATION_SCALE_MAX       200u
+
+static __inline LONGLONG
+DwmScaleAnimation(LONGLONG Duration, ULONG_PTR Percent)
+{
+    if (Percent < DWM_ANIMATION_SCALE_MIN || Percent > DWM_ANIMATION_SCALE_MAX)
+        return Duration;
+    return Duration * (LONGLONG)Percent / 100;
+}
+
+static __inline ULONG
+DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
+{
+    LONGLONG Scaled = DwmScaleAnimation(Units, Percent);
+
+    return Scaled > 0xFF ? 0xFFu : Scaled == 0 && Units != 0 ? 1u : (ULONG)Scaled;
+}
+
 #define DWM_PROP_WALLPAPER_DIM        L"LiberNT.Dwm.WallpaperDim"
 /* On the desktop window: theme glass blurs only the backdrop under its window, mirrored at the edges, as CSS does */
 #define DWM_PROP_GLASS_CLIP           L"LiberNT.Dwm.GlassClip"

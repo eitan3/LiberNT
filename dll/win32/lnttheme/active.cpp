@@ -73,6 +73,7 @@ extern "C" HRESULT WINAPI
 LntThemeLoadActiveColorScheme(HLNTCOLORS *Colors)
 {
     std::wstring Name, Path;
+    HRESULT Result;
 
     if (!Colors)
         return E_INVALIDARG;
@@ -88,7 +89,10 @@ LntThemeLoadActiveColorScheme(HLNTCOLORS *Colors)
     {
         return E_OUTOFMEMORY;
     }
-    return LntThemeLoadColorScheme(Path.c_str(), Colors);
+    Result = LntThemeLoadColorScheme(Path.c_str(), Colors);
+    if (Result == S_OK)
+        TintScheme(*Colors);
+    return Result;
 }
 
 static COLORREF
@@ -122,6 +126,11 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
         { "ToolbarBand", &LNT_SHELL_COLORS::ToolbarBand }, { "Content", &LNT_SHELL_COLORS::Content },
         { "Link", &LNT_SHELL_COLORS::Link },
     };
+    static COLORREF LNT_SHELL_COLORS::*const Surfaces[] = {
+        &LNT_SHELL_COLORS::Window, &LNT_SHELL_COLORS::Card, &LNT_SHELL_COLORS::CardHover,
+        &LNT_SHELL_COLORS::ControlFill, &LNT_SHELL_COLORS::ControlFillFocus, &LNT_SHELL_COLORS::TabStrip,
+        &LNT_SHELL_COLORS::TabSelected, &LNT_SHELL_COLORS::ToolbarBand, &LNT_SHELL_COLORS::Content,
+    };
     std::wstring Name, Path;
     HLNTCOLORS Scheme = NULL;
     COLORREF Window, Text, View, Button;
@@ -139,6 +148,7 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
             return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
         if ((Result = LntThemeLoadColorScheme(Path.c_str(), &Scheme)) != S_OK)
             return FAILED(Result) ? Result : E_FAIL;
+        TintScheme(Scheme);
         LntThemeGetSchemeColor(Scheme, LntColorSetWindow, LntColorStateActive, LntBackgroundNormal, &Window);
         LntThemeGetSchemeColor(Scheme, LntColorSetWindow, LntColorStateActive, LntForegroundNormal, &Text);
         LntThemeGetSchemeColor(Scheme, LntColorSetView, LntColorStateActive, LntBackgroundNormal, &View);
@@ -175,6 +185,13 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
             {
                 if (Source.ColorValue("LiberNT:Shell", Entry.Name, Value))
                     Colors->*Entry.Field = ToColorRef(Value);
+            }
+            for (auto Surface : Surfaces)
+            {
+                int R = GetRValue(Colors->*Surface), G = GetGValue(Colors->*Surface), B = GetBValue(Colors->*Surface);
+
+                if (TintSurface(R, G, B))
+                    Colors->*Surface = RGB(R, G, B);
             }
         }
         Colors->Dark = GetRValue(Colors->Window) * 299 + GetGValue(Colors->Window) * 587 +

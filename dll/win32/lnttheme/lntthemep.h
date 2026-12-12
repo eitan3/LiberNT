@@ -50,6 +50,9 @@ bool FileExists(const std::wstring &Path);
 bool Gunzip(const std::string &Compressed, std::string &Data);
 std::vector<std::wstring> ThemeRoots(VOID);
 bool ReadSelection(PCWSTR Value, std::wstring &Name);
+bool ReadOption(LNT_THEME_OPTION Option, ULONG &Value);
+bool ReadThemeModes(const std::wstring &Id, std::wstring (&Modes)[2]);
+void NotifyThemeChange(void);
 bool TextStyleFont(std::wstring &Value);
 bool FindDirectory(const std::wstring &Relative, std::wstring &Path);
 bool KvantumWidgetOpaque(HLNTWIDGETS Widgets, PCWSTR Section, PCWSTR State, DWORD Flags, UINT Dpi);
@@ -108,6 +111,8 @@ void OklchToRgb(const double Lch[3], int Rgb[3]);
 void ShiftRgb(const AccentShift &Shift, int &R, int &G, int &B);
 double ShiftHue(const AccentShift &Shift, double Hue);
 void ShiftConfigColors(const AccentShift &Shift, Config &Source);
+bool TintSurface(int &R, int &G, int &B);
+void TintScheme(HLNTCOLORS Colors);
 std::string ShiftSvgColors(const AccentShift &Shift, const std::string &Text);
 
 struct ColorSetData

@@ -2321,6 +2321,14 @@ IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *
     return Ok;
 }
 
+static ULONG_PTR
+IntCompositionAnimationScale(VOID)
+{
+    PWND Desktop = UserGetDesktopWindow();
+
+    return Desktop != NULL && AtomDwmAnimationScale != 0 ? (ULONG_PTR)UserGetProp(Desktop, AtomDwmAnimationScale, FALSE) : 0;
+}
+
 VOID
 IntCompositionOnWindowCreate(_In_ PWND Wnd)
 {
@@ -2365,7 +2373,9 @@ IntCompositionOnWindowHide(_In_ PWND Wnd)
         return;
     g_DwmClosed[g_DwmClosedCount].SurfaceId = (ULONG)(e - g_Redirects);
     g_DwmClosed[g_DwmClosedCount].Generation = e->Redirect.Generation;
-    g_DwmClosed[g_DwmClosedCount].Transition = (ULONG)Close;
+    g_DwmClosed[g_DwmClosedCount].Transition =
+        ((ULONG)Close & ~(0xFFu << 10)) |
+        (DwmScaleTransitionUnits((ULONG)(Close >> 10) & 0xFFu, IntCompositionAnimationScale()) << 10);
     g_DwmClosed[g_DwmClosedCount].Curve = AtomDwmCloseTransitionCurve != 0 ?
         (ULONG)(ULONG_PTR)UserGetProp(Desktop, AtomDwmCloseTransitionCurve, FALSE) : 0;
     ++g_DwmClosedCount;
@@ -2567,6 +2577,7 @@ IntCompositionStartAnimation(_Inout_ REDIRECT_ENTRY *Entry,
         Entry->AnimDuration = COMPOSITION_ANIM_MOVE_100NS;
     else
         Entry->AnimDuration = COMPOSITION_ANIM_RESTORE_100NS;
+    Entry->AnimDuration = DwmScaleAnimation(Entry->AnimDuration, IntCompositionAnimationScale());
     Entry->AnimDamage = (Flags == DWM_ANIM_MINIMIZE) ? *Window : *Target;
     if (Flags == DWM_ANIM_MOVE || Flags == DWM_ANIM_MAXIMIZE)
         RECTL_bUnionRect(&Entry->AnimDamage, (PRECTL)Window, (PRECTL)Target);
@@ -2779,6 +2790,7 @@ IntCompositionStartTransition(_Inout_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd,
     Entry->TransToAlpha = (ULONG)(Request >> 8) & 0xFFu;
     Entry->TransDuration = (LONGLONG)((Request >> 16) & 0xFFu) *
                            DWM_TRANSITION_UNIT_MS * 10000LL;
+    Entry->TransDuration = DwmScaleAnimation(Entry->TransDuration, IntCompositionAnimationScale());
     Entry->TransStart = Now;
     Entry->TransHold = FALSE;
     Entry->TransCurve = AtomDwmTransitionCurve != 0 ? (ULONG)(ULONG_PTR)UserGetProp(Wnd, AtomDwmTransitionCurve, FALSE) : 0;
@@ -2859,7 +2871,8 @@ IntCompositionStartOpenTransition(_Inout_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd, 
     From.bottom = Wnd->rcWindow.bottom - InsetY;
     Entry->TransFromAlpha = 0;
     Entry->TransToAlpha = 255;
-    Entry->TransDuration = (LONGLONG)((Open >> 10) & 0xFFu) * DWM_TRANSITION_UNIT_MS * 10000LL;
+    Entry->TransDuration = DwmScaleAnimation((LONGLONG)((Open >> 10) & 0xFFu) * DWM_TRANSITION_UNIT_MS * 10000LL,
+                                             IntCompositionAnimationScale());
     Entry->TransStart = Now;
     Entry->TransHold = FALSE;
     Entry->TransCurve = AtomDwmOpenTransitionCurve != 0 ?
