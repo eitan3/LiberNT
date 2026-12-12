@@ -41,6 +41,7 @@ extern void func_TrayChevronRestart(void);
 extern void func_TrayContextMenu(void);
 extern void func_TraySizing(void);
 extern void func_VolumeOsd(void);
+extern void func_ZoomedWorkArea(void);
 
 const struct test winetest_testlist[] =
 {
@@ -84,5 +85,6 @@ const struct test winetest_testlist[] =
     { "TrayContextMenu", func_TrayContextMenu },
     { "TraySizing", func_TraySizing },
     { "VolumeOsd", func_VolumeOsd },
+    { "ZoomedWorkArea", func_ZoomedWorkArea },
     { 0, 0 }
 };

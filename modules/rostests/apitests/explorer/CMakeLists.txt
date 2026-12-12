@@ -18,6 +18,7 @@ list(APPEND SOURCE
     TaskbarGrouping.c
     TrayChevron.c
     VolumeOsd.c
+    ZoomedWorkArea.c
     testlist.c)
 
 add_executable(explorer_apitest ${SOURCE})
