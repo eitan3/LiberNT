@@ -892,8 +892,8 @@
 #define IDS_DISCONNECT_DISPLAY         1019
 
 #define IDR_OPENH264_LICENSE           2001
-#define IDS_AUDIO_FORMAT                890
-#define IDS_AUDIO_FORMAT_DESC           891
-#define IDS_FORMAT_IN_CONTAINER         892
-#define IDS_FORMAT_PLAIN                893
-#define IDS_AUDIO_NOT_CONNECTED         894
+#define IDS_AUDIO_FORMAT               1020
+#define IDS_AUDIO_FORMAT_DESC          1021
+#define IDS_FORMAT_IN_CONTAINER        1022
+#define IDS_FORMAT_PLAIN               1023
+#define IDS_AUDIO_NOT_CONNECTED        1024
