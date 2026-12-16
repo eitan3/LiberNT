@@ -15,6 +15,19 @@
 #include <ksendpoint.h>
 #include "tables.h"
 /* the engine's period-crossing rule over the cursors the position arithmetic reports: the header the render engine and its apitest compile (dll/win32/mmdevapi/libernt_wdmaud.c) */
+typedef int CRITICAL_SECTION;
+#ifndef WAIT_OBJECT_0
+#define WAIT_OBJECT_0 0
+#endif
+#define WAIT_TIMEOUT 258
+#define WAIT_FAILED 0xFFFFFFFFu
+BOOL ResetEvent(HANDLE Event);
+BOOL SetEvent(HANDLE Event);
+void EnterCriticalSection(CRITICAL_SECTION *Lock);
+void LeaveCriticalSection(CRITICAL_SECTION *Lock);
+DWORD WaitForMultipleObjects(DWORD Count, const HANDLE *Handles, BOOL WaitAll, DWORD Milliseconds);
+DWORD GetLastError(void);
+void SetLastError(DWORD Error);
 #include "reactos_wavert.h"
 
 static int Checks;
@@ -1091,7 +1104,7 @@ RunEngineClock(
     for (S = 0; S < Samples; S++)
     {
         CHECK(DsppcmPositionFromValue(Value, BufferBytes, Fifo, Capture, &Position) == STATUS_SUCCESS);
-        if (!reactos_wavert_cyclic_position(PeriodFrames, FrameBytes, Previous, Position.PlayOffset, Position.WriteOffset, &Progress))
+        if (!reactos_wavert_cyclic_position(PeriodFrames, FrameBytes, Previous, Position.PlayOffset, Position.WriteOffset, TRUE, &Progress))
         {
             (*Refused)++;
             Value += StepBytes;
