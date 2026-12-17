@@ -219,6 +219,11 @@ WdmAudQueryWaveFormat(
     IN PWDMAUD_DEVICE_INFO DeviceInfo);
 
 NTSTATUS
+WdmAudGetWaveDataRange(
+    IN PIRP Irp,
+    IN PWDMAUD_DEVICE_INFO DeviceInfo);
+
+NTSTATUS
 WdmAudGetWaveMixerId(
     IN PIRP Irp,
     IN PWDMAUD_DEVICE_INFO DeviceInfo);

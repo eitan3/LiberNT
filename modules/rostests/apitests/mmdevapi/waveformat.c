@@ -91,8 +91,8 @@ static INT QueryWaveFormat(HANDLE Wdmaud, SOUND_DEVICE_TYPE Type, ULONG Index, c
     Info.DeviceIndex = Index;
     Info.u.WaveFormatExtensible = *Format;
     if (!Ioctl(Wdmaud, IOCTL_QUERY_WAVE_FORMAT, &Info))
-        return -1;
-    return Info.Flags ? 1 : 0;
+        return GetLastError() == ERROR_NOT_SUPPORTED ? 0 : -1;
+    return 1;
 }
 
 /* The depths the drivers took, over all the wave devices and over those of the DSP's PCM */

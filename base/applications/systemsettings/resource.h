@@ -522,6 +522,25 @@
 #define IDS_AUDIO_FORMAT_DESC          1021
 #define IDS_FORMAT_IN_CONTAINER        1022
 #define IDS_FORMAT_PLAIN               1023
+#define IDS_PAGE_MICROPHONE            1100
+#define IDS_APP_PERMISSIONS            1101
+#define IDS_MICROPHONE_DESC            1102
+#define IDS_MIC_ACCESS                 1103
+#define IDS_MIC_ACCESS_DESC            1104
+#define IDS_MIC_APPS                   1105
+#define IDS_MIC_APPS_DESC              1106
+#define IDS_MIC_STRICT                 1107
+#define IDS_MIC_STRICT_DESC            1108
+#define IDS_MIC_ALLOWED_APPS           1109
+#define IDS_MIC_NO_APPS                1110
+#define IDS_MIC_ADD_APP                1111
+#define IDS_MIC_ADD_APP_DESC           1112
+#define IDS_MIC_ADD                    1113
+#define IDS_MIC_REMOVE                 1114
+#define IDS_MIC_APP_FILTER             1115
+#define IDS_MIC_HELP                   1116
+#define IDS_MIC_HELP_LIMIT             1117
+#define IDS_MIC_MACHINE_OFF            1118
 #define IDS_SIGNIN_EXTRA               511
 #define IDS_REQUIRE_SIGNIN             512
 #define IDS_REQUIRE_SIGNIN_DESC        513
@@ -892,8 +911,4 @@
 #define IDS_DISCONNECT_DISPLAY         1019
 
 #define IDR_OPENH264_LICENSE           2001
-#define IDS_AUDIO_FORMAT               1020
-#define IDS_AUDIO_FORMAT_DESC          1021
-#define IDS_FORMAT_IN_CONTAINER        1022
-#define IDS_FORMAT_PLAIN               1023
 #define IDS_AUDIO_NOT_CONNECTED        1024

@@ -105,6 +105,7 @@ struct local_render_endpoint
     float *loopback_buffer;
     UINT32 mix_buffer_frames;
     float limiter_gain;
+    pcm_dither dither;
     UINT64 completed_frames;
     UINT32 pending_chunk_head;
     UINT32 pending_chunk_count;
@@ -582,47 +583,6 @@ any_started_clients_locked(const struct local_render_endpoint *endpoint)
     return FALSE;
 }
 
-static void
-write_pcm_sample(BYTE *data, WORD bits, WORD valid_bits, INT32 value)
-{
-    UINT32 raw = (UINT32)value;
-    WORD byte_index = 0;
-    WORD unused_bits;
-
-    if (!valid_bits || valid_bits > bits)
-        valid_bits = bits;
-    unused_bits = bits - valid_bits;
-
-    switch (bits)
-    {
-        case 8:
-            data[0] = (BYTE)(raw >> 24) ^ 0x80;
-            break;
-        case 16:
-            data[0] = (BYTE)(raw >> 16);
-            data[1] = (BYTE)(raw >> 24);
-            break;
-        case 24:
-            data[0] = (BYTE)(raw >> 8);
-            data[1] = (BYTE)(raw >> 16);
-            data[2] = (BYTE)(raw >> 24);
-            break;
-        case 32:
-            memcpy(data, &raw, sizeof(raw));
-            break;
-        default:
-            return;
-    }
-
-    while (unused_bits >= 8)
-    {
-        data[byte_index++] = 0;
-        unused_bits -= 8;
-    }
-    if (unused_bits)
-        data[byte_index] &= (BYTE)(0xffu << unused_bits);
-}
-
 static float
 finite_sample(float sample)
 {
@@ -950,8 +910,15 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     finish_mix(endpoint, frames, volumes, hardware_volume, &gain);
     for (frame = 0; frame < frames * channels; ++frame)
     {
-        write_pcm_sample(endpoint->mix_buffer + (SIZE_T)frame * sample_size, endpoint->format.Format.wBitsPerSample,
-                         endpoint->format.Samples.wValidBitsPerSample, float_to_sample(endpoint->float_buffer[frame]));
+        /* Narrowing the mix to 16 or 8 bits is dithered; 24 and 32 keep every bit */
+        if (endpoint->format.Samples.wValidBitsPerSample < 24)
+            write_pcm_sample_dithered(endpoint->mix_buffer + (SIZE_T)frame * sample_size,
+                                      endpoint->format.Format.wBitsPerSample,
+                                      endpoint->format.Samples.wValidBitsPerSample,
+                                      float_to_sample(endpoint->float_buffer[frame]), &endpoint->dither);
+        else
+            write_pcm_sample(endpoint->mix_buffer + (SIZE_T)frame * sample_size, endpoint->format.Format.wBitsPerSample,
+                             endpoint->format.Samples.wValidBitsPerSample, float_to_sample(endpoint->float_buffer[frame]));
     }
     queued = endpoint->transport_ops.queue_frames(endpoint->transport, endpoint->mix_buffer, frames);
     if (!queued)

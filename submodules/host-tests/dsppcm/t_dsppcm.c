@@ -28,6 +28,9 @@ void LeaveCriticalSection(CRITICAL_SECTION *Lock);
 DWORD WaitForMultipleObjects(DWORD Count, const HANDLE *Handles, BOOL WaitAll, DWORD Milliseconds);
 DWORD GetLastError(void);
 void SetLastError(DWORD Error);
+#ifndef min
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#endif
 #include "reactos_wavert.h"
 
 static int Checks;
@@ -1093,6 +1096,7 @@ RunEngineClock(
     _Out_ PULONG Refused,
     _Out_ PULONG Fell)
 {
+    struct reactos_wavert_signals Signals = { 0 };
     struct reactos_wavert_position Progress;
     KSAUDIO_POSITION Position;
     unsigned long long Clock = 0, Last = 0;
@@ -1104,7 +1108,8 @@ RunEngineClock(
     for (S = 0; S < Samples; S++)
     {
         CHECK(DsppcmPositionFromValue(Value, BufferBytes, Fifo, Capture, &Position) == STATUS_SUCCESS);
-        if (!reactos_wavert_cyclic_position(PeriodFrames, FrameBytes, Previous, Position.PlayOffset, Position.WriteOffset, TRUE, &Progress))
+        if (!reactos_wavert_cyclic_position(PeriodFrames, FrameBytes, Previous, REACTOS_WAVERT_WAKE_SIGNAL, FALSE,
+                                            Position.PlayOffset, Position.WriteOffset, &Signals, &Progress))
         {
             (*Refused)++;
             Value += StepBytes;

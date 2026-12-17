@@ -488,3 +488,21 @@ typedef struct
              23, \
              METHOD_BUFFERED, \
              FILE_CREATE_TREE_CONNECTION | FILE_ANY_ACCESS)
+
+/// IOCTL_GETWAVE_DATARANGE
+///
+/// Description: This IOCTL returns the PCM data range of a wave endpoint's
+///              pin, as the driver advertises it.
+///
+/// Arguments:  InputBuffer is a pointer to a WDMAUD_DEVICE_INFO structure,
+///             InputBufferSize is size of WDMAUD_DEVICE_INFO structure
+/// Note:       DeviceType and DeviceIndex must identify a wave endpoint
+/// Result:     The range is returned in u.WaveDataRange
+/// ReturnCode: STATUS_SUCCESS indicates success, STATUS_NOT_SUPPORTED an
+///             endpoint without a PCM data range
+
+#define IOCTL_GETWAVE_DATARANGE \
+    CTL_CODE(FILE_DEVICE_SOUND, \
+             24, \
+             METHOD_BUFFERED, \
+             FILE_CREATE_TREE_CONNECTION | FILE_ANY_ACCESS)

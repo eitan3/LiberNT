@@ -1089,43 +1089,6 @@ static BOOL query_preferred_wave_format(EDataFlow flow, DWORD index,
     return TRUE;
 }
 
-/*
- * Whether the driver accepts an exact format, asked through the KS data
- * intersection. S_OK when it does, S_FALSE when it refuses it and a failure
- * code when it cannot be asked (an older wdmaud without the IOCTL): callers
- * fall back to the legacy capability flags then.
- */
-static HRESULT query_wave_format_supported(EDataFlow flow, DWORD index,
-                                           const WAVEFORMATEX *format)
-{
-    WDMAUD_DEVICE_INFO info;
-    WORD cbSize;
-
-    if (!format)
-        return E_INVALIDARG;
-    cbSize = format->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
-             format->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX) ?
-                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX) : 0;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = device_type_from_flow(flow);
-    info.DeviceIndex = index;
-    memcpy(&info.u.WaveFormatExtensible, format, sizeof(WAVEFORMATEX));
-    if (cbSize)
-        memcpy((BYTE *)&info.u.WaveFormatExtensible + sizeof(WAVEFORMATEX),
-               (const BYTE *)format + sizeof(WAVEFORMATEX), cbSize);
-    info.u.WaveFormatEx.cbSize = cbSize;
-
-    if (!wdmaud_ioctl(IOCTL_QUERY_WAVE_FORMAT, &info))
-    {
-        DWORD error = GetLastError();
-
-        return error == ERROR_NOT_SUPPORTED ? AUDCLNT_E_UNSUPPORTED_FORMAT :
-               HRESULT_FROM_WIN32(error ? error : ERROR_GEN_FAILURE);
-    }
-    return info.Flags ? S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
-}
-
 static DWORD query_endpoint_state(EDataFlow flow, DWORD index)
 {
     WDMAUD_DEVICE_INFO info;
@@ -1360,8 +1323,6 @@ static void fill_driver_format(EDataFlow flow, DWORD index, WAVEFORMATEXTENSIBLE
             formats = caps.u.WaveOutCaps.dwFormats;
         }
     }
-    return TRUE;
-}
 
     if (query_oem_format(flow, index, fmt))
         return;
@@ -1387,6 +1348,16 @@ static void fill_driver_format(EDataFlow flow, DWORD index, WAVEFORMATEXTENSIBLE
     fmt->Samples.wValidBitsPerSample = fmt->Format.wBitsPerSample;
     fmt->dwChannelMask = channel_mask_from_count(channels);
     fmt->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+}
+
+BOOL reactos_driver_device_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+{
+    DWORD index = 0;
+
+    if (!device || !parse_device_name(device, &flow, &index) || is_loopback_device_name(device))
+        return FALSE;
+    fill_driver_format(flow, index, fmt);
+    return TRUE;
 }
 
 static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
@@ -1472,11 +1443,6 @@ static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
     return buffer;
 }
 
-/* The endpoint properties the driver's side answers: devenum.c's devicepath_key and the physical
- * speakers of sdk/include/psdk/mmdeviceapi.idl (PKEY_AudioEndpoint_PhysicalSpeakers) from the wave
- * connector the endpoint's pin resolves to, and the device interface's wave filter path with the
- * "{2}." prefix as Windows 11 reports it */
-
 /* Whether a property key is Key */
 static BOOL is_property_key(const PROPERTYKEY *prop, const PROPERTYKEY *key)
 {
@@ -1495,7 +1461,6 @@ static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
         {0x233164c8, 0x1b2c, 0x4c7d, {0xbc, 0x68, 0xb6, 0x71, 0x68, 0x7a, 0x25, 0x67}}, 1
     };
     static const WCHAR prefix[] = L"{2}.";
-
     PROPVARIANT *value = params->value;
     WAVEFORMATEXTENSIBLE format;
     EDataFlow flow;
@@ -1571,8 +1536,8 @@ static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
     }
     swprintf(params->buffer, size / sizeof(WCHAR), L"%ls%ls", prefix, path);
     free(path);
-    value->vt = VT_LPWSTR;
-    value->pwszVal = params->buffer;
+    params->value->vt = VT_LPWSTR;
+    params->value->pwszVal = params->buffer;
     return S_OK;
 }
 
@@ -1873,14 +1838,6 @@ static HRESULT validate_format(const char *device, EDataFlow flow, const WAVEFOR
 
     if (device)
         parse_device_name(device, &parsed_flow, &index);
-
-    /* An exclusive stream is what the application and the device exchange
-       directly: any format the driver accepts goes, at any depth. */
-    hr = query_wave_format_supported(parsed_flow, index, fmt);
-    if (hr == S_OK)
-        return S_OK;
-    if (hr == AUDCLNT_E_UNSUPPORTED_FORMAT)
-        return hr;
 
     if (!query_device_caps(parsed_flow, index, &caps))
         return AUDCLNT_E_DEVICE_INVALIDATED;
@@ -4811,79 +4768,6 @@ static NTSTATUS reactos_release_capture_buffer(struct release_capture_buffer_par
     LeaveCriticalSection(&stream->lock);
     params->result = S_OK;
     return STATUS_SUCCESS;
-}
-
-static INT32 read_pcm_sample(const BYTE *data, WORD bits, WORD valid_bits)
-{
-    UINT32 raw;
-    WORD unused_bits;
-
-    if (!valid_bits || valid_bits > bits)
-        valid_bits = bits;
-    unused_bits = bits - valid_bits;
-
-    switch (bits)
-    {
-        case 8:
-            raw = data[0] & (0xffu << unused_bits);
-            return ((INT32)raw - 128) * 0x1000000;
-        case 16:
-            raw = data[0] | ((UINT32)data[1] << 8);
-            raw &= 0xffffu << unused_bits;
-            return (INT32)(raw << 16);
-        case 24:
-            raw = data[0] | ((UINT32)data[1] << 8) |
-                  ((UINT32)data[2] << 16);
-            raw &= 0xffffffu << unused_bits;
-            return (INT32)(raw << 8);
-        case 32:
-            memcpy(&raw, data, sizeof(raw));
-            raw &= 0xffffffffu << unused_bits;
-            return (INT32)raw;
-        default:
-            return 0;
-    }
-}
-
-static void write_pcm_sample(BYTE *data, WORD bits, WORD valid_bits,
-                             INT32 value)
-{
-    UINT32 raw = (UINT32)value;
-    WORD byte_index = 0;
-    WORD unused_bits;
-
-    if (!valid_bits || valid_bits > bits)
-        valid_bits = bits;
-    unused_bits = bits - valid_bits;
-
-    switch (bits)
-    {
-        case 8:
-            data[0] = (BYTE)(raw >> 24) ^ 0x80;
-            break;
-        case 16:
-            data[0] = (BYTE)(raw >> 16);
-            data[1] = (BYTE)(raw >> 24);
-            break;
-        case 24:
-            data[0] = (BYTE)(raw >> 8);
-            data[1] = (BYTE)(raw >> 16);
-            data[2] = (BYTE)(raw >> 24);
-            break;
-        case 32:
-            memcpy(data, &raw, sizeof(raw));
-            break;
-        default:
-            return;
-    }
-
-    while (unused_bits >= 8)
-    {
-        data[byte_index++] = 0;
-        unused_bits -= 8;
-    }
-    if (unused_bits)
-        data[byte_index] &= (BYTE)(0xffu << unused_bits);
 }
 
 static double read_device_sample(const struct reactos_stream *stream, const BYTE *data)

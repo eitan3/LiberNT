@@ -787,6 +787,18 @@ HRESULT load_devices_from_reg(void)
 }
 
 #ifdef __REACTOS__
+static BOOL is_pcm_blob(const PROPVARIANT *pv)
+{
+    const WAVEFORMATEXTENSIBLE *ext = (const WAVEFORMATEXTENSIBLE *)pv->blob.pBlobData;
+
+    if (pv->vt != VT_BLOB || pv->blob.cbSize < sizeof(WAVEFORMATEX))
+        return FALSE;
+    if (ext->Format.wFormatTag == WAVE_FORMAT_PCM)
+        return TRUE;
+    return ext->Format.wFormatTag == WAVE_FORMAT_EXTENSIBLE && pv->blob.cbSize >= sizeof(*ext) &&
+           IsEqualGUID(&ext->SubFormat, &KSDATAFORMAT_SUBTYPE_PCM);
+}
+
 BOOL reactos_user_device_format(EDataFlow flow, const char *device, WAVEFORMATEXTENSIBLE *fmt)
 {
     WCHAR guidstr[39];
@@ -797,24 +809,50 @@ BOOL reactos_user_device_format(EDataFlow flow, const char *device, WAVEFORMATEX
     return MMDevGetDeviceFormat(guidstr, fmt) == ERROR_SUCCESS;
 }
 
+/*
+ * Windows keeps an INF-supplied default format in PKEY_AudioEngine_OEMFormat and
+ * the format the endpoint runs at in PKEY_AudioEngine_DeviceFormat, which the
+ * user changes on the device's Advanced page: only set it when it holds no PCM
+ * format (missing, or the float mix format earlier builds stored there).
+ */
 static HRESULT set_format(MMDevice *dev)
 {
     WAVEFORMATEXTENSIBLE fmt;
-    PROPVARIANT pv = { VT_EMPTY };
-    EDataFlow flow;
+    PROPVARIANT pv = { VT_EMPTY }, current;
     char *name;
+    EDataFlow flow;
     BOOL found;
 
     if (!get_device_name_from_guid(&dev->devguid, &name, &flow))
         return E_FAIL;
-    found = reactos_device_format(name, flow, &fmt);
+    found = reactos_driver_device_format(name, flow, &fmt);
     free(name);
     if (!found)
         return E_FAIL;
+
     pv.vt = VT_BLOB;
     pv.blob.cbSize = sizeof(fmt);
     pv.blob.pBlobData = (BYTE *)&fmt;
-    return MMDevice_SetPropValue(&dev->devguid, dev->flow, &PKEY_AudioEngine_DeviceFormat, &pv);
+    MMDevice_SetPropValue(&dev->devguid, dev->flow, &PKEY_LiberNT_DriverFormat, &pv);
+
+    /* Earlier builds stored the driver's format as PKEY_AudioEngine_OEMFormat, which no INF supplied */
+    PropVariantInit(&current);
+    if (SUCCEEDED(MMDevice_GetPropValue(&dev->devguid, dev->flow, &PKEY_AudioEngine_OEMFormat, &current)) &&
+        current.vt == VT_BLOB && current.blob.cbSize == sizeof(fmt) && !memcmp(current.blob.pBlobData, &fmt, sizeof(fmt)))
+    {
+        PROPVARIANT empty = { VT_EMPTY };
+        MMDevice_SetPropValue(&dev->devguid, dev->flow, &PKEY_AudioEngine_OEMFormat, &empty);
+    }
+    PropVariantClear(&current);
+
+    PropVariantInit(&current);
+    if (SUCCEEDED(MMDevice_GetPropValue(&dev->devguid, dev->flow, &PKEY_AudioEngine_DeviceFormat, &current)) &&
+        !is_pcm_blob(&current))
+    {
+        MMDevice_SetPropValue(&dev->devguid, dev->flow, &PKEY_AudioEngine_DeviceFormat, &pv);
+    }
+    PropVariantClear(&current);
+    return S_OK;
 }
 #else
 static HRESULT set_format(MMDevice *dev)
