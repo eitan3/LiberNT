@@ -3993,6 +3993,11 @@ DxgkTdrResetAdapterSynchronizationObjects(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
+NTAPI
+DxgkTdrResetDeviceSynchronizationObjects(
+    _In_ PDXGKRNL_DEVICE Device);
+
+VOID
 DxgkpArmTdrDdiDeadline(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
