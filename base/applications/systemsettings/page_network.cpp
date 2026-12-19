@@ -841,7 +841,7 @@ AddNetworkDialog(HWND owner, std::wstring &name, int &security, std::wstring &ke
     writer.Header(Str(IDS_WIFI_ADD_TITLE).c_str(), 9, 260, 154);
     writer.Item(SS_LEFT, 10, 10, 240, 10, 100, 0x0082, Str(IDS_WIFI_NAME).c_str());
     writer.Item(WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 10, 22, 240, 14, 200, 0x0081, L"");
-    writer.Item(SS_LEFT, 10, 44, 240, 10, 101, 0x0082, Str(IDS_WIFI_SECURITY).c_str());
+    writer.Item(SS_LEFT, 10, 44, 240, 10, 101, 0x0082, Str(IDS_WIFI_SEC_TYPE).c_str());
     writer.Item(WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 10, 56, 240, 60, 300, 0x0085, L"");
     writer.Item(SS_LEFT, 10, 78, 240, 10, 102, 0x0082, Str(IDS_WIFI_KEY).c_str());
     writer.Item(WS_BORDER | WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, 10, 90, 240, 14, 201, 0x0081, L"");
