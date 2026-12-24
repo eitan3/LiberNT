@@ -3096,7 +3096,7 @@ Copy:
         GDIOBJ_vDereferenceObject(&(*Backing)->BaseObject);
         *Backing = NULL;
     }
-    else if (Client)
+    else if (Client && !(Content & DWM_READ_VISUALS))
     {
         Entry = IntCompositionFind(Wnd);
         FrameWnd = Entry && Entry->Redirect.DxWindow && !(Entry->Redirect.DxFlags & DWM_DX_PUBLISH_FLIP) ?

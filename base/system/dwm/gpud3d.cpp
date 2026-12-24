@@ -4176,7 +4176,8 @@ DrawExistingWindowLayers(const DWM_WIN *Window, LONG OriginX, LONG OriginY,
 static BOOL
 FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
                        Texture &Out, BOOL UseExistingSurfacesOnly, BOOL ChromeOnly = FALSE,
-                       Texture *ReadClient = NULL, LONG SceneX = 0, LONG SceneY = 0, BOOL ReadVisuals = FALSE)
+                       Texture *ReadClient = NULL, LONG SceneX = 0, LONG SceneY = 0, BOOL ReadVisuals = FALSE,
+                       ULONG Children = 0)
 {
     if (!State.Active || Window == NULL || Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
@@ -4231,7 +4232,9 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     Flat.LayerFlags &= ~DWM_LWA_ALPHA;
     LONG OrgX = Flat.x;
     LONG OrgY = Flat.y;
-    const DWM_WIN Whole = Flat;
+    DWM_WIN Whole = Flat;
+    if (ReadVisuals)
+        Whole.LayerFlags &= ~DWM_WINDOW_HAS_CHILD_LAYERS;
 
     if (ChromeOnly)
     {
@@ -4288,7 +4291,17 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     if (Ok)
         Ok = DwmChromeRenderExtendedButtons(&Flat, OrgX, OrgY);
     if (Ok && (!ChromeOnly || ReadVisuals))
-        Ok = DwmD3dVisualTree(&Whole, FALSE, OrgX, OrgY) && DwmD3dVisualTree(&Whole, TRUE, OrgX, OrgY);
+        Ok = DwmD3dVisualTree(&Whole, FALSE, OrgX, OrgY);
+    for (ULONG Index = 1; Ok && Index <= Children; ++Index)
+    {
+        DWM_WIN Child = Window[Index];
+
+        Child.AnimFlags = 0;
+        Child.LayerFlags &= ~DWM_LWA_ALPHA;
+        Ok = DrawClientLayer(&Child, OrgX, OrgY, NULL);
+    }
+    if (Ok && (!ChromeOnly || ReadVisuals))
+        Ok = DwmD3dVisualTree(&Whole, TRUE, OrgX, OrgY);
     if (Ok)
         Ok = DwmChromeRenderWindow(&Flat, OrgX, OrgY);
 
@@ -4305,6 +4318,22 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     return Ok;
 }
 
+/* FALSE when the frame is not ready yet; a frame that cannot be imported is NULL */
+static BOOL
+ImportForRead(const DWM_WIN *Window, Texture **Client)
+{
+    MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][TRUE], KeptMissed = *Missed;
+    BOOL KeptPending = State.PixelsPending, Late;
+
+    State.PixelsPending = FALSE;
+    *Client = Import(Window, TRUE);
+    Late = State.PixelsPending;
+    State.PixelsPending = KeptPending;
+    if (*Client == NULL)
+        *Missed = KeptMissed;
+    return !Late;
+}
+
 BOOL
 DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY)
 {
@@ -4318,20 +4347,23 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content,
     Copy.Request = Request;
     if (Window && (Content != 0 || (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION)) && State.Active && FinishGpuReads())
     {
-        MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][TRUE], KeptMissed = *Missed;
-        BOOL KeptPending = State.PixelsPending;
+        Texture *Client = NULL, *Child;
+        ULONG Children = 0;
 
-        State.PixelsPending = FALSE;
-        Texture *Client = ReadClient ? Import(Window, TRUE) : NULL;
-        BOOL Late = State.PixelsPending;
-        State.PixelsPending = KeptPending;
-        if (ReadClient && Client == NULL)
-            *Missed = KeptMissed;
-        if (Late)
+        if (ReadClient && !ImportForRead(Window, &Client))
             return FALSE;
+        if (ReadVisuals && (Window->LayerFlags & DWM_WINDOW_HAS_CHILD_LAYERS))
+        {
+            do
+            {
+                if (!ImportForRead(&Window[++Children], &Child))
+                    return FALSE;
+            } while (!(Window[Children].LayerFlags & DWM_WINDOW_LAST_CHILD_LAYER));
+        }
         State.NextConstants = State.ConstantsHead;
         if ((!ReadClient || Client != NULL) &&
-            FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY, ReadVisuals))
+            FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY, ReadVisuals,
+                                   Children))
         {
             Image.Resource->GetDesc(&Desc);
             Desc.Usage = D3D11_USAGE_STAGING;
