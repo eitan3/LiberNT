@@ -53,6 +53,7 @@ typedef struct _DWM_CHROME_COPY
 
 #define DWM_READ_CLIENT  0x00000001u /* the client's DirectX or OpenGL frame */
 #define DWM_READ_VISUALS 0x00000002u /* the DirectComposition visuals */
+#define DWM_READ_CHILDREN 0x00000004u /* the frames of child windows that are not from a flip chain */
 
 #define DWM_DCOMP_TARGET_NORMAL  0x00000001u
 #define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
@@ -297,6 +298,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 /* Compositor-owned attributes carried in the unused high LayerFlags bits. */
 #define DWM_WINDOW_HAS_CHILD_LAYERS 0x00200000u /* its topmost composition target is drawn with the last child */
 #define DWM_WINDOW_LAST_CHILD_LAYER 0x00400000u
+#define DWM_WINDOW_DX_FLIP     0x00040000u /* the frame is not part of the window for GDI */
 #define DWM_WINDOW_SHAPED      0x00800000u /* shown only inside ShapeRectCount rectangles */
 #define DWM_WINDOW_FRAME_ALPHA 0x01000000u
 #define DWM_WINDOW_DX_SCANOUT  0x02000000u /* see DWM_DX_PUBLISH_SCANOUT */

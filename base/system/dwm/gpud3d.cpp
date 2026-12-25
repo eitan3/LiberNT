@@ -4296,6 +4296,8 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     {
         DWM_WIN Child = Window[Index];
 
+        if (!ReadVisuals && (Child.LayerFlags & DWM_WINDOW_DX_FLIP))
+            continue;
         Child.AnimFlags = 0;
         Child.LayerFlags &= ~DWM_LWA_ALPHA;
         Ok = DrawClientLayer(&Child, OrgX, OrgY, NULL);
@@ -4352,12 +4354,16 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content,
 
         if (ReadClient && !ImportForRead(Window, &Client))
             return FALSE;
-        if (ReadVisuals && (Window->LayerFlags & DWM_WINDOW_HAS_CHILD_LAYERS))
+        if ((ReadVisuals || (Content & DWM_READ_CHILDREN)) && (Window->LayerFlags & DWM_WINDOW_HAS_CHILD_LAYERS))
         {
             do
             {
-                if (!ImportForRead(&Window[++Children], &Child))
+                ++Children;
+                if ((ReadVisuals || !(Window[Children].LayerFlags & DWM_WINDOW_DX_FLIP)) &&
+                    !ImportForRead(&Window[Children], &Child))
+                {
                     return FALSE;
+                }
             } while (!(Window[Children].LayerFlags & DWM_WINDOW_LAST_CHILD_LAYER));
         }
         State.NextConstants = State.ConstantsHead;

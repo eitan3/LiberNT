@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test PrintWindow with Direct3D frames in child windows
+ * PURPOSE:     Test PrintWindow and GDI reads with Direct3D frames in child windows
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -69,9 +69,23 @@ static void Settle(void)
     ok(Flush() == S_OK, "DwmFlush failed\n");
 }
 
+static void PresentColor(const char *Name, IDXGISwapChain1 *Chain, COLORREF Value)
+{
+    const FLOAT Color[4] = { GetRValue(Value) / 255.0f, GetGValue(Value) / 255.0f, GetBValue(Value) / 255.0f, 1.0f };
+    ID3D11Texture2D *Buffer = NULL;
+    ID3D11RenderTargetView *View = NULL;
+
+    ok(Chain->GetBuffer(0, IID_PPV_ARGS(&Buffer)) == S_OK, "%s: no buffer\n", Name);
+    ok(Device->CreateRenderTargetView(Buffer, NULL, &View) == S_OK, "%s: no view\n", Name);
+    Context->ClearRenderTargetView(View, Color);
+    View->Release();
+    Buffer->Release();
+    ok(Chain->Present(1, 0) == S_OK, "%s: Present failed\n", Name);
+    Settle();
+}
+
 static IDXGISwapChain1 *CreateChain(const char *Name, HWND Window, const WINDOW_CASE *Case)
 {
-    const FLOAT Color[4] = { GetRValue(Case->Color) / 255.0f, GetGValue(Case->Color) / 255.0f, GetBValue(Case->Color) / 255.0f, 1.0f };
     DXGI_SWAP_CHAIN_DESC1 Desc = {};
     IDXGISwapChain1 *Chain = NULL;
 
@@ -84,18 +98,7 @@ static IDXGISwapChain1 *CreateChain(const char *Name, HWND Window, const WINDOW_
     Desc.SwapEffect = Case->Content == Flip ? DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL : DXGI_SWAP_EFFECT_DISCARD;
     ok(Factory->CreateSwapChainForHwnd(Device, Window, &Desc, NULL, NULL, &Chain) == S_OK, "%s: no swap chain\n", Name);
     for (UINT Frame = 0; Chain && Frame < 2; ++Frame)
-    {
-        ID3D11Texture2D *Buffer = NULL;
-        ID3D11RenderTargetView *View = NULL;
-
-        ok(Chain->GetBuffer(0, IID_PPV_ARGS(&Buffer)) == S_OK, "%s: no buffer\n", Name);
-        ok(Device->CreateRenderTargetView(Buffer, NULL, &View) == S_OK, "%s: no view\n", Name);
-        Context->ClearRenderTargetView(View, Color);
-        View->Release();
-        Buffer->Release();
-        ok(Chain->Present(1, 0) == S_OK, "%s: Present failed\n", Name);
-        Settle();
-    }
+        PresentColor(Name, Chain, Case->Color);
     return Chain;
 }
 
@@ -118,6 +121,69 @@ static void CheckPrint(const char *Name, UINT Index, HWND Window, UINT Flags)
             ok(Printed == Shown, "%s, window %u, flags %u, %ld,%ld: printed %06lx, the screen shows %06lx\n",
                Name, Index, Flags, x, y, Printed, Shown);
         }
+    }
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    ReleaseDC(NULL, Screen);
+}
+
+static void CheckPrints(const PRINT_CASE *Case, const HWND *Windows)
+{
+    for (UINT Index = 0; Index < Case->Count; ++Index)
+    {
+        CheckPrint(Case->Name, Index, Windows[Index], PW_RENDERFULLCONTENT);
+        CheckPrint(Case->Name, Index, Windows[Index], PW_RENDERFULLCONTENT | PW_CLIENTONLY);
+    }
+}
+
+/* GDI reads the frames of a bit-block chain from the DC of any window in the tree, but not those of a flip chain */
+static void CheckReads(const PRINT_CASE *Case, const HWND *Windows, IDXGISwapChain1 *const *Chains, COLORREF Change)
+{
+    HDC Screen = GetDC(NULL), Memory = CreateCompatibleDC(Screen);
+    HBITMAP Bitmap = CreateCompatibleBitmap(Screen, 1, 1);
+    HGDIOBJ Old = SelectObject(Memory, Bitmap);
+    RECT Bounds[ARRAYSIZE(Case->Windows)];
+
+    for (UINT Index = 0; Index < Case->Count; ++Index)
+    {
+        GetWindowRect(Windows[Index], &Bounds[Index]);
+        if (Chains[Index])
+            PresentColor(Case->Name, Chains[Index], Case->Windows[Index].Color ^ Change);
+    }
+    for (UINT Index = 0; Index < Case->Count; ++Index)
+    {
+        HDC Dc = GetDC(Windows[Index]);
+
+        for (LONG y = Bounds[0].top + STEP / 2; y < Bounds[0].bottom; y += STEP)
+        {
+            for (LONG x = Bounds[0].left + STEP / 2; x < Bounds[0].right; x += STEP)
+            {
+                const POINT Point = { x, y };
+                COLORREF Shown, Expected, Read;
+                UINT Above = Case->Count - 1;
+
+                while (Above > 0 && !PtInRect(&Bounds[Above], Point))
+                    --Above;
+                Expected = Shown = Case->Windows[Above].Color;
+                if (Chains[Above])
+                    Shown ^= Change;
+                if (Case->Windows[Above].Content == Blt)
+                    Expected = Shown;
+                Read = GetPixel(Screen, x, y);
+                ok(Read == Shown, "%s, change %06lx, %ld,%ld: the screen shows %06lx, expected %06lx\n", Case->Name, Change,
+                   x - Bounds[0].left, y - Bounds[0].top, Read, Shown);
+                BitBlt(Memory, 0, 0, 1, 1, Dc, x - Bounds[Index].left, y - Bounds[Index].top, SRCCOPY);
+                Read = GetPixel(Memory, 0, 0);
+                ok(Read == Expected, "%s, change %06lx, window %u, %ld,%ld: BitBlt gives %06lx, expected %06lx\n", Case->Name,
+                   Change, Index, x - Bounds[0].left, y - Bounds[0].top, Read, Expected);
+                Read = GetPixel(Dc, x - Bounds[Index].left, y - Bounds[Index].top);
+                ok(Read == (Above == Index ? Expected : CLR_INVALID),
+                   "%s, change %06lx, window %u, %ld,%ld: GetPixel gives %06lx, expected %06lx\n", Case->Name, Change, Index,
+                   x - Bounds[0].left, y - Bounds[0].top, Read, Above == Index ? Expected : CLR_INVALID);
+            }
+        }
+        ReleaseDC(Windows[Index], Dc);
     }
     SelectObject(Memory, Old);
     DeleteObject(Bitmap);
@@ -163,11 +229,11 @@ static void TestCase(const PRINT_CASE *Case, PFN_SET_ATTRIBUTE SetAttribute)
            "%s: window %u is not on the screen\n", Case->Name, Index);
     }
     ReleaseDC(NULL, Screen);
-    for (UINT Index = 0; Index < Case->Count; ++Index)
-    {
-        CheckPrint(Case->Name, Index, Windows[Index], PW_RENDERFULLCONTENT);
-        CheckPrint(Case->Name, Index, Windows[Index], PW_RENDERFULLCONTENT | PW_CLIENTONLY);
-    }
+    CheckPrints(Case, Windows);
+    CheckReads(Case, Windows, Chains, RGB(255, 255, 255));
+    CheckPrints(Case, Windows);
+    CheckReads(Case, Windows, Chains, RGB(255, 0, 255));
+    CheckReads(Case, Windows, Chains, 0);
     for (UINT Index = 0; Index < Case->Count; ++Index)
     {
         if (Chains[Index])
@@ -204,6 +270,14 @@ START_TEST(print_children)
         { "flip window and blt child", 2, { { Flip, 0, 100, 100, WIDTH, HEIGHT, Red }, { Blt, 0, 80, 40, 160, 160, Green } } },
         { "blt and flip children", 3, { { Paint, 0, 100, 100, WIDTH, HEIGHT, Red }, { Blt, 0, 40, 40, 120, 160, Green },
                                         { Flip, 0, 200, 40, 80, 160, Blue } } },
+        { "two blt children", 3, { { Paint, 0, 100, 100, WIDTH, HEIGHT, Red }, { Blt, 0, 40, 40, 120, 160, Green },
+                                   { Blt, 0, 200, 40, 80, 160, Blue } } },
+        { "overlapping blt children", 3, { { Paint, 0, 100, 100, WIDTH, HEIGHT, Red }, { Blt, 0, 40, 40, 160, 160, Green },
+                                           { Blt, 0, 120, 80, 160, 80, Blue } } },
+        { "control above a blt child", 3, { { Paint, 0, 100, 100, WIDTH, HEIGHT, Red }, { Blt, 0, 40, 40, 160, 160, Green },
+                                            { Paint, 0, 120, 80, 160, 80, Blue } } },
+        { "three blt levels", 3, { { Blt, 0, 100, 100, WIDTH, HEIGHT, Red }, { Blt, 0, 40, 40, 200, 160, Green },
+                                   { Blt, 1, 40, 40, 80, 80, Yellow } } },
         { "three flip levels", 3, { { Flip, 0, 100, 100, WIDTH, HEIGHT, Red }, { Flip, 0, 40, 40, 200, 160, Green },
                                     { Flip, 1, 40, 40, 80, 80, Yellow } } },
     };

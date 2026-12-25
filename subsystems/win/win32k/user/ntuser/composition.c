@@ -2653,6 +2653,7 @@ typedef struct _DWM_CHROME_PICTURE
     ULONG DxDrawWidth, DxDrawHeight;
     ULONGLONG LastRead;
     ULONG Content;
+    ULONGLONG ChildStamp; /* the child frames that Content holds and what is visible of them */
     ULONG Pixels[ANYSIZE_ARRAY];
 } DWM_CHROME_PICTURE;
 
@@ -2707,6 +2708,64 @@ IntCompositionChromeHasFrame(_In_ const WND_REDIRECT *Redirect, _In_ const DWM_C
            Redirect->DxDrawWidth == Picture->DxDrawWidth && Redirect->DxDrawHeight == Picture->DxDrawHeight;
 }
 
+static BOOLEAN
+IntCompositionInReadableClient(_In_ const WND_REDIRECT *Redirect, _In_opt_ const POINTL *Point);
+
+static BOOLEAN
+IntCompositionInsideFrame(_In_ const WND_REDIRECT *Redirect, _In_ const RECTL *Area);
+
+static PREGION
+IntCompositionVisRgnBounded(_In_ PWND Wnd, _In_ PWND Ancestor, _In_ BOOL ClientArea, _In_ BOOL ClipChildren,
+                            _In_ BOOL ClipSiblings);
+
+/* Not 0 when child windows show frames that GDI reads, and another value when one of them shows something else. Hit is
+ * set when one of them covers Pixel, Inside when an opaque one covers all of Area. */
+static ULONGLONG
+IntCompositionStampChildren(_In_ PWND TopWnd, _In_opt_ const POINTL *Pixel, _In_opt_ const RECTL *Area,
+                            _Out_opt_ PBOOLEAN Hit, _Out_opt_ PBOOLEAN Inside)
+{
+    const WND_REDIRECT *Redirect;
+    ULONGLONG Stamp = 14695981039346656037ULL;
+    BOOLEAN Found = FALSE;
+    PREGION Region;
+    ULONG Index, Word;
+    PWND Wnd;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (Hit)
+        *Hit = FALSE;
+    if (Inside)
+        *Inside = FALSE;
+    for (Index = 0; Index < g_RedirectHighWater; ++Index)
+    {
+        Redirect = &g_Redirects[Index].Redirect;
+        Wnd = g_ChildLayerWnds[Index];
+        if (Wnd == NULL || Redirect->DxGlobalShare == 0 || IntCompositionTopLevel(Wnd) != TopWnd ||
+            !IntCompositionInReadableClient(Redirect, NULL))
+            continue;
+        Region = IntCompositionVisRgnBounded(Wnd, TopWnd, TRUE, (Wnd->style & WS_CLIPCHILDREN) != 0, FALSE);
+        if (Region == NULL)
+            continue;
+        Found = TRUE;
+        Stamp = (Stamp ^ Redirect->DxPublishedUpdateId) * 1099511628211ULL;
+        Stamp = (Stamp ^ Redirect->DxIssuedUpdateId) * 1099511628211ULL;
+        Stamp = (Stamp ^ Redirect->DxGeneration) * 1099511628211ULL;
+        for (Word = 0; Word < Region->rdh.nCount * sizeof(RECTL) / sizeof(ULONG); ++Word)
+            Stamp = (Stamp ^ ((const ULONG *)Region->Buffer)[Word]) * 1099511628211ULL;
+        Stamp = (Stamp ^ (ULONG)TopWnd->rcWindow.left) * 1099511628211ULL;
+        Stamp = (Stamp ^ (ULONG)TopWnd->rcWindow.top) * 1099511628211ULL;
+        REGION_Delete(Region);
+        if (Hit && (!Pixel || IntCompositionInReadableClient(Redirect, Pixel)))
+            *Hit = TRUE;
+        if (Inside && !(Redirect->DxFlags & DWM_DX_PUBLISH_PREMULTIPLIED) &&
+            (Pixel ? IntCompositionInReadableClient(Redirect, Pixel) : Area && IntCompositionInsideFrame(Redirect, Area)))
+            *Inside = TRUE;
+    }
+    if (!Found)
+        return 0;
+    return Stamp != 0 ? Stamp : 1;
+}
+
 /* An opaque frame stays readable while other things change, but only for a program that goes on reading it */
 static VOID
 IntCompositionDropOldChrome(VOID)
@@ -2720,7 +2779,8 @@ IntCompositionDropOldChrome(VOID)
         return;
     Wnd = ValidateHwndNoErr(Picture->Window);
     Entry = Wnd ? IntCompositionFind(Wnd) : NULL;
-    if (!Entry || !(Picture->Content & DWM_READ_CLIENT) || !IntCompositionChromeHasFrame(&Entry->Redirect, Picture) ||
+    if (!Entry || !(Picture->Content & (DWM_READ_CLIENT | DWM_READ_CHILDREN)) ||
+        !IntCompositionChromeHasFrame(&Entry->Redirect, Picture) ||
         !IntIsWindowVisible(Wnd) || (Wnd->style & WS_MINIMIZE) ||
         KeQueryInterruptTime() - Picture->LastRead > DWM_CHROME_KEEP_TIME)
     {
@@ -2739,18 +2799,20 @@ IntCompositionDropChrome(_In_ PWND Wnd)
 /* The kept picture still shows the window as long as dwm drew no newer frame and no change waits for one. The
  * inside of an opaque frame does not depend on that. */
 static BOOLEAN
-IntCompositionChromeIsCurrent(_In_ const WND_REDIRECT *Redirect, _In_ HWND Window, _In_ BOOLEAN Client,
-                              _In_ BOOLEAN InsideFrame)
+IntCompositionChromeIsCurrent(_In_ const WND_REDIRECT *Redirect, _In_ HWND Window, _In_ ULONG Content,
+                              _In_ ULONGLONG ChildStamp, _In_ BOOLEAN InsideFrame, _In_ BOOLEAN InsideChild)
 {
     const DWM_CHROME_PICTURE *Picture = g_ChromeKept;
 
     ASSERT(UserIsEnteredExclusive());
-    ASSERT(Client || !InsideFrame);
+    ASSERT((Content & DWM_READ_CLIENT) || !InsideFrame);
+    ASSERT((Content & DWM_READ_CHILDREN) || !InsideChild);
     ASSERT(!Picture || !(Picture->Content & DWM_READ_VISUALS));
-    if (!Picture || Picture->Window != Window || (Client && !(Picture->Content & DWM_READ_CLIENT)) ||
-        !IntCompositionChromeHasFrame(Redirect, Picture))
+    if (!Picture || Picture->Window != Window || (Content & ~Picture->Content) != 0 ||
+        !IntCompositionChromeHasFrame(Redirect, Picture) ||
+        ((Content & DWM_READ_CHILDREN) && Picture->ChildStamp != ChildStamp))
         return FALSE;
-    return (InsideFrame && !(Redirect->DxFlags & DWM_DX_PUBLISH_PREMULTIPLIED)) ||
+    return InsideChild || (InsideFrame && !(Redirect->DxFlags & DWM_DX_PUBLISH_PREMULTIPLIED)) ||
            (DwmScreenCopyIsCurrent(&g_ChromeCopy) &&
             InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE);
 }
@@ -2983,7 +3045,8 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
     ULONG Stride, Bytes;
     HWND Owner;
     POINTL Point = {0};
-    BOOLEAN Frame, Client, InsideFrame;
+    BOOLEAN Frame, Client, InsideFrame, InsideChild = FALSE, InChild = FALSE;
+    ULONGLONG ChildStamp = 0;
     ULONG Content = 0;
 
     ASSERT(!FullContent || !Pixel);
@@ -3021,8 +3084,19 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
     Window = UserHMGetHandle(Wnd);
     if (FullContent)
         Content = DWM_READ_VISUALS | (Entry->Redirect.DxPublishedUpdateId != 0 ? DWM_READ_CLIENT : 0);
-    else if (IntCompositionInReadableClient(&Entry->Redirect, Pixel ? &Point : NULL))
-        Content = DWM_READ_CLIENT;
+    else
+    {
+        ChildStamp = IntCompositionStampChildren(Wnd, Pixel ? &Point : NULL, Area, &InChild, &InsideChild);
+        if (InChild || IntCompositionInReadableClient(&Entry->Redirect, Pixel ? &Point : NULL))
+        {
+            Content = (IntCompositionInReadableClient(&Entry->Redirect, NULL) ? DWM_READ_CLIENT : 0) |
+                      (ChildStamp != 0 ? DWM_READ_CHILDREN : 0);
+        }
+        else
+        {
+            ChildStamp = 0;
+        }
+    }
     Client = (Content & DWM_READ_CLIENT) != 0;
     Frame = IntWindowFromDCEx(Source, DCX_WINDOW) == Window && (Wnd->style & WS_CAPTION) == WS_CAPTION &&
             !IntCompositionWindowNcDisabled(Wnd) && (!Pixel || IntCompositionInFrame(Wnd, &Point));
@@ -3032,7 +3106,8 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
         goto Exit;
     ASSERT(Stride == (ULONG)Entry->Redirect.cx * sizeof(ULONG));
     InsideFrame = Client && (Pixel ? !Frame : Area && IntCompositionInsideFrame(&Entry->Redirect, Area));
-    if (!FullContent && IntCompositionChromeIsCurrent(&Entry->Redirect, Window, Client, InsideFrame))
+    if (!FullContent &&
+        IntCompositionChromeIsCurrent(&Entry->Redirect, Window, Content, ChildStamp, InsideFrame && !InChild, InsideChild))
     {
         Read.Picture = g_ChromeKept;
         ++Read.Picture->References;
@@ -3057,6 +3132,7 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_
     Read.Picture->DxDrawWidth = Entry->Redirect.DxDrawWidth;
     Read.Picture->DxDrawHeight = Entry->Redirect.DxDrawHeight;
     Read.Picture->Content = Content;
+    Read.Picture->ChildStamp = ChildStamp;
     *Backing = Entry->Redirect.psurf;
     GDIOBJ_vReferenceObjectByPointer(&(*Backing)->BaseObject);
     Read.Request = ++g_ChromeSequence;
@@ -3096,7 +3172,7 @@ Copy:
         GDIOBJ_vDereferenceObject(&(*Backing)->BaseObject);
         *Backing = NULL;
     }
-    else if (Client && !(Content & DWM_READ_VISUALS))
+    else if (Client && !(Content & (DWM_READ_VISUALS | DWM_READ_CHILDREN)))
     {
         Entry = IntCompositionFind(Wnd);
         FrameWnd = Entry && Entry->Redirect.DxWindow && !(Entry->Redirect.DxFlags & DWM_DX_PUBLISH_FLIP) ?
@@ -5194,6 +5270,8 @@ IntCompositionExportChildLayer(
         Window->LayerFlags |= DWM_WINDOW_DX_RETAINED;
     if (Redirect->DxFlags & DWM_DX_PUBLISH_SCANOUT)
         Window->LayerFlags |= DWM_WINDOW_DX_SCANOUT;
+    if (Redirect->DxFlags & DWM_DX_PUBLISH_FLIP)
+        Window->LayerFlags |= DWM_WINDOW_DX_FLIP;
     Window->DxGlobalShare = Redirect->DxGlobalShare;
     Window->DxGeneration = Redirect->DxGeneration;
     Window->DxAdapterLuid = Redirect->DxAdapterLuid;
