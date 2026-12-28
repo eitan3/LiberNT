@@ -1689,7 +1689,8 @@ EHCI_ResumeController(IN PVOID ehciExtension)
 
     OperationalRegs = EhciExtension->OperationalRegs;
 
-    RoutingControl = EhciExtension->PortRoutingControl;
+    /* EHCI 1.0, 2.3.8: a lost aux power well clears the flag, and the port driver has to start the controller anew */
+    RoutingControl = READ_REGISTER_ULONG(&OperationalRegs->ConfigFlag);
 
     if (!(RoutingControl & EHCI_CONFIG_FLAG_CONFIGURED))
     {
