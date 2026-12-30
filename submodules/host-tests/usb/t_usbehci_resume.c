@@ -62,7 +62,7 @@ static VOID Sleep(VOID)
     Extension.OperationalRegs = &Registers;
     Extension.PortRoutingControl = EHCI_CONFIG_FLAG_CONFIGURED;
     RegPacket.UsbPortWait = Wait;
-    RegPacket.UsbPortInvalidateRootHub = (PVOID)InvalidateRootHub;
+    RegPacket.UsbPortInvalidateRootHub = InvalidateRootHub;
     Command.Run = Command.PeriodicEnable = Command.AsynchronousEnable = 1;
     Registers.ConfigFlag = EHCI_CONFIG_FLAG_CONFIGURED;
     Registers.PeriodicListBase = FRAME_LIST;
