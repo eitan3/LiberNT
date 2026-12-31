@@ -31,6 +31,7 @@ ASSEMBLIES = {
     "System.Core": "lib\\mono\\gac\\System.Core\\4.0.0.0__b77a5c561934e089\\System.Core.dll",
     "System.Security": "lib\\mono\\gac\\System.Security\\4.0.0.0__b03f5f7f11d50a3a\\System.Security.dll",
     "System.ServiceProcess": "lib\\mono\\gac\\System.ServiceProcess\\4.0.0.0__b03f5f7f11d50a3a\\System.ServiceProcess.dll",
+    "System.Xml.Linq": "lib\\mono\\gac\\System.Xml.Linq\\4.0.0.0__b77a5c561934e089\\System.Xml.Linq.dll",
     "WindowsBase": "lib\\mono\\gac\\WindowsBase\\4.0.0.0__31bf3856ad364e35\\WindowsBase.dll",
 }
 RUNTIMES = {

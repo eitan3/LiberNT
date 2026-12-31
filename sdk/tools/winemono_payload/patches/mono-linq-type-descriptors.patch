@@ -1,0 +1,8 @@
+--- a/mcs/class/System.Xml.Linq/System.Xml.Linq.dll.sources
++++ b/mcs/class/System.Xml.Linq/System.Xml.Linq.dll.sources
+@@ -41,3 +41,5 @@
+ ../../../external/corefx/src/System.Private.Xml.Linq/src/System/Xml/XPath/XObjectExtensions.cs
+ 
+ ../../../external/corefx/src/System.Xml.XPath.XDocument/src/System/Xml/XPath/XDocumentExtensions.cs
++
++../referencesource/System.Xml.Linq/System/Xml/Linq/XComponentModel.cs

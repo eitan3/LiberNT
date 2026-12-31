@@ -1,0 +1,20 @@
+--- a/src/System.Private.Xml.Linq/src/System/Xml/Linq/XElement.cs
++++ b/src/System.Private.Xml.Linq/src/System/Xml/Linq/XElement.cs
+@@ -39,6 +39,7 @@
+ #if MONO_HYBRID_SYSTEM_XML
+     [XmlTypeConvertor ("ConvertForAssignment")]
+ #endif
++    [System.ComponentModel.TypeDescriptionProvider(typeof(MS.Internal.Xml.Linq.ComponentModel.XTypeDescriptionProvider<XElement>))]
+     [XmlSchemaProvider(null, IsAny = true)]
+     public class XElement : XContainer, IXmlSerializable
+     {
+--- a/src/System.Private.Xml.Linq/src/System/Xml/Linq/XAttribute.cs
++++ b/src/System.Private.Xml.Linq/src/System/Xml/Linq/XAttribute.cs
+@@ -17,6 +17,7 @@
+     /// An XML attribute is a name/value pair associated with an XML element.
+     /// </remarks>
+     [SuppressMessage("Microsoft.Naming", "CA1711:IdentifiersShouldNotHaveIncorrectSuffix", Justification = "Reviewed.")]
++    [System.ComponentModel.TypeDescriptionProvider(typeof(MS.Internal.Xml.Linq.ComponentModel.XTypeDescriptionProvider<XAttribute>))]
+     public class XAttribute : XObject
+     {
+         /// <summary>

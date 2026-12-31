@@ -34,8 +34,10 @@ if [ ! -d "$M/.git" ]; then
     git -C "$M" apply "$HERE/patches/mono-com-event-provider.patch"
     git -C "$M" apply "$HERE/patches/mono-rcw-release-iunknown.patch"
     git -C "$M" apply "$HERE/patches/mono-marshal-cleanup-unused-objects.patch"
+    git -C "$M" apply "$HERE/patches/mono-linq-type-descriptors.patch"
     git -C "$E/corefx" apply "$HERE/patches/corefx-certificatechoices.patch"
     git -C "$E/corefx" apply "$HERE/patches/corefx-pipe-end-wait-closed.patch"
+    git -C "$E/corefx" apply "$HERE/patches/corefx-linq-type-descriptors.patch"
 fi
 P="$W/wpf"
 if [ ! -d "$P/.git" ]; then
@@ -107,6 +109,9 @@ cp ../lib/net_4_x-win32/mscorlib.dll /w/mscorlib.patched.dll
 cd /w/mono/mcs/class/System.Core && rm -f ../lib/net_4_x-win32/System.Core.dll
 make PROFILE=net_4_x HOST_PLATFORM=win32 ENABLE_COMPILER_SERVER=0 BCL_OPTIMIZE=1 >/w/build-core.log 2>&1 || true
 cp ../lib/net_4_x-win32/System.Core.dll /w/System.Core.patched.dll
+cd /w/mono/mcs/class/System.Xml.Linq && rm -f ../lib/net_4_x-win32/System.Xml.Linq.dll
+make PROFILE=net_4_x HOST_PLATFORM=win32 ENABLE_COMPILER_SERVER=0 BCL_OPTIMIZE=1 >/w/build-linq.log 2>&1 || true
+cp ../lib/net_4_x-win32/System.Xml.Linq.dll /w/System.Xml.Linq.patched.dll
 cp "$C" /w/tlbgen/
 mcs -nologo -r:"$C" -r:System.Core.dll -out:/w/tlbgen/comshape.exe /w/tlbgen/comshape.cs
 mcs -nologo -r:"$C" -r:System.Core.dll -out:/w/tlbgen/tlbgen.exe /w/tlbgen/tlbgen.cs
