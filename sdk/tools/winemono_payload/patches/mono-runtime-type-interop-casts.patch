@@ -1,0 +1,261 @@
+--- a/mono/metadata/custom-attrs.c
++++ b/mono/metadata/custom-attrs.c
+@@ -2816,7 +2816,7 @@
+ 		out [i][slen] = 0;
+ 		p += slen;
+ 	}
+-	return TRUE;
++	return end - p >= 2;
+ }
+ 
+ static gboolean
+@@ -2898,3 +2898,105 @@
+ 		return !g_ascii_strcasecmp (i1.scope, i2.scope) && !strcmp (i1.identifier, i2.identifier);
+ 	return !g_ascii_strcasecmp (i1.guid, i2.guid);
+ }
++
++typedef struct {
++	MonoClass *klass;
++	GHashTable *methods;
++} TypeEquivalenceGroup;
++
++static GHashTable *type_equivalence_groups;
++static GSList *type_equivalence_group_list;
++
++static TypeEquivalenceGroup *
++type_equivalence_get_group (MonoClass *klass)
++{
++	TypeEquivalenceGroup *group = NULL;
++	TypeEquivalenceInfo info;
++	gpointer value;
++	GSList *list, *l;
++
++	if (!MONO_CLASS_IS_INTERFACE_INTERNAL (klass) || !(mono_class_get_flags (klass) & TYPE_ATTRIBUTE_IMPORT))
++		return NULL;
++	if (mono_class_is_ginst (klass) || mono_class_is_gtd (klass) || m_class_get_nested_in (klass) || image_is_dynamic (m_class_get_image (klass)))
++		return NULL;
++
++	mono_image_lock (mono_defaults.corlib);
++	if (type_equivalence_groups && g_hash_table_lookup_extended (type_equivalence_groups, klass, NULL, &value)) {
++		mono_image_unlock (mono_defaults.corlib);
++		return (TypeEquivalenceGroup *)value;
++	}
++	list = type_equivalence_group_list;
++	mono_image_unlock (mono_defaults.corlib);
++
++	if (type_equivalence_info (klass, &info)) {
++		for (;;) {
++			for (l = list; l && !group; l = l->next) {
++				if (mono_class_is_type_equivalent (((TypeEquivalenceGroup *)l->data)->klass, klass))
++					group = (TypeEquivalenceGroup *)l->data;
++			}
++			mono_image_lock (mono_defaults.corlib);
++			if (group || list == type_equivalence_group_list)
++				break;
++			list = type_equivalence_group_list;
++			mono_image_unlock (mono_defaults.corlib);
++		}
++		if (!group) {
++			group = g_new0 (TypeEquivalenceGroup, 1);
++			group->klass = klass;
++			group->methods = g_hash_table_new (NULL, NULL);
++			type_equivalence_group_list = g_slist_prepend (type_equivalence_group_list, group);
++		}
++	} else {
++		mono_image_lock (mono_defaults.corlib);
++	}
++	if (!type_equivalence_groups)
++		type_equivalence_groups = g_hash_table_new (mono_aligned_addr_hash, NULL);
++	g_hash_table_insert (type_equivalence_groups, klass, group);
++	mono_image_unlock (mono_defaults.corlib);
++	return group;
++}
++
++gboolean
++mono_class_has_type_equivalence (MonoClass *klass)
++{
++	return type_equivalence_get_group (klass) != NULL;
++}
++
++/* Returns the index in interfaces_packed of an interface equivalent to ITF, or -1. */
++int
++mono_class_find_equivalent_interface (MonoClass *klass, MonoClass *itf)
++{
++	TypeEquivalenceGroup *group = type_equivalence_get_group (itf);
++	int i;
++
++	if (!group)
++		return -1;
++	for (i = 0; i < m_class_get_interface_offsets_count (klass); i++) {
++		if (type_equivalence_get_group (m_class_get_interfaces_packed (klass) [i]) == group)
++			return i;
++	}
++	return -1;
++}
++
++/* Returns the method that identifies METHOD in the IMT for all equivalent copies of its interface. */
++MonoMethod *
++mono_method_get_type_equivalent_key (MonoMethod *method)
++{
++	TypeEquivalenceGroup *group = type_equivalence_get_group (method->klass);
++	MonoMethod *key;
++
++	if (!group || !strncmp (method->name, "_VtblGap", 8))
++		return method;
++	mono_class_setup_methods (method->klass);
++	if (method->slot < 0)
++		return method;
++
++	mono_image_lock (mono_defaults.corlib);
++	key = (MonoMethod *)g_hash_table_lookup (group->methods, GINT_TO_POINTER (method->slot + 1));
++	if (!key) {
++		g_hash_table_insert (group->methods, GINT_TO_POINTER (method->slot + 1), method);
++		key = method;
++	}
++	mono_image_unlock (mono_defaults.corlib);
++	return strcmp (key->name, method->name) ? method : key;
++}
+--- a/mono/metadata/class-internals.h
++++ b/mono/metadata/class-internals.h
+@@ -345,6 +345,9 @@
+ 
+ MONO_API int mono_class_interface_offset (MonoClass *klass, MonoClass *itf);
+ int mono_class_interface_offset_with_variance (MonoClass *klass, MonoClass *itf, gboolean *non_exact_match);
++gboolean mono_class_has_type_equivalence (MonoClass *klass);
++int mono_class_find_equivalent_interface (MonoClass *klass, MonoClass *itf);
++MonoMethod *mono_method_get_type_equivalent_key (MonoMethod *method);
+ 
+ typedef gpointer MonoRuntimeGenericContext;
+ 
+--- a/mono/metadata/class.c
++++ b/mono/metadata/class.c
+@@ -1941,8 +1941,10 @@
+ 		return m_class_get_interface_offsets_packed (klass) [found];
+ 	}
+ 
+-	if (!mono_class_has_variant_generic_params (itf))
+-		return -1;
++	if (!mono_class_has_variant_generic_params (itf)) {
++		i = mono_class_find_equivalent_interface (klass, itf);
++		return i >= 0 ? m_class_get_interface_offsets_packed (klass) [i] : -1;
++	}
+ 
+ 	for (i = 0; i < klass_interface_offsets_count; i++) {
+ 		if (mono_class_is_variant_compatible (itf, m_class_get_interfaces_packed (klass) [i], FALSE)) {
+@@ -3981,6 +3983,10 @@
+ 			*result = TRUE;
+ 			return;
+ 		}	
++		if (mono_class_find_equivalent_interface (oklass, klass) >= 0) {
++			*result = TRUE;
++			return;
++		}
+ 
+ 		if (m_class_is_array_special_interface (klass) && m_class_get_rank (oklass) == 1) {
+ 			if (mono_class_is_gtd (klass)) {
+--- a/mono/metadata/object.c
++++ b/mono/metadata/object.c
+@@ -1368,7 +1368,7 @@
+ #define DEBUG_IMT 0
+ 
+ static void
+-add_imt_builder_entry (MonoImtBuilderEntry **imt_builder, MonoMethod *method, guint32 *imt_collisions_bitmap, int vtable_slot, int slot_num) {
++add_imt_builder_entry_with_key (MonoImtBuilderEntry **imt_builder, MonoMethod *method, MonoMethod *key, guint32 *imt_collisions_bitmap, int vtable_slot, int slot_num) {
+ 	MONO_REQ_GC_NEUTRAL_MODE;
+ 
+ 	guint32 imt_slot = mono_method_get_imt_slot (method);
+@@ -1380,7 +1380,7 @@
+ 	}
+ 
+ 	entry = (MonoImtBuilderEntry *)g_malloc0 (sizeof (MonoImtBuilderEntry));
+-	entry->key = method;
++	entry->key = key;
+ 	entry->value.vtable_slot = vtable_slot;
+ 	entry->next = imt_builder [imt_slot];
+ 	if (imt_builder [imt_slot] != NULL) {
+@@ -1404,6 +1404,16 @@
+ #endif
+ }
+ 
++static void
++add_imt_builder_entry (MonoImtBuilderEntry **imt_builder, MonoMethod *method, guint32 *imt_collisions_bitmap, int vtable_slot, int slot_num)
++{
++	MonoMethod *key = mono_method_get_type_equivalent_key (method);
++
++	add_imt_builder_entry_with_key (imt_builder, method, method, imt_collisions_bitmap, vtable_slot, slot_num);
++	if (key != method)
++		add_imt_builder_entry_with_key (imt_builder, method, key, imt_collisions_bitmap, vtable_slot, slot_num);
++}
++
+ #if DEBUG_IMT
+ static void
+ print_imt_entry (const char* message, MonoImtBuilderEntry *e, int num) {
+@@ -7429,6 +7439,11 @@
+ 			result = TRUE;
+ 			goto leave;
+ 		}
++
++		if (!mono_class_is_transparent_proxy (vt->klass) && mono_class_find_equivalent_interface (vt->klass, klass) >= 0) {
++			result = TRUE;
++			goto leave;
++		}
+ 
+ 		/* casting an array one of the invariant interfaces that must act as such */
+ 		if (m_class_is_array_special_interface (klass)) {
+--- a/mono/mini/calls.c
++++ b/mono/mini/calls.c
+@@ -293,7 +293,7 @@
+ 		method_reg = alloc_preg (cfg);
+ 		MONO_EMIT_NEW_UNALU (cfg, OP_MOVE, method_reg, imt_arg->dreg);
+ 	} else {
+-		MonoInst *ins = mini_emit_runtime_constant (cfg, MONO_PATCH_INFO_METHODCONST, method);
++		MonoInst *ins = mini_emit_runtime_constant (cfg, MONO_PATCH_INFO_METHODCONST, mono_method_get_type_equivalent_key (method));
+ 		method_reg = ins->dreg;
+ 	}
+ 
+--- a/mono/mini/mini-runtime.c
++++ b/mono/mini/mini-runtime.c
+@@ -3920,6 +3920,9 @@
+ 	if (MONO_TYPE_ISSTRUCT (sig->ret))
+ 		return NULL;
+ 
++	if (mono_class_has_type_equivalence (method->klass))
++		return NULL;
++
+ 	is_virtual_generic = method->is_inflated && mono_method_get_declaring_generic_method (method)->is_generic;
+ 	is_interface = mono_class_is_interface (method->klass);
+ 	load_imt_reg = is_virtual_generic || is_interface;
+--- a/mono/mini/type-checking.c
++++ b/mono/mini/type-checking.c
+@@ -390,6 +390,9 @@
+ 	if (MONO_INS_IS_PCONST_NULL (src))
+ 		return src;
+ 
++	if (!context_used && mono_class_has_type_equivalence (klass))
++		return emit_castclass_with_cache (cfg, src, klass, 0);
++
+ 	if (context_used) {
+ 
+ 		if (is_complex_isinst (klass))
+@@ -546,6 +549,9 @@
+ 	int res_reg = alloc_ireg_ref (cfg);
+ 	MonoInst *klass_inst = NULL;
+ 
++	if (!context_used && mono_class_has_type_equivalence (klass))
++		return emit_isinst_with_cache (cfg, src, klass, 0);
++
+ 	if (context_used) {
+ 		if(is_complex_isinst (klass))
+ 			return emit_isinst_with_cache (cfg, src, klass, context_used);
+--- a/mono/metadata/marshal.c
++++ b/mono/metadata/marshal.c
+@@ -4876,6 +4876,9 @@
+ 	if (MONO_CLASS_IS_INTERFACE_INTERNAL (element_class) && m_class_is_array_special_interface (element_class))
+ 		return STELEMREF_COMPLEX;
+ 
++	if (mono_class_has_type_equivalence (element_class))
++		return STELEMREF_COMPLEX;
++
+ 	/* Compressed interface bitmaps require code that is quite complex, so don't optimize for it. */
+ 	if (MONO_CLASS_IS_INTERFACE_INTERNAL (element_class) && !mono_class_has_variant_generic_params (element_class))
+ #ifdef COMPRESSED_INTERFACE_BITMAP
