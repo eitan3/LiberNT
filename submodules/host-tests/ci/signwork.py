@@ -44,6 +44,7 @@ def main():
         last = sign_content(image, good, chain=(middle,))
         write_image('nested6', unknown, nested=bad * 5 + last)
         write_image('nested7', unknown, nested=bad * 6 + last)
+        write_image('noattrs', unknown, attributes=False, nested=last)
 
         for bits in (63, 64):
             slow = Key(directory, exponent_bits=bits)

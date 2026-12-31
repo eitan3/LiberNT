@@ -14,6 +14,7 @@ target_include_directories(ci_mbedtls PUBLIC
     ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include
     ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/libs)
 target_compile_definitions(ci_mbedtls PUBLIC MBEDTLS_CONFIG_FILE="ci_config.h" PRIVATE MBEDTLS_TEST_SW_INET_PTON)
+target_compile_options(ci_mbedtls PRIVATE -O2)
 
 add_executable(ci_timestamp_chain t_timestamp_chain.c)
 target_link_libraries(ci_timestamp_chain PRIVATE ci_mbedtls)
@@ -29,3 +30,11 @@ target_compile_definitions(ci_signature_work PRIVATE CI_FIXTURES="${CMAKE_CURREN
 target_compile_options(ci_signature_work PRIVATE -Wall -Wno-unused-function)
 add_test(NAME ci.signature_work COMMAND ci_signature_work)
 set_tests_properties(ci.signature_work PROPERTIES TIMEOUT 60)
+
+add_executable(ci_test_signing t_test_signing.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/ci/authenticode.c)
+target_link_libraries(ci_test_signing PRIVATE ci_mbedtls)
+target_link_options(ci_test_signing PRIVATE -Wl,--wrap=mbedtls_mpi_exp_mod_unsafe)
+target_compile_definitions(ci_test_signing PRIVATE CI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ci_test_signing PRIVATE -Wall)
+add_test(NAME ci.test_signing COMMAND ci_test_signing)
+set_tests_properties(ci.test_signing PROPERTIES TIMEOUT 60)

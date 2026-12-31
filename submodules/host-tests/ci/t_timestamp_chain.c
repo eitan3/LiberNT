@@ -70,7 +70,7 @@ TestChain(const char *Name, int Accepted)
     uint64_t Time = 0;
     int Result;
 
-    Result = CiReadDer(&Cursor, 0x30, &Contents) && CiParseSignedData(Contents, 0, &Signed);
+    Result = CiReadDer(&Cursor, 0x30, &Contents) && CiParseSignedData(Contents, 0, CiSignerMicrosoft, &Signed);
     CHECK(Result, "%s: signature not read", Name);
     if (!Result)
         return;

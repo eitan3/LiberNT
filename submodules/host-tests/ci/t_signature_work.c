@@ -151,6 +151,7 @@ main(void)
     TestImage("good", 1);
     TestImage("nested6", 1);
     TestImage("nested7", 0);
+    TestImage("noattrs", 0);
     TestImage("exponent63", 1);
     TestImage("exponent64", 0);
     TestImage("issuer63", 1);
