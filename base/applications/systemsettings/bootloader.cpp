@@ -5,10 +5,12 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#define WIN32_NO_STATUS
 #include "settings.h"
 #include <winioctl.h>
 #include <ntddstor.h>
 #include <commdlg.h>
+#include <ndk/ketypes.h>
 
 #define BCD_KEY            L"BCD00000000"
 #define BCD_IMPORT_KEY     L"LiberNTBcdImport"
@@ -48,6 +50,7 @@ enum BcdElement : DWORD
     BcdDescription = 0x12000004,
     BcdInheritedObjects = 0x14000006,
     BcdLoadOptions = 0x12000030,
+    BcdAllowPrereleaseSignatures = 0x16000049,
     BcdOsDevice = 0x21000001,
     BcdSystemRoot = 0x22000002,
     BcdKernelPath = 0x22000011,
@@ -89,6 +92,11 @@ struct BootOption
     LPCWSTR Icon;
 };
 
+static constexpr BootOption TestSigning =
+{
+    BcdAllowPrereleaseSignatures, IDS_BOOT_TESTSIGN, IDS_BOOT_TESTSIGN_DESC, L"shield_checkmark_20_regular"
+};
+
 static const BootOption BootOptions[] =
 {
     { BcdKernelDebugger, IDS_BOOT_DEBUG, IDS_BOOT_DEBUG_DESC, L"code_20_regular" },
@@ -97,6 +105,7 @@ static const BootOption BootOptions[] =
     { BcdUseVgaDriver, IDS_BOOT_BASEVIDEO, IDS_BOOT_BASEVIDEO_DESC, L"desktop_20_regular" },
     { BcdDisableBootDisplay, IDS_BOOT_QUIET, IDS_BOOT_QUIET_DESC, L"image_20_regular" },
     { BcdBootProcessorOnly, IDS_BOOT_ONECPU, IDS_BOOT_ONECPU_DESC, L"power_20_regular" },
+    TestSigning,
 };
 
 static const ULONGLONG BootTimeouts[] = { 3, 5, 10, 30 };
@@ -1035,6 +1044,30 @@ Report(SettingsHost *host, DWORD error)
     host->Refresh();
 }
 
+/* The kernel ignores test signing under Secure Boot, so there the switch can only be turned off */
+static SettingRow &
+AddOption(PageBuilder &page, HKEY root, const std::wstring &id, const BootOption &option,
+          Settings::RowCallback<void> change)
+{
+    bool on = ElementBoolean(root, id, option.Element);
+    bool locked = option.Element == BcdAllowPrereleaseSignatures && SharedUserData->DbgSecureBootEnabled;
+    SettingRow &row = page.Toggle(Str(option.Title), Str(locked ? IDS_BOOT_TESTSIGN_SECURE : option.Detail), option.Icon,
+                                  on, change);
+
+    row.Enabled = on || !locked;
+    return row;
+}
+
+static void
+SwitchTestSigning(SettingsHost *host, HKEY root, const std::wstring &id, bool enable)
+{
+    DWORD error = SetEntryOption(root, id, TestSigning.Element, enable);
+
+    Report(host, error);
+    if (error == ERROR_SUCCESS)
+        PromptRestart(host->Window(), Str(IDS_BOOT_TESTSIGN_RESTART));
+}
+
 #if DBG
 static void
 SwitchDebuggingMode(SettingsHost *host, HKEY root, const std::wstring &id, bool enable)
@@ -1161,6 +1194,8 @@ BuildBootLoader(PageBuilder &page)
     {
         page.Group(Str(IDS_BOOT_STARTUP));
         page.Add(RowKind::Choice, Str(IDS_BOOT_MENU), Str(IDS_BOOT_MENU_DESC), L"history_20_regular");
+        page.Add(RowKind::Toggle, Str(TestSigning.Title), Str(TestSigning.Detail), TestSigning.Icon).Keywords =
+            Str(IDS_BOOT_TESTSIGN_KEYWORDS);
         page.Group(Str(IDS_BOOT_BACKUP_GROUP));
         page.Add(RowKind::Button, Str(IDS_BOOT_EXPORT), Str(IDS_BOOT_EXPORT_DESC), L"arrow_download_20_regular");
         page.Add(RowKind::Button, Str(IDS_BOOT_IMPORT), Str(IDS_BOOT_IMPORT_DESC), L"arrow_counterclockwise_20_regular");
@@ -1201,6 +1236,14 @@ BuildBootLoader(PageBuilder &page)
                     if (index >= 0 && index < (int)timeoutValues.size())
                         Report(host, SetMenuTimeout(root, !timeoutValues[index].first, timeoutValues[index].second));
                 });
+    if (EntryIndex(state, state.Default) >= 0)
+    {
+        SettingRow &row = AddOption(page, root, state.Default, TestSigning, [host, root, state](int on)
+                                    { SwitchTestSigning(host, root, state.Default, on != 0); });
+
+        if (state.Entries.size() > 1)
+            row.Detail = state.Entries[EntryIndex(state, state.Default)].Name + L" \x00B7 " + row.Detail;
+    }
 #if DBG
     if (EntryIndex(state, state.Default) >= 0)
     {
@@ -1323,9 +1366,8 @@ BuildBootEntry(PageBuilder &page)
         if (element == BcdKernelDebugger)
             continue;
 #endif
-        page.Toggle(Str(BootOptions[i].Title), Str(BootOptions[i].Detail), BootOptions[i].Icon,
-                    ElementBoolean(root, entry.Id, element),
-                    [host, root, entry, element](int on) { Report(host, SetEntryOption(root, entry.Id, element, on != 0)); });
+        AddOption(page, root, entry.Id, BootOptions[i],
+                  [host, root, entry, element](int on) { Report(host, SetEntryOption(root, entry.Id, element, on != 0)); });
     }
     std::vector<std::wstring> safeModes;
 
