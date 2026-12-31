@@ -49,6 +49,15 @@ and refuses a driver that does not pass it with `STATUS_INVALID_IMAGE_HASH`.
 driver needs the kernel built with it. The kernel loads the keyboard layouts the
 same way, so they are listed too. Drivers of the kernel-mode tests are not.
 
+`catalog-<architecture>.txt` lists images that no LiberNT build makes and that
+have no signature it accepts. An architecture without this file has none. A line
+has what `catalog.py --identity <file>` prints. As for the images of the build,
+the size and the hash leave out the checksum, a signature and zeros at the end.
+A malformed or repeated line stops the build. The list only has the three kernel
+files of our test build of VirtualBox 7.2.24, which runs on amd64. Another build
+of them needs new lines. Like every entry of the catalog, they also count for a
+process with the Microsoft-only policy.
+
 As on Windows, there are two ways to load an unsigned driver, and test signing
 for a driver with a signature of its own:
 
