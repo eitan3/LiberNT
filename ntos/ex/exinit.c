@@ -186,7 +186,8 @@ ExpReadLoadOptions(
         DPRINT1("EXECUTE requested\n");
     }
 
-    MmInitializeCodeIntegrity(ExpFindLoadOption(Options, "DISABLE_INTEGRITY_CHECKS") != NULL);
+    MmInitializeCodeIntegrity(ExpFindLoadOption(Options, "DISABLE_INTEGRITY_CHECKS") != NULL,
+                              ExpFindLoadOption(Options, "TESTSIGNING") != NULL);
 
     if (ExpFindLoadOption(Options, "SAFEBOOT") != NULL)
     {

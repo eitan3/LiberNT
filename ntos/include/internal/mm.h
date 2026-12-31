@@ -314,7 +314,8 @@ RtlFindExportedRoutineByName(
 VOID
 NTAPI
 MmInitializeCodeIntegrity(
-    _In_ BOOLEAN ChecksDisabled);
+    _In_ BOOLEAN ChecksDisabled,
+    _In_ BOOLEAN TestSigning);
 
 ULONG
 NTAPI
