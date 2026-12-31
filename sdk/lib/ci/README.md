@@ -49,11 +49,56 @@ and refuses a driver that does not pass it with `STATUS_INVALID_IMAGE_HASH`.
 driver needs the kernel built with it. The kernel loads the keyboard layouts the
 same way, so they are listed too. Drivers of the kernel-mode tests are not.
 
-As on Windows, there are two ways to load an unsigned driver:
+As on Windows, there are two ways to load an unsigned driver, and test signing
+for a driver with a signature of its own:
 
 * attach a kernel debugger. `HKLM\SYSTEM\CurrentControlSet\Control\CI`,
   `DebugFlags` 0x10, keeps the check although one is attached;
 * start with `bcdedit /set {current} nointegritychecks on`.
+
+Test signing
+------------
+
+`bcdedit /set {current} testsigning on`, off by default, makes the kernel accept
+drivers signed with a certificate of the driver's author from the next start on.
+The rules were measured on Windows 11 24H2 with the files `testsign.py` makes.
+
+* The signature, or the catalog that lists the driver, must be intact and
+  contain the signer's certificate. Every issuer that is included must have
+  signed the certificate below it.
+* A certificate that has an extended key usage list needs code signing in it.
+* An issuer is the first certificate with its name, even when the key identifier
+  points to another one. The first ten certificates of a chain are checked, and
+  what is above them does not count.
+* Every included certificate, in the chain or not, needs its basic fields with the
+  right type and length. Otherwise the signature is invalid. What the fields hold
+  counts only in the chain.
+* An included issuer whose fields cannot be used makes the signature invalid,
+  also when its key is of another kind than RSA. Only one whose own signature
+  has an unknown algorithm counts as missing. A few answers differ from
+  Windows, all for damaged files that no tool makes. Windows accepts an issuer
+  with a broken extension, a damaged or empty issuer name, an empty outer
+  algorithm or a field after its signature. It refuses a signature when a
+  certificate outside the chain has a broken unique identifier.
+* The keys have 1024 to 4096 bits, and the public exponents 2 to 63 bits. A
+  signature whose chain needs another key is refused. The number of certificates
+  has no limit of its own.
+* It makes no difference whether the certificates are installed or complete,
+  whether they are within their validity period, what the issuer may be used
+  for, or whether the digests are SHA-1.
+* An unsigned or changed driver stays refused.
+* Secure Boot overrides the setting, and so does a state of Secure Boot that
+  cannot be read. `bcdedit` does not refuse to change the setting then, as it
+  does on Windows.
+
+The result is not kept with the file, whose cached state only says whether
+Microsoft signed it. A process with the Microsoft-only policy therefore still
+refuses a file that was loaded as a test-signed driver.
+
+The desktop does not show the "Test Mode" text of Windows.
+
+Reported state
+--------------
 
 `SystemCodeIntegrityInformation` reports what is in force. It reports the check
 as enabled only when the files of the boot images, which the loader brings in
@@ -76,6 +121,8 @@ time of one RSA check grows with the size of the key and of the public exponent.
   limit is never lower than what one file or catalog can need, so only a driver
   in several catalogs can reach it.
   Windows has no known limit for that. `t_signature_work.c` counts the checks.
+* A test signature needs no timestamp, so 77 checks are the most there: seven
+  signatures over the content and ten certificates each.
 
 Root certificates
 -----------------
@@ -92,10 +139,11 @@ Current boundary
 
 Supported embedded signatures use one PKCS#7 WIN_CERTIFICATE, one signer,
 RSA PKCS#1 v1.5, and SHA-256, SHA-384 or SHA-512. Certificate data is bounded to
-1 MiB and 16 public-key certificates. Unsupported formats are rejected.
-A SHA-1 signature, a chain to the Microsoft Code Verification Root and the test
-signing mode are not supported, so a driver that carries only such a signature
-is refused.
+1 MiB, and without test signing to 16 public-key certificates. Windows 11 also
+accepts test signatures with more than 1 MiB of certificates. Unsupported formats are rejected.
+Without test signing, a SHA-1 signature and a chain to the Microsoft Code
+Verification Root are not supported, so a driver that carries only such a
+signature is refused. Test signing also takes SHA-1, but no ECDSA signatures.
 Online revocation, external Microsoft catalogs, legacy countersignatures,
 Store signing levels and creation-time signing policies are not implemented.
 Store-only audit returns `STATUS_NOT_SUPPORTED`. The process creation mitigation

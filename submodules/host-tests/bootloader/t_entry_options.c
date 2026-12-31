@@ -58,6 +58,8 @@ int main(void)
     CHECK(!wcscmp(Read(0, TRUE), L""));
     CHECK(!wcscmp(Read(0x16000048, TRUE), L" DISABLE_INTEGRITY_CHECKS"));
     CHECK(!wcscmp(Read(0x16000048, FALSE), L""));
+    CHECK(!wcscmp(Read(0x16000049, TRUE), L" TESTSIGNING"));
+    CHECK(!wcscmp(Read(0x16000049, FALSE), L""));
     CHECK(!wcscmp(Read(0x26000022, TRUE), L" MININT"));
 
     printf("%u checks, %u failures\n", Checks, Failures);

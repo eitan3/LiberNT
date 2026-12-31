@@ -93,6 +93,7 @@ MiCatalogListsImage(
     _In_reads_(32) const UCHAR *Sha256,
     _In_reads_(20) const UCHAR *Sha1,
     _In_ ULONGLONG Now,
+    _In_ BOOLEAN TestSigned,
     _Inout_ unsigned int *Checks)
 {
     OBJECT_ATTRIBUTES Attributes;
@@ -126,7 +127,8 @@ MiCatalogListsImage(
         Offset.QuadPart = 0;
         Status = ZwReadFile(Handle, NULL, NULL, NULL, &IoStatus, Catalog, Size, &Offset, NULL);
         if (NT_SUCCESS(Status) && IoStatus.Information == Size)
-            Listed = CiCatalogListsImage(Catalog, Size, Sha256, Sha1, Now, Checks) != 0;
+            Listed = (TestSigned ? CiTestCatalogListsImage(Catalog, Size, Sha256, Sha1, Now, Checks) :
+                                   CiCatalogListsImage(Catalog, Size, Sha256, Sha1, Now, Checks)) != 0;
         ExFreePoolWithTag(Catalog, TAG_CODE_INTEGRITY);
     }
 
@@ -139,7 +141,8 @@ BOOLEAN
 MiImageInDriverCatalogs(
     _In_ PMI_CI_FILE File,
     _In_ ULONGLONG Size,
-    _In_ ULONGLONG Now)
+    _In_ ULONGLONG Now,
+    _In_ BOOLEAN TestSigned)
 {
     UNICODE_STRING Path = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\CatRoot\\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}");
     UNICODE_STRING Pattern = RTL_CONSTANT_STRING(L"*.cat");
@@ -181,7 +184,7 @@ MiImageInDriverCatalogs(
                 Entry->EndOfFile.QuadPart <= MI_CI_MAX_CATALOG && Entry->FileNameLength <= MAXUSHORT &&
                 !(Entry->FileNameLength & 1))
             {
-                Listed = MiCatalogListsImage(Directory, Entry, Sha256, Sha1, Now, &Checks);
+                Listed = MiCatalogListsImage(Directory, Entry, Sha256, Sha1, Now, TestSigned, &Checks);
             }
             if (Listed || !Entry->NextEntryOffset)
                 break;
@@ -269,9 +272,50 @@ MiVerifyImageSigning(
         if (!Verified && NT_SUCCESS(File.Status))
         {
             Verified = MiImageInDriverCatalogs(&File, (ULONGLONG)Size.QuadPart,
-                                               Time.QuadPart / 10000000ULL - 11644473600ULL);
+                                               Time.QuadPart / 10000000ULL - 11644473600ULL, FALSE);
         }
     }
+
+    ExFreePoolWithTag(File.Bounce, TAG_CODE_INTEGRITY);
+
+    if (!NT_SUCCESS(File.Status))
+        return File.Status;
+
+    *VerifiedOut = Verified;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+MiVerifyTestImageSigning(
+    _In_ PFILE_OBJECT FileObject,
+    _Out_ PBOOLEAN VerifiedOut)
+{
+    MI_CI_FILE File = { FileObject, NULL, STATUS_SUCCESS };
+    LARGE_INTEGER Size, Time;
+    BOOLEAN Verified;
+    ULONGLONG Now;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *VerifiedOut = FALSE;
+
+    Status = FsRtlGetFileSize(FileObject, &Size);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Size.QuadPart <= 0)
+        return STATUS_INVALID_IMAGE_FORMAT;
+
+    File.Bounce = ExAllocatePoolWithTag(NonPagedPool, MI_CI_CHUNK, TAG_CODE_INTEGRITY);
+    if (File.Bounce == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    KeQuerySystemTime(&Time);
+    Now = Time.QuadPart / 10000000ULL - 11644473600ULL;
+    Verified = CiVerifyTestImage(MiCiReadFile, &File, Size.QuadPart, Now) != 0;
+    if (!Verified && NT_SUCCESS(File.Status))
+        Verified = MiImageInDriverCatalogs(&File, (ULONGLONG)Size.QuadPart, Now, TRUE);
 
     ExFreePoolWithTag(File.Bounce, TAG_CODE_INTEGRITY);
 
