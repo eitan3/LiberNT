@@ -1,0 +1,14 @@
+diff --git a/mcs/class/corlib/System/Console.cs b/mcs/class/corlib/System/Console.cs
+index 551f5fcd46..24a0c2fa59 100644
+--- a/mcs/class/corlib/System/Console.cs
++++ b/mcs/class/corlib/System/Console.cs
+@@ -184,6 +184,9 @@ static void SetupStreams (Encoding inputEncoding, Encoding outputEncoding)
+ 
+ 		private static Stream Open (IntPtr handle, FileAccess access, int bufferSize)
+ 		{
++			if (handle == MonoIO.InvalidHandle)
++				return Stream.Null;
++
+ 			try {
+ 				// TODO: Should use __ConsoleStream from reference sources
+ 				var stream = new FileStream (handle, access, false, bufferSize, false, true);

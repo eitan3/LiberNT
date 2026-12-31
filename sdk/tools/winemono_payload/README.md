@@ -24,6 +24,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-wrapper-com-lists.patch` | A list of COM objects (`object[]` or an interface array as `LPArray`) was written with the wrong element layout or was not converted. `object[]` as `IDispatch` arrived as VARIANTs, and Visual Studio crashed when it opened a C++ project. | `tests/comlistarray.cs`, 27 checks run one by one. Before: 17 failed or crashed on x64, and 18 of the 26 recorded on x86. After: 0 on both. |
 | `mono-enumvariant-marshaler.patch` | `EnumeratorToEnumVariantMarshaler` could not pass a .NET enumerator to native code. Visual Studio could not read the configurations of a C++ project. | `tests/enumvariant.cs`: 9 failures in 9 checks before, 0 after, x64 and x86. |
 | `mono-runtime-rcw-use-after-release.patch` | Using a COM object after `Marshal.ReleaseComObject` ended the whole program. Now it throws `InvalidComObjectException`. Visual Studio closed when a build started. | `tests/rcwreleased.cs`, 5 checks: before, 2 failed and 1 ended the program; after, 0, x64 and x86. |
+| `mono-console-invalid-handles.patch` | `System.Console` threw in a process started with invalid standard handles. MSBuild stopped at its start, and Visual Studio waited forever for the build. | `tests/consolehandles.cs`: 5 failures in 5 checks before, 0 after, x64 and x86. The part with null handles is skipped, because LiberNT gives the process other handles. |
 
 `build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch` and has to come last.
 
@@ -48,7 +49,7 @@ The binaries used for these results did not come from an unchanged run of the sc
 - The build ran in a Debian bookworm folder (chroot) instead of Docker.
 - `build_assemblies.sh` takes the first Mono.Cecil it finds; the tested build used the newest one.
 - The ARM64 runtime and MSI were not built.
-- System.Xml.Linq and CustomMarshalers were built by hand with the same make command that `build_assemblies.sh` now has. The extended scripts were not run from start to end. The patched runtime source was compared and is the same as the tested one.
+- System.Xml.Linq, CustomMarshalers and mscorlib were built by hand with the same commands that `build_assemblies.sh` now has. The extended scripts were not run from start to end. The patched runtime source was compared and is the same as the tested one.
 
 ## Building the added tests
 
@@ -62,6 +63,7 @@ csc -platform:x64 safearrayelement.cs
 csc -platform:x64 comlistarray.cs
 csc -platform:x64 -r:CustomMarshalers.dll enumvariant.cs
 csc -platform:x64 rcwreleased.cs
+csc -platform:x64 consolehandles.cs
 ```
 
 Use `-platform:x86` for the 32-bit runs. Each program prints its number of failures and returns it.
