@@ -59,6 +59,24 @@ As on Windows, there are two ways to load an unsigned driver:
 as enabled only when the files of the boot images, which the loader brings in
 unchecked, pass it as well.
 
+Limits for the work
+-------------------
+
+A process can make the kernel check any file, and the file chooses its keys. The
+time of one RSA check grows with the size of the key and of the public exponent.
+
+* No key above 4096 bits and no public exponent above 63 bits is used. Windows 11
+  has the same limits for test signatures. A certificate beyond them counts as
+  missing.
+* The primary signature and the first six nested in it are looked at, as on
+  Windows 11.
+* One image can cause at most 266 RSA checks: seven signatures, each with a
+  signer and a timestamp, whose chains Mbed TLS follows for nine steps with two
+  candidates each. All catalogs that list a driver share one such limit. The
+  limit is never lower than what one file or catalog can need, so only a driver
+  in several catalogs can reach it.
+  Windows has no known limit for that. `t_signature_work.c` counts the checks.
+
 Root certificates
 -----------------
 

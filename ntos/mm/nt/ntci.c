@@ -92,7 +92,8 @@ MiCatalogListsImage(
     _In_ PFILE_DIRECTORY_INFORMATION Entry,
     _In_reads_(32) const UCHAR *Sha256,
     _In_reads_(20) const UCHAR *Sha1,
-    _In_ ULONGLONG Now)
+    _In_ ULONGLONG Now,
+    _Inout_ unsigned int *Checks)
 {
     OBJECT_ATTRIBUTES Attributes;
     IO_STATUS_BLOCK IoStatus;
@@ -125,7 +126,7 @@ MiCatalogListsImage(
         Offset.QuadPart = 0;
         Status = ZwReadFile(Handle, NULL, NULL, NULL, &IoStatus, Catalog, Size, &Offset, NULL);
         if (NT_SUCCESS(Status) && IoStatus.Information == Size)
-            Listed = CiCatalogListsImage(Catalog, Size, Sha256, Sha1, Now) != 0;
+            Listed = CiCatalogListsImage(Catalog, Size, Sha256, Sha1, Now, Checks) != 0;
         ExFreePoolWithTag(Catalog, TAG_CODE_INTEGRITY);
     }
 
@@ -147,6 +148,7 @@ MiImageInDriverCatalogs(
     IO_STATUS_BLOCK IoStatus;
     UCHAR Sha256[64], Sha1[64];
     BOOLEAN Listed = FALSE, First = TRUE;
+    unsigned int Checks = 0;
     PUCHAR Listing;
     HANDLE Directory;
     NTSTATUS Status;
@@ -179,7 +181,7 @@ MiImageInDriverCatalogs(
                 Entry->EndOfFile.QuadPart <= MI_CI_MAX_CATALOG && Entry->FileNameLength <= MAXUSHORT &&
                 !(Entry->FileNameLength & 1))
             {
-                Listed = MiCatalogListsImage(Directory, Entry, Sha256, Sha1, Now);
+                Listed = MiCatalogListsImage(Directory, Entry, Sha256, Sha1, Now, &Checks);
             }
             if (Listed || !Entry->NextEntryOffset)
                 break;

@@ -16,10 +16,16 @@
 #include "roots.h"
 
 #define CI_MAX_CERTIFICATES 16
-#define CI_MAX_NESTED_SIGNATURES 8
+#define CI_MAX_NESTED_SIGNATURES 6
 #define CI_MAX_SECTIONS 96
 #define CI_MAX_CERTIFICATE_BYTES (1024 * 1024)
 #define CI_HASH_BUFFER_SIZE 65536
+#define CI_MAX_KEY_BITS 4096
+#define CI_MAX_EXPONENT_BITS 63
+/* For each certificate Mbed TLS may try a root and one that came with the signature, and the content adds one more */
+#define CI_SIGNER_RSA_CHECKS (2 * (MBEDTLS_X509_MAX_INTERMEDIATE_CA + 1) + 1)
+/* The most that one image can need: every signature has a signer and a timestamp */
+#define CI_MAX_RSA_CHECKS ((CI_MAX_NESTED_SIGNATURES + 1) * 2 * CI_SIGNER_RSA_CHECKS)
 #define CI_OID_EQUAL(Value, Oid) ((Value).Tag == 6 && (Value).Size == sizeof(Oid) - 1 && !memcmp((Value).Data, Oid, sizeof(Oid) - 1))
 
 static const char CiSignedDataOid[] = "\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02";
@@ -330,11 +336,19 @@ CiTime(const mbedtls_x509_time *Time)
     return ((Days * 24 + Time->hour) * 60 + Time->min) * 60 + Time->sec;
 }
 
-static int
-CiCheckCertificateTime(void *Context, mbedtls_x509_crt *Certificate, int Depth, uint32_t *Flags)
+typedef struct _CI_CHAIN
 {
-    uint64_t Time = *(uint64_t *)Context;
+    uint64_t Time;
+    unsigned int Count;
+} CI_CHAIN;
+
+static int
+CiCheckCertificate(void *Context, mbedtls_x509_crt *Certificate, int Depth, uint32_t *Flags)
+{
+    CI_CHAIN *Chain = Context;
+    uint64_t Time = Chain->Time;
     (void)Depth;
+    ++Chain->Count;
     if (Time < CiTime(&Certificate->valid_from))
         *Flags |= MBEDTLS_X509_BADCERT_FUTURE;
     if (Time > CiTime(&Certificate->valid_to))
@@ -374,14 +388,24 @@ CiParseCertificate(mbedtls_x509_crt *Chain, CI_DER Certificate)
     return !mbedtls_x509_crt_parse_der_with_ext_cb(Chain, Certificate.Start, CiEncodedSize(Certificate), 1, CiAcceptPolicies, NULL);
 }
 
+/* The time of a check grows with the key and with the public exponent, and the file chooses both */
 static int
-CiVerifySigner(CI_SIGNED_DATA *Signed, uint64_t Time, int Timestamp)
+CiKeyInLimits(const mbedtls_x509_crt *Certificate)
+{
+    const mbedtls_rsa_context *Key = mbedtls_pk_rsa(Certificate->pk);
+
+    return Key && mbedtls_mpi_bitlen(&Key->MBEDTLS_PRIVATE(N)) <= CI_MAX_KEY_BITS && mbedtls_mpi_bitlen(&Key->MBEDTLS_PRIVATE(E)) <= CI_MAX_EXPONENT_BITS;
+}
+
+static int
+CiVerifySigner(CI_SIGNED_DATA *Signed, uint64_t Time, int Timestamp, unsigned int *Checks)
 {
     mbedtls_x509_crt Chain, Roots, Candidate;
     unsigned char Digest[64];
     unsigned int Index, Leaf = CI_MAX_CERTIFICATES;
+    CI_CHAIN Path = {Time, 0};
     uint32_t Flags;
-    int Result = 0;
+    int Result = 0, Usable, Status;
     const char *Eku = Timestamp ? MBEDTLS_OID_TIME_STAMPING : MBEDTLS_OID_CODE_SIGNING;
     const mbedtls_x509_crt_profile Profile = {
         MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA256) | MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA384) | MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA512),
@@ -400,11 +424,18 @@ CiVerifySigner(CI_SIGNED_DATA *Signed, uint64_t Time, int Timestamp)
         if (Leaf != CI_MAX_CERTIFICATES)
             break;
     }
-    if (Leaf == CI_MAX_CERTIFICATES || !CiParseCertificate(&Chain, Signed->Certificates[Leaf]))
+    if (Leaf == CI_MAX_CERTIFICATES || !CiParseCertificate(&Chain, Signed->Certificates[Leaf]) || !CiKeyInLimits(&Chain))
         goto Exit;
     for (Index = 0; Index < Signed->CertificateCount; ++Index)
     {
-        if (Index != Leaf && !CiParseCertificate(&Chain, Signed->Certificates[Index]))
+        if (Index == Leaf)
+            continue;
+        mbedtls_x509_crt_init(&Candidate);
+        Status = CiParseCertificate(&Candidate, Signed->Certificates[Index]);
+        Usable = Status && CiKeyInLimits(&Candidate);
+        mbedtls_x509_crt_free(&Candidate);
+        /* One that no check may use does no harm as long as the chain does not need it */
+        if (!Status || (Usable && !CiParseCertificate(&Chain, Signed->Certificates[Index])))
             goto Exit;
     }
     if (mbedtls_x509_crt_parse_der(&Roots, CiMicrosoftRoot2010, sizeof(CiMicrosoftRoot2010)) || mbedtls_x509_crt_parse_der(&Roots, CiMicrosoftRoot2011, sizeof(CiMicrosoftRoot2011)))
@@ -413,7 +444,12 @@ CiVerifySigner(CI_SIGNED_DATA *Signed, uint64_t Time, int Timestamp)
         goto Exit;
     if (!Timestamp && !CiMicrosoftPublisher(&Chain))
         goto Exit;
-    if (mbedtls_x509_crt_verify_with_profile(&Chain, &Roots, NULL, &Profile, NULL, &Flags, CiCheckCertificateTime, &Time))
+    if (*Checks > CI_MAX_RSA_CHECKS - CI_SIGNER_RSA_CHECKS)
+        goto Exit;
+    Status = mbedtls_x509_crt_verify_with_profile(&Chain, &Roots, NULL, &Profile, NULL, &Flags, CiCheckCertificate, &Path);
+    /* A chain that is too long ends without a call for any of its certificates */
+    *Checks += Path.Count ? 2 * Path.Count + 1 : CI_SIGNER_RSA_CHECKS;
+    if (Status)
         goto Exit;
     if (mbedtls_pk_verify(&Chain.pk, Signed->DigestType, Digest, 0, Signed->Signature.Data, Signed->Signature.Size))
         goto Exit;
@@ -425,7 +461,7 @@ Exit:
 }
 
 static int
-CiVerifyTimestamp(CI_SIGNED_DATA *Signed, uint64_t Now, uint64_t *SigningTime)
+CiVerifyTimestamp(CI_SIGNED_DATA *Signed, uint64_t Now, uint64_t *SigningTime, unsigned int *Checks)
 {
     CI_SIGNED_DATA Timestamp;
     CI_DER Attribute, Sequence, Value, Hash;
@@ -482,7 +518,7 @@ CiVerifyTimestamp(CI_SIGNED_DATA *Signed, uint64_t Now, uint64_t *SigningTime)
     *SigningTime = CiTime(&Time);
     if (!*SigningTime || *SigningTime > Now || Time.hour > 23 || Time.min > 59 || Time.sec > 59)
         return 0;
-    return CiVerifySigner(&Timestamp, *SigningTime, 1);
+    return CiVerifySigner(&Timestamp, *SigningTime, 1, Checks);
 }
 
 static unsigned int
@@ -621,7 +657,7 @@ CiHashImage(const CI_IMAGE *Image, mbedtls_md_type_t Type, unsigned char Digest[
 }
 
 static int
-CiVerifyImageSignature(const CI_IMAGE *Image, CI_SIGNED_DATA *Signed, uint64_t Now)
+CiVerifyImageSignature(const CI_IMAGE *Image, CI_SIGNED_DATA *Signed, uint64_t Now, unsigned int *Checks)
 {
     CI_DER Value, Sequence, ImageHash;
     CI_CURSOR Cursor, Inner;
@@ -640,15 +676,15 @@ CiVerifyImageSignature(const CI_IMAGE *Image, CI_SIGNED_DATA *Signed, uint64_t N
     Inner = CiContents(Sequence);
     if (!CiReadAlgorithm(&Inner, &ImageDigestType) || !CiReadDer(&Inner, 4, &ImageHash) || Inner.Size || ImageHash.Size != mbedtls_md_get_size(mbedtls_md_info_from_type(ImageDigestType)))
         return 0;
-    if (!CiVerifyTimestamp(Signed, Now, &SigningTime))
+    if (!CiVerifyTimestamp(Signed, Now, &SigningTime, Checks))
         SigningTime = Now;
-    if (!CiVerifySigner(Signed, SigningTime, 0))
+    if (!CiVerifySigner(Signed, SigningTime, 0, Checks))
         return 0;
     return CiHashImage(Image, ImageDigestType, Digest) && !memcmp(Digest, ImageHash.Data, ImageHash.Size);
 }
 
 static int
-CiVerifyNestedSignatures(const CI_IMAGE *Image, const CI_SIGNED_DATA *Primary, uint64_t Now)
+CiVerifyNestedSignatures(const CI_IMAGE *Image, const CI_SIGNED_DATA *Primary, uint64_t Now, unsigned int *Checks)
 {
     CI_CURSOR Cursor = CiContents(Primary->ExtraAttributes), Inner, Values;
     CI_DER Sequence, Type, Set, Value;
@@ -670,7 +706,7 @@ CiVerifyNestedSignatures(const CI_IMAGE *Image, const CI_SIGNED_DATA *Primary, u
             continue;
         Values = CiContents(Set);
         while (!Result && Values.Size && Count++ < CI_MAX_NESTED_SIGNATURES && CiReadDer(&Values, 0x30, &Value))
-            Result = CiParseSignedData(Value, 0, Nested) && CiVerifyImageSignature(Image, Nested, Now);
+            Result = CiParseSignedData(Value, 0, Nested) && CiVerifyImageSignature(Image, Nested, Now, Checks);
     }
     CiFree(Nested);
     return Result;
@@ -840,7 +876,7 @@ CiCatalogMember(CI_DER List, const unsigned char Sha256[32], const unsigned char
 }
 
 int
-CiCatalogListsImage(const unsigned char *Catalog, size_t CatalogSize, const unsigned char Sha256[32], const unsigned char Sha1[20], uint64_t Now)
+CiCatalogListsImage(const unsigned char *Catalog, size_t CatalogSize, const unsigned char Sha256[32], const unsigned char Sha1[20], uint64_t Now, unsigned int *Checks)
 {
     CI_CURSOR Cursor;
     CI_DER ContentInfo;
@@ -857,9 +893,9 @@ CiCatalogListsImage(const unsigned char *Catalog, size_t CatalogSize, const unsi
         return 0;
     if (CiParseSignedData(ContentInfo, CI_CONTENT_CTL, Signed) && CiCatalogMember(Signed->Content, Sha256, Sha1))
     {
-        if (!CiVerifyTimestamp(Signed, Now, &SigningTime))
+        if (!CiVerifyTimestamp(Signed, Now, &SigningTime, Checks))
             SigningTime = Now;
-        Result = CiVerifySigner(Signed, SigningTime, 0);
+        Result = CiVerifySigner(Signed, SigningTime, 0, Checks);
     }
     CiFree(Signed);
     return Result;
@@ -874,6 +910,7 @@ CiVerifyMicrosoftImage(CI_READ_FILE Read, void *Context, uint64_t Size, uint64_t
     CI_SIGNED_DATA Signed;
     CI_DER ContentInfo;
     CI_CURSOR Cursor;
+    unsigned int Checks = 0;
     int Result = 0;
 
     if (!CiLoadImage(Read, Context, Size, 0, &Image, &CertificateSize))
@@ -897,7 +934,7 @@ CiVerifyMicrosoftImage(CI_READ_FILE Read, void *Context, uint64_t Size, uint64_t
     }
     if (!CiParseSignedData(ContentInfo, 0, &Signed))
         goto Exit;
-    Result = CiVerifyImageSignature(&Image, &Signed, Now) || CiVerifyNestedSignatures(&Image, &Signed, Now);
+    Result = CiVerifyImageSignature(&Image, &Signed, Now, &Checks) || CiVerifyNestedSignatures(&Image, &Signed, Now, &Checks);
 Exit:
     CiFree(Certificates);
     CiFree(Image.Buffer);

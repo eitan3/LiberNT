@@ -21,3 +21,11 @@ target_compile_definitions(ci_timestamp_chain PRIVATE CI_FIXTURES="${CMAKE_CURRE
 target_compile_options(ci_timestamp_chain PRIVATE -Wall -Wno-unused-function)
 add_test(NAME ci.timestamp_chain COMMAND ci_timestamp_chain)
 set_tests_properties(ci.timestamp_chain PROPERTIES TIMEOUT 10)
+
+add_executable(ci_signature_work t_signature_work.c)
+target_link_libraries(ci_signature_work PRIVATE ci_mbedtls)
+target_link_options(ci_signature_work PRIVATE -Wl,--wrap=mbedtls_mpi_exp_mod_unsafe)
+target_compile_definitions(ci_signature_work PRIVATE CI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ci_signature_work PRIVATE -Wall -Wno-unused-function)
+add_test(NAME ci.signature_work COMMAND ci_signature_work)
+set_tests_properties(ci.signature_work PROPERTIES TIMEOUT 60)

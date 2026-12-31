@@ -66,6 +66,7 @@ TestChain(const char *Name, int Accepted)
     static CI_SIGNED_DATA Signed;
     CI_CURSOR Cursor = {Data, TestReadFile(Name, Data, sizeof(Data))};
     CI_DER Contents;
+    unsigned int Work = 0;
     uint64_t Time = 0;
     int Result;
 
@@ -74,13 +75,13 @@ TestChain(const char *Name, int Accepted)
     if (!Result)
         return;
 
-    Result = CiVerifyTimestamp(&Signed, SIGNING_TIME + 1, &Time);
+    Result = CiVerifyTimestamp(&Signed, SIGNING_TIME + 1, &Time, &Work);
     CHECK(Result == Accepted, "%s: timestamp %s", Name, Result ? "accepted" : "refused");
     CHECK(!Result || Time == SIGNING_TIME, "%s: signing time %llu", Name, (unsigned long long)Time);
 
-    CHECK(!CiVerifyTimestamp(&Signed, SIGNING_TIME - 1, &Time), "%s: timestamp of the future accepted", Name);
+    CHECK(!CiVerifyTimestamp(&Signed, SIGNING_TIME - 1, &Time, &Work), "%s: timestamp of the future accepted", Name);
     ((unsigned char *)Signed.Signature.Data)[0] ^= 1;
-    CHECK(!CiVerifyTimestamp(&Signed, SIGNING_TIME + 1, &Time), "%s: timestamp of another signature accepted", Name);
+    CHECK(!CiVerifyTimestamp(&Signed, SIGNING_TIME + 1, &Time, &Work), "%s: timestamp of another signature accepted", Name);
 }
 
 int
