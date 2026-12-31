@@ -1,0 +1,12 @@
+--- a/mono/metadata/marshal-ilgen.c
++++ b/mono/metadata/marshal-ilgen.c
+@@ -2096,6 +2096,9 @@
+ 	if (need_gc_safe)
+ 		gc_safe_transition_builder_emit_enter (&gc_safe_transition_builder, &piinfo->method, aot);
+ 
++	if (piinfo && (piinfo->piflags & PINVOKE_ATTRIBUTE_SUPPORTS_LAST_ERROR) != 0)
++		mono_mb_emit_icall (mb, mono_marshal_clear_last_error);
++
+ 	/* push all arguments */
+ 
+ 	if (sig->hasthis)
