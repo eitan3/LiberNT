@@ -1,0 +1,133 @@
+--- a/mono/metadata/metadata.h
++++ b/mono/metadata/metadata.h
+@@ -199,6 +199,8 @@
+ 		struct {
+ 			MonoMarshalVariant elem_type;
+ 			int32_t num_elem;
++			char *user_type_name; /* NULL if not set */
++			MonoImage *image;
+ 		} safearray_data;
+ 	} data;
+ } MonoMarshalSpec;
+--- a/mono/metadata/metadata.c
++++ b/mono/metadata/metadata.c
+@@ -6936,6 +6936,7 @@
+ 	MonoMarshalSpec *res;
+ 	int len;
+ 	const char *start = ptr;
++	const char *blob_end;
+ 
+ 	/* fixme: this is incomplete, but I cant find more infos in the specs */
+ 
+@@ -6945,6 +6946,7 @@
+ 		res = g_new0 (MonoMarshalSpec, 1);
+ 	
+ 	len = mono_metadata_decode_value (ptr, &ptr);
++	blob_end = ptr + len;
+ 	res->native = (MonoMarshalNative)*ptr++;
+ 
+ 	if (res->native == MONO_NATIVE_LPARRAY) {
+@@ -7005,7 +7007,15 @@
+ 		if (ptr - start <= len)
+ 			res->data.safearray_data.elem_type = (MonoMarshalVariant)*ptr++;
+ 		if (ptr - start <= len)
+-			res->data.safearray_data.num_elem = *ptr++;
++			res->data.safearray_data.num_elem = *ptr;
++		if (ptr < blob_end) {
++			int name_len = mono_metadata_decode_value (ptr, &ptr);
++
++			if (name_len > 0 && ptr + name_len <= blob_end) {
++				res->data.safearray_data.user_type_name = mono_image_strndup (image, ptr, name_len);
++				res->data.safearray_data.image = parent_image;
++			}
++		}
+ 	}
+ 	return res;
+ }
+@@ -7023,6 +7033,8 @@
+ 		g_free (spec->data.custom_data.custom_name);
+ 		g_free (spec->data.custom_data.cookie);
+ 	}
++	if (spec->native == MONO_NATIVE_SAFEARRAY)
++		g_free (spec->data.safearray_data.user_type_name);
+ 	g_free (spec);
+ }
+ 
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -2824,7 +2824,7 @@
+ 			/* increase SizeParamIndex since we've added a param */
+ 			if (sig_adjusted->params[param_index]->type == MONO_TYPE_ARRAY ||
+ 			    sig_adjusted->params[param_index]->type == MONO_TYPE_SZARRAY)
+-				if (mspecs[mspec_index]->data.array_data.param_num != -1)
++				if (mspecs[mspec_index]->native == MONO_NATIVE_LPARRAY && mspecs[mspec_index]->data.array_data.param_num != -1)
+ 					mspecs[mspec_index]->data.array_data.param_num++;
+ 		}
+ 	}
+@@ -4320,6 +4320,30 @@
+ 	return variant_clear;
+ }
+ 
++/*
++ * Returns the class passed to mono_marshal_safearray_to_array: T's own class, or for a System.Array
++ * whose elements have a SafeArrayUserDefinedSubType, that interface.
++ */
++static MonoClass*
++cominterop_get_safearray_class (EmitMarshalContext *m, MonoType *t, MonoMarshalSpec *spec)
++{
++	MonoClass *klass = mono_class_from_mono_type_internal (t);
++	MonoImage *image = spec->data.safearray_data.image ? spec->data.safearray_data.image : m->image;
++	MonoMarshalVariant elem_type = spec->data.safearray_data.elem_type;
++	MonoType *type;
++	ERROR_DECL (error);
++
++	if (klass != mono_defaults.array_class || !spec->data.safearray_data.user_type_name ||
++	    (elem_type != MONO_VARIANT_UNKNOWN && elem_type != MONO_VARIANT_DISPATCH))
++		return klass;
++
++	type = mono_reflection_type_from_name_checked (spec->data.safearray_data.user_type_name, mono_domain_ambient_alc (mono_domain_get ()), image, error);
++	mono_error_cleanup (error);
++	if (!type || !mono_class_is_interface (mono_class_from_mono_type_internal (type)))
++		return klass;
++	return mono_class_from_mono_type_internal (type);
++}
++
+ /* SAFEARRAY marshalling */
+ int
+ mono_cominterop_emit_marshal_safearray (EmitMarshalContext *m, int argnum, MonoType *t,
+@@ -4378,7 +4402,7 @@
+ 			result_var = mono_mb_add_local (mb, object_type);
+ 
+ 			mono_mb_emit_ldloc (mb, conv_arg);
+-			mono_mb_emit_ptr (mb, mono_class_from_mono_type_internal (t));
++			mono_mb_emit_ptr (mb, cominterop_get_safearray_class (m, t, spec));
+ 			mono_mb_emit_icon (mb, elem_type);
+ 			if (byValue)
+ 				mono_mb_emit_ldarg (mb, argnum);
+@@ -4419,7 +4443,7 @@
+ 
+ 		/* conv = mono_marshal_safearray_to_array (safearray, typeof(conv), elem_type, NULL); */
+ 		mono_mb_emit_ldarg (mb, argnum);
+-		mono_mb_emit_ptr (mb, mono_class_from_mono_type_internal (t));
++		mono_mb_emit_ptr (mb, cominterop_get_safearray_class (m, t, spec));
+ 		mono_mb_emit_icon (mb, elem_type);
+ 		mono_mb_emit_ptr (mb, NULL);
+ 		mono_mb_emit_icall (mb, mono_marshal_safearray_to_array);
+@@ -5235,7 +5259,7 @@
+ 	}
+ #endif
+ 
+-	if (aclass == mono_defaults.array_class)
++	if (aclass == mono_defaults.array_class || mono_class_is_interface (aclass))
+ 	{
+ 		MonoClass* klass;
+ 
+@@ -5259,7 +5283,7 @@
+ 		case VT_DECIMAL: klass = mono_class_get_decimal_class (); break;
+ 		case VT_DATE: klass = mono_class_get_date_time_class (); break;
+ 		case VT_DISPATCH:
+-		case VT_UNKNOWN:
++		case VT_UNKNOWN: klass = mono_class_is_interface (aclass) ? aclass : mono_defaults.object_class; break;
+ 		case VT_VARIANT: klass = mono_defaults.object_class; break;
+ #ifdef HOST_WIN32
+ 		case VT_RECORD:
