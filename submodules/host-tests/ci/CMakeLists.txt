@@ -38,3 +38,12 @@ target_compile_definitions(ci_test_signing PRIVATE CI_FIXTURES="${CMAKE_CURRENT_
 target_compile_options(ci_test_signing PRIVATE -Wall)
 add_test(NAME ci.test_signing COMMAND ci_test_signing)
 set_tests_properties(ci.test_signing PROPERTIES TIMEOUT 60)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_executable(ci_image_catalog t_image_catalog.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/ci/authenticode.c)
+target_link_libraries(ci_image_catalog PRIVATE ci_mbedtls)
+target_include_directories(ci_image_catalog PRIVATE ${HOSTWDK_DIR}/include)
+target_compile_options(ci_image_catalog PRIVATE -Wall)
+add_test(NAME ci.image_catalog COMMAND ci_image_catalog ${Python3_EXECUTABLE} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/ci
+         ${CMAKE_CURRENT_SOURCE_DIR}/testsign/unsigned.sys)
+set_tests_properties(ci.image_catalog PROPERTIES TIMEOUT 60)

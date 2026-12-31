@@ -5,6 +5,7 @@
 
 import hashlib
 import pathlib
+import re
 import struct
 import sys
 
@@ -36,7 +37,29 @@ def catalog_identity(path, data):
     return end, digest
 
 
+def listed_images(path):
+    """Read the images that come from elsewhere: extent, digest and file name in each line"""
+    entries, names = set(), set()
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"([1-9][0-9]{2,9}) ([0-9a-f]{64}) ([A-Za-z0-9_.-]+)", line)
+        if not match or not 264 <= int(match[1]) < 1 << 32:
+            raise ValueError(f"{path}:{number}: expected an image's size, SHA-256 and name")
+        entry = int(match[1]), bytes.fromhex(match[2])
+        if entry in entries or match[3].lower() in names:
+            raise ValueError(f"{path}:{number}: {match[3]} is listed twice")
+        entries.add(entry)
+        names.add(match[3].lower())
+    return entries
+
+
 def main():
+    if sys.argv[1] == "--identity":
+        for path in map(pathlib.Path, sys.argv[2:]):
+            size, digest = catalog_identity(path, path.read_bytes())
+            print(size, digest.hex(), path.name)
+        return
     manifest, output = map(pathlib.Path, sys.argv[1:3])
     names = manifest.read_text().splitlines()
     if len(sys.argv) > 3:
@@ -46,6 +69,8 @@ def main():
     for name in names:
         path = pathlib.Path(name)
         entries.add(catalog_identity(path, path.read_bytes()))
+    if len(sys.argv) > 4:
+        entries |= listed_images(pathlib.Path(sys.argv[4]))
     if not entries:
         raise ValueError("The system image catalog must not be empty")
     lines = ["/* Generated from this build's system images. Do not edit. */",

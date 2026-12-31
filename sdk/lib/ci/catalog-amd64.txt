@@ -1,0 +1,4 @@
+# VirtualBox 7.2.24, our own test build: the driver, and the two files that it loads into the kernel
+392718 488f2952bfdaaa8716ad620113af852153da14502c3211975cb1cbc170424b96 VBoxSup.sys
+2779556 6daaa8ceee86226b3bd22d876798f2979def1b94f58b8e40b0a0b1868ec72cdb VMMR0.r0
+284076 2a86a5cd954576f3910fc885bbd55fb08c0201318d94707e5b26eefff2bfb6be VBoxDDR0.r0
