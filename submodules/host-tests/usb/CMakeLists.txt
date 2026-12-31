@@ -21,6 +21,7 @@ host_c_test(NAME usb.config_total_length.bthusb SOURCE t_config_total_length_bth
 host_c_test(NAME usb.hidusb_select_config SOURCE t_hidusb_select_config.c COMPONENT hidusb)
 host_c_test(NAME usb.usbohci_split_halt SOURCE t_usbohci_split_halt.c COMPONENT usbohci)
 host_c_test(NAME usb.usbuhci_resume SOURCE t_usbuhci_resume.c COMPONENT usbuhci)
+host_c_test(NAME usb.usbehci_resume SOURCE t_usbehci_resume.c)
 host_c_test(NAME usb.usbport_flags SOURCE t_usbport_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_endpoint_flags SOURCE t_usbport_endpoint_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_transfer_flags SOURCE t_usbport_transfer_flags.c COMPONENT usbport)
@@ -35,6 +36,7 @@ host_c_test(NAME usb.usbport_restart_success SOURCE t_usbport_restart_success.c 
 host_c_test(NAME usb.usbport_surprise_remove SOURCE t_usbport_surprise_remove.c COMPONENT usbport)
 host_c_test(NAME usb.usbhub_surprise_remove SOURCE t_usbhub_surprise_remove.c COMPONENT usbhub)
 host_c_test(NAME usb.usbhub_hub_descriptor SOURCE t_usbhub_hub_descriptor.c COMPONENT usbhub)
+host_c_test(NAME usb.usbhub_sleep SOURCE t_usbhub_sleep.c COMPONENT usbhub)
 host_c_test(NAME usb.usbaudio_descriptors SOURCE t_usbaudio_descriptors.c COMPONENT usbaudio
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/modules/rostests/kmtests/include)
 host_c_test(NAME usb.usbport_closed_endpoint SOURCE t_usbport_closed_endpoint.c COMPONENT usbport)
