@@ -1,0 +1,122 @@
+diff --git a/mcs/class/CustomMarshalers/System.Runtime.InteropServices.CustomMarshalers/EnumeratorToEnumVariantMarshaler.cs b/mcs/class/CustomMarshalers/System.Runtime.InteropServices.CustomMarshalers/EnumeratorToEnumVariantMarshaler.cs
+index 54f8bcb991..1eadbaeb9c 100644
+--- a/mcs/class/CustomMarshalers/System.Runtime.InteropServices.CustomMarshalers/EnumeratorToEnumVariantMarshaler.cs
++++ b/mcs/class/CustomMarshalers/System.Runtime.InteropServices.CustomMarshalers/EnumeratorToEnumVariantMarshaler.cs
+@@ -41,7 +41,6 @@ public class EnumeratorToEnumVariantMarshaler : ICustomMarshaler
+ 	{
+ 		static EnumeratorToEnumVariantMarshaler instance;
+ 		public void CleanUpManagedData (object pManagedObj) {
+-			throw new NotImplementedException ();
+ 		}
+ 
+ 		public void CleanUpNativeData (IntPtr pNativeData) {
+@@ -55,15 +54,27 @@ public class EnumeratorToEnumVariantMarshaler : ICustomMarshaler
+ 		}
+ 
+ 		public int GetNativeDataSize () {
+-			throw new NotImplementedException ();
++			return -1;
+ 		}
+ 
+ 		public IntPtr MarshalManagedToNative (object pManagedObj) {
+-			throw new NotImplementedException ();
++			if (pManagedObj == null)
++				return IntPtr.Zero;
++
++			VARIANTEnumerator native = pManagedObj as VARIANTEnumerator;
++			if (native != null)
++				return Marshal.GetComInterfaceForObject (native.ComEnum, typeof (IEnumVARIANT));
++
++			return Marshal.GetComInterfaceForObject (new EnumVARIANT ((IEnumerator) pManagedObj), typeof (ComTypes.IEnumVARIANT));
+ 		}
+ 
+ 		public object MarshalNativeToManaged (IntPtr pNativeData) {
+-			IEnumVARIANT ienumvariant = (IEnumVARIANT)Marshal.GetObjectForIUnknown (pNativeData);
++			object obj = Marshal.GetObjectForIUnknown (pNativeData);
++			EnumVARIANT managed = obj as EnumVARIANT;
++			if (managed != null)
++				return managed.Enumerator;
++
++			IEnumVARIANT ienumvariant = (IEnumVARIANT)obj;
+ 			VARIANTEnumerator e = new VARIANTEnumerator (ienumvariant);
+ 			return e;
+ 		}
+@@ -85,6 +96,65 @@ interface IEnumVARIANT
+ 
+ 		}
+ 
++		class EnumVARIANT : ComTypes.IEnumVARIANT
++		{
++			const int S_OK = 0;
++			const int S_FALSE = 1;
++			const int E_FAIL = unchecked ((int) 0x80004005);
++
++			readonly IEnumerator enumerator;
++
++			public EnumVARIANT (IEnumerator enumerator) {
++				this.enumerator = enumerator;
++			}
++
++			public IEnumerator Enumerator {
++				get {
++					return enumerator;
++				}
++			}
++
++			public int Next (int celt, object[] rgVar, IntPtr pceltFetched) {
++				int fetched = 0;
++				try {
++					while (fetched < celt && enumerator.MoveNext ())
++						rgVar [fetched++] = enumerator.Current;
++				} catch (Exception e) {
++					return Marshal.GetHRForException (e);
++				}
++				if (pceltFetched != IntPtr.Zero)
++					Marshal.WriteInt32 (pceltFetched, fetched);
++				return fetched == celt ? S_OK : S_FALSE;
++			}
++
++			public int Skip (int celt) {
++				try {
++					for (; celt > 0; celt--)
++						if (!enumerator.MoveNext ())
++							return S_FALSE;
++				} catch (Exception e) {
++					return Marshal.GetHRForException (e);
++				}
++				return S_OK;
++			}
++
++			public int Reset () {
++				try {
++					enumerator.Reset ();
++				} catch (Exception e) {
++					return Marshal.GetHRForException (e);
++				}
++				return S_OK;
++			}
++
++			public ComTypes.IEnumVARIANT Clone () {
++				ICloneable cloneable = enumerator as ICloneable;
++				if (cloneable == null)
++					throw new COMException (null, E_FAIL);
++				return new EnumVARIANT ((IEnumerator) cloneable.Clone ());
++			}
++		}
++
+ 		class VARIANTEnumerator : IEnumerator
+ 		{
+ 			IEnumVARIANT com_enum;
+@@ -92,6 +162,12 @@ class VARIANTEnumerator : IEnumerator
+ 			public VARIANTEnumerator (IEnumVARIANT com_enum) {
+ 				this.com_enum = com_enum;
+ 			}
++			public IEnumVARIANT ComEnum {
++				get {
++					return com_enum;
++				}
++			}
++
+ 			#region IEnumerator Members
+ 
+ 			public object Current {

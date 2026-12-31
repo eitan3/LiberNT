@@ -22,6 +22,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-type-interop-casts.patch` | Embedded copies of an interop type were equal only when method signatures were compared. Now casts, interface calls, delegates and array stores accept them too. Visual Studio crashed when it opened a C++ file. | `tests/typeequivalence-*.cs`: 12 failures before, 1 after (`Type.IsEquivalentTo`, not implemented), x64 and x86. |
 | `mono-runtime-safearray-element-type.patch` | `SafeArrayUserDefinedSubType` was ignored, so an array arrived as `Object[]`. Visual Studio hung in an endless loop. | `tests/safearrayelement.cs`: the first version had 6 failures in 9 checks before; the final one has 0 in 11 after, x64 and x86. |
 | `mono-runtime-wrapper-com-lists.patch` | A list of COM objects (`object[]` or an interface array as `LPArray`) was written with the wrong element layout or was not converted. `object[]` as `IDispatch` arrived as VARIANTs, and Visual Studio crashed when it opened a C++ project. | `tests/comlistarray.cs`, 27 checks run one by one. Before: 17 failed or crashed on x64, and 18 of the 26 recorded on x86. After: 0 on both. |
+| `mono-enumvariant-marshaler.patch` | `EnumeratorToEnumVariantMarshaler` could not pass a .NET enumerator to native code. Visual Studio could not read the configurations of a C++ project. | `tests/enumvariant.cs`: 9 failures in 9 checks before, 0 after, x64 and x86. |
 
 `build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch` and has to come last.
 
@@ -46,7 +47,7 @@ The binaries used for these results did not come from an unchanged run of the sc
 - The build ran in a Debian bookworm folder (chroot) instead of Docker.
 - `build_assemblies.sh` takes the first Mono.Cecil it finds; the tested build used the newest one.
 - The ARM64 runtime and MSI were not built.
-- System.Xml.Linq was built by hand with the same make command that `build_assemblies.sh` now has. The extended scripts were not run from start to end. The patched runtime source was compared and is the same as the tested one.
+- System.Xml.Linq and CustomMarshalers were built by hand with the same make command that `build_assemblies.sh` now has. The extended scripts were not run from start to end. The patched runtime source was compared and is the same as the tested one.
 
 ## Building the added tests
 
@@ -58,6 +59,7 @@ csc -target:library -r:pia.dll -out:impl.dll typeequivalence-provider.cs
 csc -platform:x64 -link:pia.dll -r:impl.dll -out:typeequivalence.exe typeequivalence-user.cs
 csc -platform:x64 safearrayelement.cs
 csc -platform:x64 comlistarray.cs
+csc -platform:x64 -r:CustomMarshalers.dll enumvariant.cs
 ```
 
 Use `-platform:x86` for the 32-bit runs. Each program prints its number of failures and returns it.

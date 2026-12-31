@@ -27,6 +27,7 @@ UPSTREAM = {
 }
 ASSEMBLIES = {
     "mscorlib": "lib\\mono\\4.5\\mscorlib.dll",
+    "CustomMarshalers": "lib\\mono\\gac\\CustomMarshalers\\4.0.0.0__b03f5f7f11d50a3a\\CustomMarshalers.dll",
     "System": "lib\\mono\\gac\\System\\4.0.0.0__b77a5c561934e089\\System.dll",
     "System.Core": "lib\\mono\\gac\\System.Core\\4.0.0.0__b77a5c561934e089\\System.Core.dll",
     "System.Security": "lib\\mono\\gac\\System.Security\\4.0.0.0__b03f5f7f11d50a3a\\System.Security.dll",
