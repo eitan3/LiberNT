@@ -1,0 +1,59 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -694,6 +694,12 @@
+ 	mono_error_set_exception_instance (oerror, ex);
+ }
+ 
++static void
++cominterop_set_released_error (MonoError *error)
++{
++	mono_error_set_generic_error (error, "System.Runtime.InteropServices", "InvalidComObjectException", "COM object that has been separated from its underlying RCW cannot be used.");
++}
++
+ /**
+  * cominterop_get_interface_checked:
+  * @obj: managed wrapper object containing COM object
+@@ -706,6 +712,7 @@
+ cominterop_get_interface_checked (MonoComObjectHandle obj, MonoClass* ic, MonoError *error)
+ {
+ 	gpointer itf = NULL;
++	MonoIUnknown *iunknown;
+ 
+ 	g_assert (ic);
+ 	g_assert (MONO_CLASS_IS_INTERFACE_INTERNAL (ic));
+@@ -715,16 +722,21 @@
+ 	mono_cominterop_lock ();
+ 	if (MONO_HANDLE_GETVAL (obj, itf_hash))
+ 		itf = g_hash_table_lookup (MONO_HANDLE_GETVAL (obj, itf_hash), GUINT_TO_POINTER ((guint)m_class_get_interface_id (ic)));
++	iunknown = MONO_HANDLE_GETVAL (obj, iunknown);
+ 	mono_cominterop_unlock ();
+ 
+ 	if (itf)
+ 		return itf;
+ 
++	if (!iunknown) {
++		cominterop_set_released_error (error);
++		return NULL;
++	}
++
+ 	guint8 iid [16];
+ 	gboolean const found = cominterop_class_guid (ic, iid);
+ 	g_assert (found);
+-	g_assert (MONO_HANDLE_GETVAL (obj, iunknown));
+-	int const hr = mono_IUnknown_QueryInterface (MONO_HANDLE_GETVAL (obj, iunknown), iid, &itf);
++	int const hr = mono_IUnknown_QueryInterface (iunknown, iid, &itf);
+ 	if (hr < 0) {
+ 		g_assert (!itf);
+ 		cominterop_set_hr_error (error, hr);
+@@ -5595,6 +5607,11 @@
+ 			return NULL;
+ 		}
+ 
++		if (!MONO_HANDLE_GETVAL (com_object, iunknown)) {
++			cominterop_set_released_error (error);
++			return NULL;
++		}
++
+ 		if (icall)
+ 			return MONO_HANDLE_GETVAL (com_object, iunknown);
+ 		return cominterop_get_interface_checked (com_object, ic, error);
