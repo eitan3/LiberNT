@@ -289,6 +289,7 @@ struct SettingRow
     bool Bar = false;
     bool Checkbox = false;
     bool Flow = false;
+    bool NeedsAdmin = false;
     int Lines = 0;
     int Padding = 0;
     std::vector<std::wstring> Options;

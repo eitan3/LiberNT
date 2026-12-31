@@ -136,7 +136,7 @@ RunBcdedit(PCWSTR Arguments, PSTR Output, DWORD Size)
 }
 
 /* What bcdedit lists for the default system: "Yes", "No", or "" when the entry has no such value */
-static VOID
+static BOOL
 StoredTestSigning(PSTR Value, DWORD Size)
 {
     CHAR Output[8192];
@@ -146,12 +146,15 @@ StoredTestSigning(PSTR Value, DWORD Size)
     Value[0] = ANSI_NULL;
     Code = RunBcdedit(L"/enum {default}", Output, sizeof(Output));
     ok(Code == 0, "bcdedit /enum {default} returned %lu\n", Code);
+    if (Code != 0)
+        return FALSE;
     Line = strstr(Output, "testsigning");
     if (!Line)
-        return;
+        return TRUE;
     Line += sizeof("testsigning") - 1;
     Line += strspn(Line, " ");
     lstrcpynA(Value, Line, min(Size, strcspn(Line, "\r\n") + 1));
+    return TRUE;
 }
 
 static VOID
@@ -160,15 +163,13 @@ RestoreTestSigning(PCSTR Initial)
     CHAR Value[16], Output[1024];
     DWORD Code;
 
-    StoredTestSigning(Value, sizeof(Value));
-    if (!strcmp(Value, Initial))
+    if (StoredTestSigning(Value, sizeof(Value)) && !strcmp(Value, Initial))
         return;
     Code = RunBcdedit(!Initial[0] ? L"/deletevalue {default} testsigning" :
                       !strcmp(Initial, "Yes") ? L"/set {default} testsigning on" : L"/set {default} testsigning off",
                       Output, sizeof(Output));
     ok(Code == 0, "restoring \"%s\" returned %lu: %s\n", Initial, Code, Output);
-    StoredTestSigning(Value, sizeof(Value));
-    ok(!strcmp(Value, Initial), "the store keeps \"%s\", not \"%s\"\n", Value, Initial);
+    ok(StoredTestSigning(Value, sizeof(Value)) && !strcmp(Value, Initial), "the store keeps \"%s\", not \"%s\"\n", Value, Initial);
 }
 
 static VOID
@@ -191,7 +192,11 @@ TestTestSigning(VOID)
     DWORD Code;
     ULONG i;
 
-    StoredTestSigning(Initial, sizeof(Initial));
+    if (!StoredTestSigning(Initial, sizeof(Initial)))
+    {
+        skip("the value to restore is unknown\n");
+        return;
+    }
     Code = RunBcdedit(L"/set {default} testsigning off", Output, sizeof(Output));
     ok(Code == 0, "bcdedit returned %lu: %s\n", Code, Output);
     for (i = 0; i < ARRAYSIZE(Stored); i++)
@@ -226,7 +231,11 @@ TestSecureBoot(VOID)
     PAGE_ROWS Page;
     DWORD Code;
 
-    StoredTestSigning(Initial, sizeof(Initial));
+    if (!StoredTestSigning(Initial, sizeof(Initial)))
+    {
+        skip("the value to restore is unknown\n");
+        return;
+    }
     Code = RunBcdedit(L"/set {default} testsigning on", Output, sizeof(Output));
     ok(Code == 0, "bcdedit returned %lu: %s\n", Code, Output);
     if (RunSettings(L"settings-rows bootloader", &Page))
