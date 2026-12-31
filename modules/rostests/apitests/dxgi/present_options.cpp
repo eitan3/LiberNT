@@ -48,11 +48,14 @@ struct RENDERER
 static const float Red[4] = { 1, 0, 0, 1 }, Green[4] = { 0, 1, 0, 1 }, Blue[4] = { 0, 0, 1, 1 };
 static const float Yellow[4] = { 1, 1, 0, 1 }, Magenta[4] = { 1, 0, 1, 1 };
 
-extern "C++" template<typename T> static void Drop(T *&Object)
+extern "C++"
+{
+template<typename T> static void Drop(T *&Object)
 {
     if (Object)
         Object->Release();
     Object = NULL;
+}
 }
 
 /* The tables hold what Windows 11 26200.6584 shows. One run on a modified 26200.9974 showed a few other pictures. */

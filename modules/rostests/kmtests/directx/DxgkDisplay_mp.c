@@ -580,7 +580,10 @@ static NTSTATUS APIENTRY MpRecommendMonitorModes(IN_CONST_HANDLE hAdapter,
     Mode->Preference = D3DKMDT_MP_PREFERRED;
     Status = SetInterface->pfnAddMode(pRecommendMonitorModes->hMonitorSourceModeSet, Mode);
     if (!NT_SUCCESS(Status))
-        SetInterface->pfnReleaseModeInfo(pRecommendMonitorModes->hMonitorSourceModeSet, Mode);
+    {
+        NTSTATUS ReleaseStatus = SetInterface->pfnReleaseModeInfo(pRecommendMonitorModes->hMonitorSourceModeSet, Mode);
+        DBG_UNREFERENCED_LOCAL_VARIABLE(ReleaseStatus);
+    }
     return Status;
 }
 

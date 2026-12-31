@@ -440,6 +440,12 @@ static void WriteMxcsrRaw(unsigned int Csr)
 #endif
 }
 
+#if defined(__clang__) || defined(__SSE__)
+#define XMM_CLOBBERS , "xmm0", "xmm1"
+#else
+#define XMM_CLOBBERS
+#endif
+
 static void SseDivide(float Numerator, float Denominator)
 {
     /* Raw asm so the probe works when the target codegen lacks the SSE feature
@@ -457,7 +463,7 @@ static void SseDivide(float Numerator, float Denominator)
         "movups %0, %%xmm0\n\t"
         "movups %1, %%xmm1\n\t"
         "divps %%xmm1, %%xmm0"
-        :: "m" (In1[0]), "m" (In2[0]) : "memory", "xmm0", "xmm1");
+        :: "m" (In1[0]), "m" (In2[0]) : "memory" XMM_CLOBBERS);
 #endif
 }
 
@@ -476,7 +482,7 @@ static void SseDivideScalar(float Numerator, float Denominator)
         "movups %0, %%xmm0\n\t"
         "movups %1, %%xmm1\n\t"
         "divss %%xmm1, %%xmm0"
-        :: "m" (In1[0]), "m" (In2[0]) : "memory", "xmm0", "xmm1");
+        :: "m" (In1[0]), "m" (In2[0]) : "memory" XMM_CLOBBERS);
 #endif
 }
 

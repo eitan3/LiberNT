@@ -300,12 +300,12 @@ static void CheckTexture(const char *Name, const D3D12DDIARG_BARRIER_0094 *Barri
     const D3D12DDI_TEXTURE_BARRIER_0088 *Texture = &Barrier->TextureBarrier;
 
     ok(Barrier->Type == D3D12DDI_BARRIER_TYPE_TEXTURE, "%s: type %u\n", Name, Barrier->Type);
-    ok(Texture->SyncBefore == static_cast<int>(SyncBefore), "%s: sync before %#x\n", Name, Texture->SyncBefore);
-    ok(Texture->SyncAfter == static_cast<int>(SyncAfter), "%s: sync after %#x\n", Name, Texture->SyncAfter);
-    ok(Texture->AccessBefore == static_cast<int>(AccessBefore), "%s: access before %#x\n", Name, Texture->AccessBefore);
-    ok(Texture->AccessAfter == static_cast<int>(AccessAfter), "%s: access after %#x\n", Name, Texture->AccessAfter);
-    ok(Texture->LayoutBefore == static_cast<int>(LayoutBefore), "%s: layout before %#x\n", Name, Texture->LayoutBefore);
-    ok(Texture->LayoutAfter == static_cast<int>(LayoutAfter), "%s: layout after %#x\n", Name, Texture->LayoutAfter);
+    ok(Texture->SyncBefore == static_cast<D3D12DDI_BARRIER_SYNC>(SyncBefore), "%s: sync before %#x\n", Name, Texture->SyncBefore);
+    ok(Texture->SyncAfter == static_cast<D3D12DDI_BARRIER_SYNC>(SyncAfter), "%s: sync after %#x\n", Name, Texture->SyncAfter);
+    ok(Texture->AccessBefore == static_cast<D3D12DDI_BARRIER_ACCESS>(AccessBefore), "%s: access before %#x\n", Name, Texture->AccessBefore);
+    ok(Texture->AccessAfter == static_cast<D3D12DDI_BARRIER_ACCESS>(AccessAfter), "%s: access after %#x\n", Name, Texture->AccessAfter);
+    ok(Texture->LayoutBefore == static_cast<D3D12DDI_BARRIER_LAYOUT>(LayoutBefore), "%s: layout before %#x\n", Name, Texture->LayoutBefore);
+    ok(Texture->LayoutAfter == static_cast<D3D12DDI_BARRIER_LAYOUT>(LayoutAfter), "%s: layout after %#x\n", Name, Texture->LayoutAfter);
     ok(Texture->hResource.pDrvPrivate != NULL, "%s: no resource\n", Name);
     ok(Texture->Subresources.IndexOrFirstMipLevel == Subresource, "%s: subresource %#x\n", Name,
        Texture->Subresources.IndexOrFirstMipLevel);
@@ -319,10 +319,10 @@ static void CheckBuffer(const char *Name, const D3D12DDIARG_BARRIER_0094 *Barrie
     const D3D12DDI_BUFFER_BARRIER_0088 *Buffer = &Barrier->BufferBarrier;
 
     ok(Barrier->Type == D3D12DDI_BARRIER_TYPE_BUFFER, "%s: type %u\n", Name, Barrier->Type);
-    ok(Buffer->SyncBefore == static_cast<int>(SyncBefore), "%s: sync before %#x\n", Name, Buffer->SyncBefore);
-    ok(Buffer->SyncAfter == static_cast<int>(SyncAfter), "%s: sync after %#x\n", Name, Buffer->SyncAfter);
-    ok(Buffer->AccessBefore == static_cast<int>(AccessBefore), "%s: access before %#x\n", Name, Buffer->AccessBefore);
-    ok(Buffer->AccessAfter == static_cast<int>(AccessAfter), "%s: access after %#x\n", Name, Buffer->AccessAfter);
+    ok(Buffer->SyncBefore == static_cast<D3D12DDI_BARRIER_SYNC>(SyncBefore), "%s: sync before %#x\n", Name, Buffer->SyncBefore);
+    ok(Buffer->SyncAfter == static_cast<D3D12DDI_BARRIER_SYNC>(SyncAfter), "%s: sync after %#x\n", Name, Buffer->SyncAfter);
+    ok(Buffer->AccessBefore == static_cast<D3D12DDI_BARRIER_ACCESS>(AccessBefore), "%s: access before %#x\n", Name, Buffer->AccessBefore);
+    ok(Buffer->AccessAfter == static_cast<D3D12DDI_BARRIER_ACCESS>(AccessAfter), "%s: access after %#x\n", Name, Buffer->AccessAfter);
     ok(Buffer->hResource.pDrvPrivate != NULL, "%s: no resource\n", Name);
 }
 
@@ -331,10 +331,10 @@ static void CheckGlobal(const char *Name, const D3D12DDIARG_BARRIER_0094 *Barrie
     const D3D12DDI_GLOBAL_BARRIER_0088 *Global = &Barrier->GlobalBarrier;
 
     ok(Barrier->Type == D3D12DDI_BARRIER_TYPE_GLOBAL, "%s: type %u\n", Name, Barrier->Type);
-    ok(Global->SyncBefore == static_cast<int>(Sync), "%s: sync before %#x\n", Name, Global->SyncBefore);
-    ok(Global->SyncAfter == static_cast<int>(Sync), "%s: sync after %#x\n", Name, Global->SyncAfter);
-    ok(Global->AccessBefore == static_cast<int>(Access), "%s: access before %#x\n", Name, Global->AccessBefore);
-    ok(Global->AccessAfter == static_cast<int>(Access), "%s: access after %#x\n", Name, Global->AccessAfter);
+    ok(Global->SyncBefore == static_cast<D3D12DDI_BARRIER_SYNC>(Sync), "%s: sync before %#x\n", Name, Global->SyncBefore);
+    ok(Global->SyncAfter == static_cast<D3D12DDI_BARRIER_SYNC>(Sync), "%s: sync after %#x\n", Name, Global->SyncAfter);
+    ok(Global->AccessBefore == static_cast<D3D12DDI_BARRIER_ACCESS>(Access), "%s: access before %#x\n", Name, Global->AccessBefore);
+    ok(Global->AccessAfter == static_cast<D3D12DDI_BARRIER_ACCESS>(Access), "%s: access after %#x\n", Name, Global->AccessAfter);
 }
 
 static void TestTransitions(ID3D12Resource *const *Resources)
@@ -427,7 +427,7 @@ static void TestCreation(void)
             Created = D3D12DDI_BARRIER_LAYOUT_UNDEFINED;
             hr = CreateResource(Kind, static_cast<D3D12_RESOURCE_STATES>(States[i].State), &Resource);
             ok(hr == S_OK, "kind %u state %#x: creation returned %#lx\n", Kind, States[i].State, hr);
-            ok(Created == static_cast<int>(States[i].Layout), "kind %u state %#x: created in layout %#x\n", Kind,
+            ok(Created == static_cast<D3D12DDI_BARRIER_LAYOUT>(States[i].Layout), "kind %u state %#x: created in layout %#x\n", Kind,
                States[i].State, Created);
             if (hr == S_OK) Resource->Release();
         }
