@@ -410,6 +410,7 @@ int main(int argc, char **argv)
 
     Peb.NumberOfProcessors = (ULONG)sysconf(_SC_NPROCESSORS_ONLN);
     Peb.OSMajorVersion = 10;
+    SharedUserData->CyclesPerYield = 64;
     RtlpTimeoutDisable = TRUE;
     for (ULONG Index = 0; Index < CS_MAX_THREAD_IDS; Index++)
     {
