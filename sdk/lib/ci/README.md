@@ -59,9 +59,10 @@ for a driver with a signature of its own:
 Test signing
 ------------
 
-`bcdedit /set {current} testsigning on`, off by default, makes the kernel accept
-drivers signed with a certificate of the driver's author from the next start on.
-The rules were measured on Windows 11 24H2 with the files `testsign.py` makes.
+`bcdedit /set {current} testsigning on`, or the switch in Settings > System >
+Bootloader, off by default, makes the kernel accept drivers signed with a
+certificate of the driver's author from the next start on. The rules were
+measured on Windows 11 24H2 with the files `testsign.py` makes.
 
 * The signature, or the catalog that lists the driver, must be intact and
   contain the signer's certificate. Every issuer that is included must have

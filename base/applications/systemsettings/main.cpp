@@ -5170,6 +5170,8 @@ private:
                     entry.Detail = row.Detail;
                     entry.Keywords = row.Keywords;
                     entry.Path = path.empty() ? Str(table[i].Title) : path + L" \x203A " + Str(table[i].Title);
+                    if (row.NeedsAdmin && !IsAdmin())
+                        entry.Path += L" \x00B7 " + Str(IDS_NEED_ADMIN);
                     entry.Icon = row.Icon ? row.Icon : table[i].Icon;
                     entry.Page = row.Kind == RowKind::Navigate && row.Target != PageId::None && row.Param.empty() ?
                                  row.Target : table[i].Id;
