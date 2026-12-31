@@ -1,0 +1,382 @@
+--- a/mono/metadata/marshal.c
++++ b/mono/metadata/marshal.c
+@@ -248,8 +248,10 @@
+ 		register_icall (mono_array_to_savearray, mono_icall_sig_ptr_object, FALSE);
+ 		register_icall (mono_array_to_lparray, mono_icall_sig_ptr_object, FALSE);
+ 		register_icall (mono_array_from_lparray, mono_icall_sig_void_object_ptr, FALSE);
+-		register_icall (mono_array_from_interface_lparray, mono_icall_sig_void_object_ptr, FALSE);
+-		register_icall (mono_array_to_interface_lparray, mono_icall_sig_void_object_ptr, FALSE);
++		register_icall (mono_array_from_interface_lparray, mono_icall_sig_void_object_ptr_int32, FALSE);
++		register_icall (mono_array_to_interface_lparray, mono_icall_sig_void_object_ptr_int32_int32, FALSE);
++		register_icall (mono_array_to_new_interface_lparray, mono_icall_sig_ptr_object_int32_int32, FALSE);
++		register_icall (mono_array_free_interface_lparray, mono_icall_sig_void_object_ptr_int32_int32, FALSE);
+ 		register_icall (mono_byvalarray_to_byte_array, mono_icall_sig_void_object_ptr_int32, FALSE);
+ 		register_icall (mono_array_to_byte_byvalarray, mono_icall_sig_void_ptr_object_int32, FALSE);
+ 		register_icall (mono_delegate_to_ftnptr, mono_icall_sig_ptr_object, FALSE);
+@@ -759,8 +761,7 @@
+ 	return array->vector;
+ }
+ 
+-G_GNUC_UNUSED
+-static MonoMethod*
++MonoMethod*
+ mono_get_Marshal_GetObjectForIUnknown (void)
+ {
+ 	ERROR_DECL (error);
+@@ -790,57 +791,6 @@
+ }
+ 
+ void
+-mono_array_from_interface_lparray_impl (MonoArrayHandle array_handle, gpointer* nativeArray, MonoError *error)
+-{
+-#ifndef DISABLE_COM
+-	if (!nativeArray || MONO_HANDLE_IS_NULL (array_handle))
+-		return;
+-
+-	MonoArray *array = MONO_HANDLE_RAW (array_handle);
+-	MonoClass * const klass_element_class = m_class_get_element_class (mono_handle_class (array_handle));
+-	MonoMethod * const method = mono_get_Marshal_GetObjectForIUnknown ();
+-
+-	for (uintptr_t i = 0; i < array->max_length; i++) {
+-		MonoObject *object = NULL;
+-
+-		if (nativeArray [i]) {
+-			gpointer args [1] = { nativeArray + i };
+-
+-			object = mono_runtime_invoke_checked (method, NULL, args, error);
+-			if (!is_ok (error))
+-				return;
+-			object = mono_object_isinst_checked (object, klass_element_class, error);
+-			if (!is_ok (error))
+-				return;
+-		}
+-		mono_array_setref_internal (array, i, object);
+-	}
+-#endif
+-}
+-
+-void
+-mono_array_to_interface_lparray_impl (MonoArrayHandle array_handle, gpointer* nativeArray, MonoError *error)
+-{
+-#ifndef DISABLE_COM
+-	if (!nativeArray || MONO_HANDLE_IS_NULL (array_handle))
+-		return;
+-
+-	MonoArray *array = MONO_HANDLE_RAW (array_handle);
+-	MonoClass * const klass_element_class = m_class_get_element_class (mono_handle_class (array_handle));
+-
+-	for (uintptr_t i = 0; i < array->max_length; i++) {
+-		gpointer itf = mono_cominterop_get_com_interface (mono_array_get_internal (array, MonoObject*, i), klass_element_class, error);
+-
+-		if (!is_ok (error))
+-			return;
+-		if (itf)
+-			((MonoIUnknown *)itf)->vtable->AddRef ((MonoIUnknown *)itf);
+-		nativeArray [i] = itf;
+-	}
+-#endif
+-}
+-
+-void
+ mono_array_from_lparray_impl (MonoArrayHandle array_handle, gpointer* nativeArray, MonoError *error)
+ {
+ #ifndef DISABLE_COM
+--- a/mono/metadata/marshal.h
++++ b/mono/metadata/marshal.h
+@@ -393,6 +393,9 @@
+ MonoMethod*
+ mono_get_Marshal_GetNativeVariantForObject (void);
+ 
++MonoMethod*
++mono_get_Marshal_GetObjectForIUnknown (void);
++
+ gint32
+ mono_class_native_size (MonoClass *klass, guint32 *align);
+ 
+--- a/mono/metadata/icall-def.h
++++ b/mono/metadata/icall-def.h
+@@ -1175,8 +1175,10 @@
+ MONO_HANDLE_REGISTER_ICALL (mono_array_from_lparray, void, 2, (MonoArray, gpointer_ptr))
+ MONO_HANDLE_REGISTER_ICALL (mono_array_to_byte_byvalarray, void, 3, (gpointer, MonoArray, guint32))
+ MONO_HANDLE_REGISTER_ICALL (mono_array_to_lparray, gpointer, 1, (MonoArray))
+-MONO_HANDLE_REGISTER_ICALL (mono_array_from_interface_lparray, void, 2, (MonoArray, gpointer_ptr))
+-MONO_HANDLE_REGISTER_ICALL (mono_array_to_interface_lparray, void, 2, (MonoArray, gpointer_ptr))
++MONO_HANDLE_REGISTER_ICALL (mono_array_from_interface_lparray, void, 3, (MonoArray, gpointer, MonoMarshalNative))
++MONO_HANDLE_REGISTER_ICALL (mono_array_to_interface_lparray, void, 4, (MonoArray, gpointer, MonoMarshalNative, int))
++MONO_HANDLE_REGISTER_ICALL (mono_array_to_new_interface_lparray, gpointer, 3, (MonoArray, MonoMarshalNative, int))
++MONO_HANDLE_REGISTER_ICALL (mono_array_free_interface_lparray, void, 4, (MonoArray, gpointer, MonoMarshalNative, int))
+ MONO_HANDLE_REGISTER_ICALL (mono_array_to_savearray, gpointer, 1, (MonoArray))
+ MONO_HANDLE_REGISTER_ICALL (mono_byvalarray_to_byte_array, void, 3, (MonoArray, const_char_ptr, guint32))
+ MONO_HANDLE_REGISTER_ICALL (mono_delegate_to_ftnptr, gpointer, 1, (MonoDelegate))
+--- a/mono/metadata/jit-icall-reg.h
++++ b/mono/metadata/jit-icall-reg.h
+@@ -157,11 +157,13 @@
+ MONO_JIT_ICALL (mono_array_new_3) \
+ MONO_JIT_ICALL (mono_array_new_4) \
+ MONO_JIT_ICALL (mono_array_new_n_icall) \
++MONO_JIT_ICALL (mono_array_free_interface_lparray) \
+ MONO_JIT_ICALL (mono_array_from_interface_lparray) \
+ MONO_JIT_ICALL (mono_array_from_lparray) \
+ MONO_JIT_ICALL (mono_array_to_byte_byvalarray) \
+ MONO_JIT_ICALL (mono_array_to_interface_lparray) \
+ MONO_JIT_ICALL (mono_array_to_lparray) \
++MONO_JIT_ICALL (mono_array_to_new_interface_lparray) \
+ MONO_JIT_ICALL (mono_array_to_savearray) \
+ MONO_JIT_ICALL (mono_break) \
+ MONO_JIT_ICALL (mono_byvalarray_to_byte_array) \
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -5609,6 +5609,154 @@
+ #endif
+ }
+ 
++#ifndef DISABLE_COM
++static int
++cominterop_lparray_element_size (MonoMarshalNative native)
++{
++	return native == MONO_NATIVE_STRUCT ? mono_class_native_size (mono_class_get_variant_class (), NULL) : sizeof (gpointer);
++}
++
++static void
++cominterop_lparray_element_to_native (MonoArrayHandle array, uintptr_t index, gpointer dest, MonoMarshalNative native, MonoError *error)
++{
++	HANDLE_FUNCTION_ENTER ();
++	MonoObjectHandle object = MONO_HANDLE_NEW (MonoObject, NULL);
++	MONO_HANDLE_ARRAY_GETREF (object, array, index);
++
++	if (native == MONO_NATIVE_STRUCT) {
++		gpointer args [2] = { MONO_HANDLE_RAW (object), &dest };
++		mono_runtime_invoke_checked (mono_get_Marshal_GetNativeVariantForObject (), NULL, args, error);
++	} else {
++		MonoClass *itf = native == MONO_NATIVE_INTERFACE ? m_class_get_element_class (mono_handle_class (array)) :
++			native == MONO_NATIVE_IDISPATCH ? mono_class_get_idispatch_class () : mono_class_get_iunknown_class ();
++		gpointer ptr = mono_cominterop_get_com_interface_internal (FALSE, object, itf, error);
++		if (is_ok (error) && ptr) {
++			mono_IUnknown_AddRef ((MonoIUnknown *)ptr);
++			*(gpointer *)dest = ptr;
++		}
++	}
++	HANDLE_FUNCTION_RETURN ();
++}
++
++static void
++cominterop_lparray_element_from_native (MonoArrayHandle array, uintptr_t index, gpointer src, MonoMarshalNative native, MonoError *error)
++{
++	HANDLE_FUNCTION_ENTER ();
++	MonoObjectHandle object = MONO_HANDLE_NEW (MonoObject, NULL);
++	MonoObject *result = NULL;
++
++	if (native == MONO_NATIVE_STRUCT) {
++		gpointer args [1] = { &src };
++		result = mono_runtime_invoke_checked (mono_get_Marshal_GetObjectForNativeVariant (), NULL, args, error);
++	} else if (*(gpointer *)src) {
++		gpointer args [1] = { src };
++		result = mono_runtime_invoke_checked (mono_get_Marshal_GetObjectForIUnknown (), NULL, args, error);
++	}
++	if (is_ok (error) && result)
++		result = mono_object_isinst_checked (result, m_class_get_element_class (mono_handle_class (array)), error);
++	if (is_ok (error)) {
++		MONO_HANDLE_ASSIGN_RAW (object, result);
++		MONO_HANDLE_ARRAY_SETREF (array, index, object);
++	}
++	HANDLE_FUNCTION_RETURN ();
++}
++
++static void
++cominterop_lparray_clear (char *elements, uintptr_t count, MonoMarshalNative native)
++{
++	int const size = cominterop_lparray_element_size (native);
++
++	for (uintptr_t i = 0; i < count; i++, elements += size) {
++		if (native == MONO_NATIVE_STRUCT) {
++			ERROR_DECL (error);
++			mono_runtime_invoke_checked (mono_get_Variant_Clear (), elements, NULL, error);
++			mono_error_cleanup (error);
++		} else {
++			mono_IUnknown_Release (*(MonoIUnknown **)elements);
++		}
++	}
++}
++
++static void
++cominterop_lparray_fill (MonoArrayHandle array, char *elements, MonoMarshalNative native, MonoError *error)
++{
++	uintptr_t const count = mono_array_handle_length (array);
++	int const size = cominterop_lparray_element_size (native);
++
++	memset (elements, 0, count * size);
++	for (uintptr_t i = 0; i < count && is_ok (error); i++)
++		cominterop_lparray_element_to_native (array, i, elements + i * size, native, error);
++}
++#endif
++
++/* Convert the elements of a native list into the existing managed array. */
++void
++mono_array_from_interface_lparray_impl (MonoArrayHandle array, gpointer elements, MonoMarshalNative native, MonoError *error)
++{
++#ifndef DISABLE_COM
++	if (!elements || MONO_HANDLE_IS_NULL (array))
++		return;
++
++	uintptr_t const count = mono_array_handle_length (array);
++	int const size = cominterop_lparray_element_size (native);
++
++	for (uintptr_t i = 0; i < count && is_ok (error); i++)
++		cominterop_lparray_element_from_native (array, i, (char *)elements + i * size, native, error);
++#endif
++}
++
++/* Store the array in a list owned by the native caller; clear releases what the list held before. */
++void
++mono_array_to_interface_lparray_impl (MonoArrayHandle array, gpointer elements, MonoMarshalNative native, int clear, MonoError *error)
++{
++#ifndef DISABLE_COM
++	if (!elements || MONO_HANDLE_IS_NULL (array))
++		return;
++
++	if (clear)
++		cominterop_lparray_clear ((char *)elements, mono_array_handle_length (array), native);
++	cominterop_lparray_fill (array, (char *)elements, native, error);
++#endif
++}
++
++/* Allocate the native list for a call; mono_array_free_interface_lparray frees it. */
++gpointer
++mono_array_to_new_interface_lparray_impl (MonoArrayHandle array, MonoMarshalNative native, int in, MonoError *error)
++{
++#ifndef DISABLE_COM
++	if (MONO_HANDLE_IS_NULL (array))
++		return NULL;
++
++	uintptr_t const count = mono_array_handle_length (array);
++	char *elements = (char *)g_malloc0 (MAX (count, 1) * cominterop_lparray_element_size (native));
++
++	if (in)
++		cominterop_lparray_fill (array, elements, native, error);
++	if (!is_ok (error)) {
++		cominterop_lparray_clear (elements, count, native);
++		g_free (elements);
++		return NULL;
++	}
++	return elements;
++#else
++	return NULL;
++#endif
++}
++
++void
++mono_array_free_interface_lparray_impl (MonoArrayHandle array, gpointer elements, MonoMarshalNative native, int out, MonoError *error)
++{
++#ifndef DISABLE_COM
++	if (!elements)
++		return;
++
++	if (out)
++		mono_array_from_interface_lparray_impl (array, elements, native, error);
++	cominterop_lparray_clear ((char *)elements, mono_array_handle_length (array), native);
++	g_free (elements);
++#endif
++}
++
+ gboolean
+ mono_cominterop_is_interface (MonoClass* klass)
+ {
+--- a/mono/metadata/marshal-ilgen.c
++++ b/mono/metadata/marshal-ilgen.c
+@@ -2463,6 +2463,30 @@
+ 		spec->data.array_data.elem_type == MONO_NATIVE_VARIANTBOOL;
+ }
+ 
++/* Return how the elements are marshalled when they are COM objects, or 0. */
++static MonoMarshalNative
++array_elements_com_native (MonoType *t, MonoClass *eklass, MonoMarshalSpec *spec)
++{
++#ifndef DISABLE_COM
++	if (t->byref || t->type != MONO_TYPE_SZARRAY)
++		return (MonoMarshalNative)0;
++	if (mono_class_is_interface (eklass))
++		return MONO_NATIVE_INTERFACE;
++	if (eklass == mono_defaults.object_class) {
++		switch (spec && spec->native == MONO_NATIVE_LPARRAY ? spec->data.array_data.elem_type : 0) {
++		case MONO_NATIVE_IDISPATCH:
++			return MONO_NATIVE_IDISPATCH;
++		case MONO_NATIVE_IUNKNOWN:
++		case MONO_NATIVE_INTERFACE:
++			return MONO_NATIVE_IUNKNOWN;
++		default:
++			return MONO_NATIVE_STRUCT;
++		}
++	}
++#endif
++	return (MonoMarshalNative)0;
++}
++
+ static int
+ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
+ 					MonoMarshalSpec *spec, 
+@@ -2478,9 +2502,21 @@
+ 	MonoType *object_type = mono_get_object_type ();
+ 
+ 	MonoClass *eklass = m_class_get_element_class (klass);
++	MonoMarshalNative com_native = array_elements_com_native (t, eklass, spec);
+ 
+ 	switch (action) {
+ 	case MARSHAL_ACTION_CONV_IN:
++		if (com_native) {
++			*conv_arg_type = int_type;
++			conv_arg = mono_mb_add_local (mb, int_type);
++			mono_mb_emit_ldarg (mb, argnum);
++			mono_mb_emit_icon (mb, com_native);
++			mono_mb_emit_icon (mb, (t->attrs & PARAM_ATTRIBUTE_IN) || !(t->attrs & PARAM_ATTRIBUTE_OUT));
++			mono_mb_emit_icall_id (mb, MONO_JIT_ICALL_mono_array_to_new_interface_lparray);
++			mono_mb_emit_stloc (mb, conv_arg);
++			break;
++		}
++
+ 		*conv_arg_type = object_type;
+ 		conv_arg = mono_mb_add_local (mb, object_type);
+ 
+@@ -2624,6 +2660,15 @@
+ 		break;
+ 
+ 	case MARSHAL_ACTION_CONV_OUT: {
++		if (com_native) {
++			mono_mb_emit_ldarg (mb, argnum);
++			mono_mb_emit_ldloc (mb, conv_arg);
++			mono_mb_emit_icon (mb, com_native);
++			mono_mb_emit_icon (mb, (t->attrs & PARAM_ATTRIBUTE_OUT) != 0);
++			mono_mb_emit_icall_id (mb, MONO_JIT_ICALL_mono_array_free_interface_lparray);
++			break;
++		}
++
+ 		if (t->byref) {
+ 			mono_mb_emit_ldarg (mb, argnum);
+ 
+@@ -2917,10 +2962,11 @@
+ 			break;
+ 		}
+ 
+-		if (mono_class_is_interface (eklass)) {
++		if (com_native) {
+ 			if ((t->attrs & PARAM_ATTRIBUTE_IN) || !(t->attrs & PARAM_ATTRIBUTE_OUT)) {
+ 				mono_mb_emit_ldloc (mb, conv_arg);
+ 				mono_mb_emit_ldarg (mb, argnum);
++				mono_mb_emit_icon (mb, com_native);
+ 				mono_mb_emit_icall_id (mb, MONO_JIT_ICALL_mono_array_from_interface_lparray);
+ 			}
+ 			mono_mb_patch_branch (mb, label1);
+@@ -3071,11 +3117,13 @@
+ 			}
+ 		}
+ 
+-		if (mono_class_is_interface (eklass)) {
++		if (com_native) {
+ 			mono_mb_emit_ldloc (mb, conv_arg);
+ 			label1 = mono_mb_emit_branch (mb, CEE_BRFALSE);
+ 			mono_mb_emit_ldloc (mb, conv_arg);
+ 			mono_mb_emit_ldarg (mb, argnum);
++			mono_mb_emit_icon (mb, com_native);
++			mono_mb_emit_icon (mb, (t->attrs & PARAM_ATTRIBUTE_IN) != 0);
+ 			mono_mb_emit_icall_id (mb, MONO_JIT_ICALL_mono_array_to_interface_lparray);
+ 			mono_mb_patch_branch (mb, label1);
+ 			break;

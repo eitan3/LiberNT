@@ -21,18 +21,19 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-clear-last-error.patch` | A native call with `SetLastError = true` could return an old error number. The Windows SDK setup stopped with exit code 2000. | The setup gets past this point. **It is open whether the fault is in Mono or in LiberNT.** |
 | `mono-runtime-type-interop-casts.patch` | Embedded copies of an interop type were equal only when method signatures were compared. Now casts, interface calls, delegates and array stores accept them too. Visual Studio crashed when it opened a C++ file. | `tests/typeequivalence-*.cs`: 12 failures before, 1 after (`Type.IsEquivalentTo`, not implemented), x64 and x86. |
 | `mono-runtime-safearray-element-type.patch` | `SafeArrayUserDefinedSubType` was ignored, so an array arrived as `Object[]`. Visual Studio hung in an endless loop. | `tests/safearrayelement.cs`: the first version had 6 failures in 9 checks before; the final one has 0 in 11 after, x64 and x86. |
+| `mono-runtime-wrapper-com-lists.patch` | A list of COM objects (`object[]` or an interface array as `LPArray`) was written with the wrong element layout or was not converted. `object[]` as `IDispatch` arrived as VARIANTs, and Visual Studio crashed when it opened a C++ project. | `tests/comlistarray.cs`, 27 checks run one by one. Before: 17 failed or crashed on x64, and 18 of the 26 recorded on x86. After: 0 on both. |
 
-`build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`.
+`build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch` and has to come last.
 
 ## Result in a LiberNT virtual machine (amd64)
 
 - The setup installs the core editor and the C++ desktop tools. This also needs the ICU and PowerShell 7 add-ons of LiberNT.
 - Visual Studio starts. A C++ file opens, and one typed line was saved to disk. The last run was about 4 minutes long.
-- Opening a C++ project crashes Visual Studio.
+- Opening a C++ project crashed Visual Studio before `mono-runtime-wrapper-com-lists.patch`. The run with the patch is not finished.
 
 ## Open and unproven
 
-- **C++ project crash.** It happens in the call `IVCOnLoadAddFiles.AddItems`, which passes `object[]` as a native list of `IDispatch` pointers. Mono probably does not convert the elements to COM pointers (`emit_marshal_array_ilgen`, `MARSHAL_ACTION_CONV_IN`). This was read from the crash details and the source. No test proves it, and there is no patch.
+- **Lists of COM objects.** Lists passed by reference and arrays of classes are unchanged and were not tested.
 - **IntelliSense.** The helper program VCPkgSrv.exe crashed twice in one run. The cause is unknown.
 - **Windows 11.** None of the added tests was run on Windows 11 with .NET Framework.
 - Building and running a project inside Visual Studio was not reached.
@@ -56,6 +57,7 @@ csc -target:library -out:pia.dll typeequivalence-interop.cs
 csc -target:library -r:pia.dll -out:impl.dll typeequivalence-provider.cs
 csc -platform:x64 -link:pia.dll -r:impl.dll -out:typeequivalence.exe typeequivalence-user.cs
 csc -platform:x64 safearrayelement.cs
+csc -platform:x64 comlistarray.cs
 ```
 
 Use `-platform:x86` for the 32-bit runs. Each program prints its number of failures and returns it.
