@@ -5,10 +5,13 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#define WIN32_NO_STATUS
 #include "settings.h"
 #include <winioctl.h>
 #include <ntddstor.h>
 #include <commdlg.h>
+#include <ndk/exfuncs.h>
+#include <ndk/ketypes.h>
 
 #define BCD_KEY            L"BCD00000000"
 #define BCD_IMPORT_KEY     L"LiberNTBcdImport"
@@ -35,6 +38,7 @@
 #define LOAD_OPTIONS_CHARS 512
 #define UPDATE_KEY         L"SOFTWARE\\LiberNT\\BootLoader"
 #define UPDATE_VALUE       L"NetworkUpdateServer"
+#define TESTSIGNING_OPTION L"TESTSIGNING"
 #define SELFTEST_KEY       L"SOFTWARE\\LiberNT\\BootLoaderSelfTest"
 #define SELFTEST_TOKEN     L"BLSELFTEST"
 
@@ -48,6 +52,7 @@ enum BcdElement : DWORD
     BcdDescription = 0x12000004,
     BcdInheritedObjects = 0x14000006,
     BcdLoadOptions = 0x12000030,
+    BcdAllowPrereleaseSignatures = 0x16000049,
     BcdOsDevice = 0x21000001,
     BcdSystemRoot = 0x22000002,
     BcdKernelPath = 0x22000011,
@@ -89,6 +94,11 @@ struct BootOption
     LPCWSTR Icon;
 };
 
+static constexpr BootOption TestSigning =
+{
+    BcdAllowPrereleaseSignatures, IDS_BOOT_TESTSIGN, IDS_BOOT_TESTSIGN_DESC, L"shield_checkmark_20_regular"
+};
+
 static const BootOption BootOptions[] =
 {
     { BcdKernelDebugger, IDS_BOOT_DEBUG, IDS_BOOT_DEBUG_DESC, L"code_20_regular" },
@@ -97,6 +107,14 @@ static const BootOption BootOptions[] =
     { BcdUseVgaDriver, IDS_BOOT_BASEVIDEO, IDS_BOOT_BASEVIDEO_DESC, L"desktop_20_regular" },
     { BcdDisableBootDisplay, IDS_BOOT_QUIET, IDS_BOOT_QUIET_DESC, L"image_20_regular" },
     { BcdBootProcessorOnly, IDS_BOOT_ONECPU, IDS_BOOT_ONECPU_DESC, L"power_20_regular" },
+    TestSigning,
+};
+
+enum class SecureBootState
+{
+    Off,
+    On,
+    Unknown
 };
 
 static const ULONGLONG BootTimeouts[] = { 3, 5, 10, 30 };
@@ -748,6 +766,92 @@ SetKernelOptions(HKEY root, const std::wstring &id, const std::wstring &options)
                                         : WriteString(root, id, BcdLoadOptions, options));
 }
 
+/* The kernel finds an option after a space or a slash, in any case, see ExpFindLoadOption */
+static std::wstring
+WithoutTestSigning(const std::wstring &options)
+{
+    std::wstring kept;
+    size_t start = 0, end;
+    bool found = false;
+
+    for (; start < options.length(); start = end + 1)
+    {
+        end = min(options.find(L' ', start), options.length());
+        std::wstring option = options.substr(start, end - start);
+
+        if (!_wcsnicmp(option.c_str() + (option[0] == L'/'), TESTSIGNING_OPTION, wcslen(TESTSIGNING_OPTION)))
+            found = true;
+        else if (!option.empty())
+            kept += (kept.empty() ? L"" : L" ") + option;
+    }
+    return found ? kept : options;
+}
+
+static bool
+TestSigningOn(HKEY root, const std::wstring &id)
+{
+    std::wstring options = ElementString(root, id, BcdLoadOptions);
+
+    return ElementBoolean(root, id, TestSigning.Element) || WithoutTestSigning(options) != options;
+}
+
+static DWORD
+SetTestSigning(HKEY root, const std::wstring &id, bool enable)
+{
+    std::wstring options = ElementString(root, id, BcdLoadOptions), kept = WithoutTestSigning(options);
+    DWORD error = SetEntryOption(root, id, TestSigning.Element, enable);
+
+    /* Written even when empty, so that no inherited options come back */
+    if (error == ERROR_SUCCESS && !enable && kept != options)
+        error = Commit(root, WriteString(root, id, BcdLoadOptions, kept));
+    return error;
+}
+
+static bool
+IsDefaultEntry(HKEY root, const std::wstring &id)
+{
+    return !lstrcmpiW(ElementString(root, BCD_BOOTMGR, BcdDefaultObject).c_str(), id.c_str());
+}
+
+static bool
+IsRunningEntry(const std::wstring &id)
+{
+    SYSTEM_BOOT_ENVIRONMENT_INFORMATION info;
+    WCHAR text[64];
+
+    return NT_SUCCESS(NtQuerySystemInformation(SystemBootEnvironmentInformation, &info, sizeof(info), NULL)) &&
+           StringFromGUID2(info.BootIdentifier, text, _countof(text)) && !lstrcmpiW(text, id.c_str());
+}
+
+/* The kernel publishes only that Secure Boot is on, so the rest is read from the firmware by its rule, see
+   ExpInitializeSecureBoot */
+static SecureBootState
+ReadSecureBootState()
+{
+    BYTE value = 0;
+    DWORD size, error;
+
+    if (SharedUserData->DbgSecureBootEnabled)
+        return SecureBootState::On;
+    EnablePrivilege(SE_SYSTEM_ENVIRONMENT_NAME);
+    size = GetFirmwareEnvironmentVariableW(L"SecureBoot", L"{8be4df61-93ca-11d2-aa0d-00e098032b8c}", &value,
+                                           sizeof(value));
+    error = size ? ERROR_SUCCESS : GetLastError();
+    if ((size == sizeof(value) && !value) || error == ERROR_INVALID_FUNCTION || error == ERROR_ENVVAR_NOT_FOUND)
+        return SecureBootState::Off;
+    return SecureBootState::Unknown;
+}
+
+static UINT
+TestSigningDetail(SecureBootState state, bool on)
+{
+    if (state == SecureBootState::On)
+        return on ? IDS_BOOT_TESTSIGN_SECURE_ON : IDS_BOOT_TESTSIGN_SECURE;
+    if (state == SecureBootState::Unknown)
+        return on ? IDS_BOOT_TESTSIGN_UNKNOWN_ON : IDS_BOOT_TESTSIGN_UNKNOWN;
+    return TestSigning.Detail;
+}
+
 #if DBG
 /* Only the loader of a debug build updates the system over the network */
 static std::wstring
@@ -1035,6 +1139,29 @@ Report(SettingsHost *host, DWORD error)
     host->Refresh();
 }
 
+/* The kernel ignores test signing unless Secure Boot is known to be off, so there the switch can only be turned off */
+static SettingRow &
+AddTestSigning(PageBuilder &page, HKEY root, const std::wstring &id, Settings::RowCallback<void> change)
+{
+    static const SecureBootState secureBoot = ReadSecureBootState();
+    bool on = TestSigningOn(root, id);
+    SettingRow &row = page.Toggle(Str(TestSigning.Title), Str(TestSigningDetail(secureBoot, on)), TestSigning.Icon, on,
+                                  change);
+
+    row.Enabled = on || secureBoot == SecureBootState::Off;
+    return row;
+}
+
+static void
+SwitchTestSigning(SettingsHost *host, HKEY root, const std::wstring &id, bool enable, bool restart)
+{
+    DWORD error = SetTestSigning(root, id, enable);
+
+    Report(host, error);
+    if (error == ERROR_SUCCESS && restart)
+        PromptRestart(host->Window(), Str(IDS_BOOT_TESTSIGN_RESTART));
+}
+
 #if DBG
 static void
 SwitchDebuggingMode(SettingsHost *host, HKEY root, const std::wstring &id, bool enable)
@@ -1161,6 +1288,9 @@ BuildBootLoader(PageBuilder &page)
     {
         page.Group(Str(IDS_BOOT_STARTUP));
         page.Add(RowKind::Choice, Str(IDS_BOOT_MENU), Str(IDS_BOOT_MENU_DESC), L"history_20_regular");
+        SettingRow &row = page.Add(RowKind::Toggle, Str(TestSigning.Title), Str(TestSigning.Detail), TestSigning.Icon);
+        row.Keywords = Str(IDS_BOOT_TESTSIGN_KEYWORDS);
+        row.NeedsAdmin = true;
         page.Group(Str(IDS_BOOT_BACKUP_GROUP));
         page.Add(RowKind::Button, Str(IDS_BOOT_EXPORT), Str(IDS_BOOT_EXPORT_DESC), L"arrow_download_20_regular");
         page.Add(RowKind::Button, Str(IDS_BOOT_IMPORT), Str(IDS_BOOT_IMPORT_DESC), L"arrow_counterclockwise_20_regular");
@@ -1201,6 +1331,25 @@ BuildBootLoader(PageBuilder &page)
                     if (index >= 0 && index < (int)timeoutValues.size())
                         Report(host, SetMenuTimeout(root, !timeoutValues[index].first, timeoutValues[index].second));
                 });
+    if (EntryIndex(state, state.Default) >= 0)
+    {
+        SettingRow &row = AddTestSigning(page, root, state.Default, [host, root, state](int on)
+        {
+            /* Another program can change the default while the page is open */
+            if (IsDefaultEntry(root, state.Default))
+                SwitchTestSigning(host, root, state.Default, on != 0, true);
+            else
+                host->Refresh();
+        });
+
+        if (state.Entries.size() > 1)
+            row.Detail = state.Entries[EntryIndex(state, state.Default)].Name + L" \x00B7 " + row.Detail;
+    }
+    else
+    {
+        page.Toggle(Str(TestSigning.Title), Str(IDS_BOOT_TESTSIGN_NO_DEFAULT), TestSigning.Icon, false, nullptr)
+            .Enabled = false;
+    }
 #if DBG
     if (EntryIndex(state, state.Default) >= 0)
     {
@@ -1323,6 +1472,12 @@ BuildBootEntry(PageBuilder &page)
         if (element == BcdKernelDebugger)
             continue;
 #endif
+        if (element == TestSigning.Element)
+        {
+            AddTestSigning(page, root, entry.Id, [host, root, entry](int on)
+                           { SwitchTestSigning(host, root, entry.Id, on != 0, IsRunningEntry(entry.Id)); });
+            continue;
+        }
         page.Toggle(Str(BootOptions[i].Title), Str(BootOptions[i].Detail), BootOptions[i].Icon,
                     ElementBoolean(root, entry.Id, element),
                     [host, root, entry, element](int on) { Report(host, SetEntryOption(root, entry.Id, element, on != 0)); });
@@ -1436,6 +1591,85 @@ ObjectExists(HKEY root, const std::wstring &id)
     return true;
 }
 
+static SettingRow
+TestSigningRow(void (*build)(PageBuilder &), const std::wstring &param, bool indexing)
+{
+    PageBuilder page(NULL, param, indexing);
+
+    build(page);
+    for (const SettingGroup &group : page.Groups)
+    {
+        for (const SettingRow &row : group.Rows)
+        {
+            if (row.Kind == RowKind::Toggle && row.Title == Str(TestSigning.Title))
+                return row;
+        }
+    }
+    return SettingRow();
+}
+
+static void
+TestTestSigning(SelfTest &test, HKEY root, const std::wstring &copy, const std::wstring &defaultId)
+{
+    static const struct
+    {
+        LPCWSTR Options;
+        LPCWSTR Kept;
+    } Typed[] =
+    {
+        { L"TESTSIGNING", L"" },
+        { SELFTEST_TOKEN L"=1 testsigning BAUDRATE=57600", SELFTEST_TOKEN L"=1 BAUDRATE=57600" },
+        { L"/TESTSIGNING " SELFTEST_TOKEN, SELFTEST_TOKEN },
+        { L"TESTSIGNING TestSigning", L"" },
+        { L"NOTESTSIGNING  " SELFTEST_TOKEN, NULL },
+    };
+    static const struct
+    {
+        SecureBootState State;
+        UINT Off;
+        UINT On;
+    } Details[] =
+    {
+        { SecureBootState::Off, IDS_BOOT_TESTSIGN_DESC, IDS_BOOT_TESTSIGN_DESC },
+        { SecureBootState::On, IDS_BOOT_TESTSIGN_SECURE, IDS_BOOT_TESTSIGN_SECURE_ON },
+        { SecureBootState::Unknown, IDS_BOOT_TESTSIGN_UNKNOWN, IDS_BOOT_TESTSIGN_UNKNOWN_ON },
+    };
+    SettingRow row;
+    bool defaultBefore = TestSigningOn(root, defaultId);
+
+    for (size_t i = 0; i < _countof(Typed); i++)
+    {
+        bool on = Typed[i].Kept != NULL;
+        std::wstring kept = on ? Typed[i].Kept : Typed[i].Options;
+
+        test.Check(SetEntryOption(root, copy, TestSigning.Element, false) == ERROR_SUCCESS &&
+                   SetKernelOptions(root, copy, Typed[i].Options) == ERROR_SUCCESS &&
+                   TestSigningRow(BuildBootEntry, copy, false).Checked == on,
+                   L"kernel options \"%s\" show test signing %s", Typed[i].Options, on ? L"on" : L"off");
+        test.Check(SetTestSigning(root, copy, false) == ERROR_SUCCESS && !TestSigningOn(root, copy) &&
+                   ElementString(root, copy, BcdLoadOptions) == kept, L"test signing off keeps \"%s\"", kept.c_str());
+    }
+    test.Check(SetKernelOptions(root, copy, std::wstring()) == ERROR_SUCCESS &&
+               SetTestSigning(root, copy, true) == ERROR_SUCCESS && ElementBoolean(root, copy, TestSigning.Element) &&
+               TestSigningRow(BuildBootEntry, copy, false).Checked, L"test signing on");
+    test.Check(SetTestSigning(root, copy, false) == ERROR_SUCCESS && !TestSigningOn(root, copy) &&
+               TestSigningOn(root, defaultId) == defaultBefore, L"test signing changed on the copy only");
+    for (size_t i = 0; i < _countof(Details); i++)
+        test.Check(TestSigningDetail(Details[i].State, false) == Details[i].Off &&
+                   TestSigningDetail(Details[i].State, true) == Details[i].On, L"text for Secure Boot state %Iu", i);
+    test.Check(IsRunningEntry(defaultId) && !IsRunningEntry(copy), L"the default system is the running one");
+    test.Check(SetDefaultEntry(root, copy) == ERROR_SUCCESS && !IsDefaultEntry(root, defaultId) &&
+               IsDefaultEntry(root, copy), L"a changed default is noticed");
+    row = SettingRow();
+    if (SetDefaultEntry(root, L"{00000000-0000-0000-0000-000000000001}") == ERROR_SUCCESS)
+        row = TestSigningRow(BuildBootLoader, std::wstring(), false);
+    test.Check(!row.Enabled && !row.Checked && row.Detail == Str(IDS_BOOT_TESTSIGN_NO_DEFAULT),
+               L"no switch for a default system that is not in the menu");
+    test.Check(SetDefaultEntry(root, defaultId) == ERROR_SUCCESS && IsDefaultEntry(root, defaultId),
+               L"restore default after test signing");
+    test.Check(TestSigningRow(BuildBootLoader, std::wstring(), true).NeedsAdmin, L"the search knows who can change it");
+}
+
 static void
 TestStoreOperations(SelfTest &test, HKEY root)
 {
@@ -1501,6 +1735,7 @@ TestStoreOperations(SelfTest &test, HKEY root)
         test.Check(SetEntryOption(root, copy, element, before) == ERROR_SUCCESS &&
                    ElementBoolean(root, copy, element) == before, L"option %08lx restored", element);
     }
+    TestTestSigning(test, root, copy, defaultId);
     for (int mode = 3; mode >= 0; mode--)
     {
         test.Check(SetSafeMode(root, copy, mode) == ERROR_SUCCESS && SafeModeIndex(root, copy) == mode &&

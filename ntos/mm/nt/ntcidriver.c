@@ -24,16 +24,25 @@ typedef struct _MI_BOOT_IMAGE_NAMES
 } MI_BOOT_IMAGE_NAMES, *PMI_BOOT_IMAGE_NAMES;
 
 static BOOLEAN MiIntegrityChecksDisabled;
+static BOOLEAN MiTestSigning;
 static LONG MiBootImageState = MI_BOOT_IMAGES_UNKNOWN;
 
 CODE_SEG("INIT")
 VOID
 NTAPI
 MmInitializeCodeIntegrity(
-    _In_ BOOLEAN ChecksDisabled)
+    _In_ BOOLEAN ChecksDisabled,
+    _In_ BOOLEAN TestSigning)
 {
-    /* TODO: TESTSIGNING, which accepts a signature of any certificate */
     MiIntegrityChecksDisabled = ChecksDisabled || sizeof(PVOID) < sizeof(ULONG64);
+    MiTestSigning = TestSigning;
+}
+
+static
+BOOLEAN
+MiTestSignaturesAccepted(VOID)
+{
+    return MiTestSigning && ExpSecureBootKnownOff;
 }
 
 static
@@ -77,6 +86,7 @@ MiValidateDriverSigning(
     _In_ PCUNICODE_STRING FileName)
 {
     PMI_CONTROL_AREA Control = ((PMI_SECTION_OBJECT)Section)->Control;
+    BOOLEAN Verified;
     NTSTATUS Status;
     LONG State;
 
@@ -89,6 +99,13 @@ MiValidateDriverSigning(
     Status = MiQueryImageSigning(Control->FileObject, &Control->SigningState, &State);
     if (!NT_SUCCESS(Status) || State == MI_IMAGE_SIGNING_VERIFIED)
         return Status;
+
+    if (MiTestSignaturesAccepted())
+    {
+        Status = MiVerifyTestImageSigning(Control->FileObject, &Verified);
+        if (!NT_SUCCESS(Status) || Verified)
+            return Status;
+    }
 
     DPRINT1("%wZ has no valid signature and is not loaded\n", FileName);
     return STATUS_INVALID_IMAGE_HASH;
@@ -167,6 +184,8 @@ MiVerifyBootImage(
     if (NT_SUCCESS(Status))
     {
         Status = MiVerifyImageSigning(FileObject, Verified);
+        if (NT_SUCCESS(Status) && !*Verified && MiTestSignaturesAccepted())
+            Status = MiVerifyTestImageSigning(FileObject, Verified);
         ObDereferenceObject(FileObject);
     }
 
@@ -220,6 +239,8 @@ MmQueryCodeIntegrityOptions(VOID)
 
     if (!MiIntegrityChecksDisabled && MiQueryBootImageState() == MI_BOOT_IMAGES_VERIFIED)
         Options |= CODEINTEGRITY_OPTION_ENABLED;
+    if (MiTestSignaturesAccepted())
+        Options |= CODEINTEGRITY_OPTION_TESTSIGN;
     if (MiDebuggerAttached())
         Options |= CODEINTEGRITY_OPTION_DEBUGMODE_ENABLED;
     return Options;

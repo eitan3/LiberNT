@@ -41,6 +41,7 @@ extern ERESOURCE ExpTimeRefreshLock;
 extern LIST_ENTRY ExpFirmwareTableProviderListHead;
 
 extern FIRMWARE_TYPE ExpFirmwareType;
+extern BOOLEAN ExpSecureBootKnownOff;
 
 /* The most a firmware variable may hold */
 #define EXP_FIRMWARE_VALUE_MAXIMUM (32 * 1024)

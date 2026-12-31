@@ -61,6 +61,7 @@ extern void func_LdrBoundImports(void);
 extern void func_LdrEnumResources(void);
 extern void func_LdrFindResource_U(void);
 extern void func_LdrResources(void);
+extern void func_LongObjectNames(void);
 extern void func_LdrForwarderPath(void);
 extern void func_LdrInitOrder(void);
 extern void func_LdrGetProcedureAddress(void);
@@ -302,6 +303,7 @@ extern void func_RtlHeapApis(void);
 extern void func_RtlGetProductInfo(void);
 extern void func_RtlGetThreadErrorMode(void);
 extern void func_RtlSetLastWin32Error(void);
+extern void func_RtlNtStatusToDosError(void);
 extern void func_RtlNtStatusToDosErrorNoTeb(void);
 extern void func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus(void);
 extern void func_RtlSetSearchPathMode(void);
@@ -524,6 +526,7 @@ const struct test winetest_testlist[] =
     { "LdrEnumResources",               func_LdrEnumResources },
     { "LdrFindResource_U",              func_LdrFindResource_U },
     { "LdrResources",                   func_LdrResources },
+    { "LongObjectNames",                func_LongObjectNames },
     { "LdrForwarderPath",               func_LdrForwarderPath },
     { "LdrInitOrder",                   func_LdrInitOrder },
     { "LdrGetProcedureAddress",         func_LdrGetProcedureAddress },
@@ -767,6 +770,7 @@ const struct test winetest_testlist[] =
     { "RtlGetProductInfo",              func_RtlGetProductInfo },
     { "RtlGetThreadErrorMode",          func_RtlGetThreadErrorMode },
     { "RtlSetLastWin32Error", func_RtlSetLastWin32Error },
+    { "RtlNtStatusToDosError",     func_RtlNtStatusToDosError },
     { "RtlNtStatusToDosErrorNoTeb", func_RtlNtStatusToDosErrorNoTeb },
     { "RtlSetLastWin32ErrorAndNtStatusFromNtStatus", func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus },
     { "RtlSetSearchPathMode",        func_RtlSetSearchPathMode },

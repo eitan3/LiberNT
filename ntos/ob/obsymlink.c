@@ -13,6 +13,9 @@
 
 POBJECT_TYPE ObpSymbolicLinkObjectType = NULL;
 
+/* Observed on Windows 11: the longest path, in bytes, a symbolic link may turn into */
+#define OBP_MAX_REPARSE_PATH 0xFFF0
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 /*
@@ -49,6 +52,9 @@ ObpDriveTypeOfDevice(
 
         case FILE_DEVICE_NETWORK:
         case FILE_DEVICE_NETWORK_FILE_SYSTEM:
+        case FILE_DEVICE_MULTI_UNC_PROVIDER:
+            /* a letter mapped by a network provider resolves to the MUP device (\??\UNC\...):
+             * Windows reports it as a remote drive (GetDriveType = DRIVE_REMOTE) */
             return DOSDEVICE_DRIVE_REMOTE;
 
         case FILE_DEVICE_VIRTUAL_DISK:
@@ -68,26 +74,83 @@ ObpDriveTypeOfDevice(
 }
 
 /*
- * Works out what a drive letter points at. Until the target resolves, the
- * letter is published as still to be worked out rather than as nothing.
+ * Resolving a link means handing the lookup a whole new path: the target with
+ * whatever of the original path was left over appended to it.
  */
 static
-UCHAR
-ObpResolveDriveType(
-    _In_ POBJECT_SYMBOLIC_LINK SymbolicLink)
+NTSTATUS
+ObpBuildReparsePath(
+    _In_ PUNICODE_STRING Target,
+    _In_ PUNICODE_STRING Remaining,
+    _Inout_ PUNICODE_STRING FullPath)
 {
-    PDEVICE_OBJECT DeviceObject;
+    UNICODE_STRING Rest = *Remaining;
+    ULONG Length, Maximum;
+    PWCHAR Buffer;
+
+    /* A target that ends on a separator already supplies the one the rest of the path starts with */
+    if (Target->Length != 0 && Rest.Length != 0 &&
+        Target->Buffer[Target->Length / sizeof(WCHAR) - 1] == OBJ_NAME_PATH_SEPARATOR &&
+        Rest.Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
+    {
+        Rest.Buffer++;
+        Rest.Length -= sizeof(WCHAR);
+    }
+
+    /* What is left of the path still carries its own separator */
+    Length = Target->Length + Rest.Length;
+
+    if (Length > OBP_MAX_REPARSE_PATH) return STATUS_NAME_TOO_LONG;
+
+    /* The name buffer is freed by its length, so a replacement must never come
+     * out exactly the size the lookaside hands out */
+    Maximum = Length + sizeof(UNICODE_NULL);
+    if (Maximum == OBP_NAME_LOOKASIDE_MAX_SIZE)
+        Maximum += sizeof(UNICODE_NULL);
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, Maximum, OB_NAME_TAG);
+    if (Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    RtlCopyMemory(Buffer, Target->Buffer, Target->Length);
+    if (Rest.Length != 0)
+    {
+        RtlCopyMemory(&Buffer[Target->Length / sizeof(WCHAR)],
+                      Rest.Buffer,
+                      Rest.Length);
+    }
+
+    Buffer[Length / sizeof(WCHAR)] = UNICODE_NULL;
+
+    if (FullPath->Buffer != NULL) ObpFreeObjectNameBuffer(FullPath);
+
+    FullPath->Buffer = Buffer;
+    FullPath->Length = (USHORT)Length;
+    FullPath->MaximumLength = (USHORT)Maximum;
+
+    Remaining->Buffer = NULL;
+    Remaining->Length = 0;
+    Remaining->MaximumLength = 0;
+
+    return STATUS_SUCCESS;
+}
+
+/* The device a link target names, referenced for the caller, or nothing when the target names no device. */
+static
+PDEVICE_OBJECT
+ObpReferenceTargetDevice(
+    _In_ PUNICODE_STRING Target)
+{
+    PDEVICE_OBJECT DeviceObject = NULL;
     NTSTATUS Status;
-    UCHAR DriveType;
     PVOID Object;
 
-    UNICODE_STRING Parent = SymbolicLink->LinkTarget;
+    UNICODE_STRING Parent = *Target;
     UNICODE_STRING Leaf;
     POBJECT_DIRECTORY Directory;
     OBP_LOOKUP_CONTEXT Context;
     USHORT Index;
 
-    if (Parent.Length <= sizeof(WCHAR)) return DOSDEVICE_DRIVE_CALCULATE;
+    if (Parent.Length <= sizeof(WCHAR)) return NULL;
 
     /* Split the target into the directory that holds it and its own name */
     for (Index = Parent.Length / sizeof(WCHAR); Index > 0; Index--)
@@ -95,12 +158,12 @@ ObpResolveDriveType(
         if (Parent.Buffer[Index - 1] == OBJ_NAME_PATH_SEPARATOR) break;
     }
 
-    if (Index <= 1) return DOSDEVICE_DRIVE_CALCULATE;
+    if (Index <= 1) return NULL;
 
     Leaf.Buffer = &Parent.Buffer[Index];
     Leaf.Length = Parent.Length - (Index * sizeof(WCHAR));
     Leaf.MaximumLength = Leaf.Length;
-    if (Leaf.Length == 0) return DOSDEVICE_DRIVE_CALCULATE;
+    if (Leaf.Length == 0) return NULL;
 
     Parent.Length = (Index - 1) * sizeof(WCHAR);
     Parent.MaximumLength = Parent.Length;
@@ -113,9 +176,13 @@ ObpResolveDriveType(
                                      KernelMode,
                                      NULL,
                                      (PVOID *)&Directory);
-    if (!NT_SUCCESS(Status)) return DOSDEVICE_DRIVE_CALCULATE;
+    if (!NT_SUCCESS(Status)) return NULL;
 
-    DriveType = DOSDEVICE_DRIVE_CALCULATE;
+    if (ObpGetObjectTypeFromHeader(OBJECT_TO_OBJECT_HEADER(Directory)) != ObpDirectoryObjectType)
+    {
+        ObDereferenceObject(Directory);
+        return NULL;
+    }
 
     ObpInitializeLookupContext(&Context);
     Object = ObpLookupEntryDirectory(Directory, &Leaf, OBJ_CASE_INSENSITIVE,
@@ -125,12 +192,97 @@ ObpResolveDriveType(
         IoDeviceObjectType)
     {
         DeviceObject = Object;
-        DriveType = ObpDriveTypeOfDevice(DeviceObject);
+        ObReferenceObject(DeviceObject);
     }
 
     ObpReleaseLookupContext(&Context);
     ObDereferenceObject(Directory);
 
+    return DeviceObject;
+}
+
+#define OBP_MAX_DRIVE_LINKS 32
+
+/*
+ * Works out what a drive letter points at: the first device on the way to its
+ * target, whatever follows it there. The device itself is never asked, so the
+ * letter of a server that is away costs nothing. Until the target resolves, the
+ * letter is published as still to be worked out rather than as nothing.
+ */
+static
+UCHAR
+ObpResolveDriveType(
+    _In_ POBJECT_SYMBOLIC_LINK SymbolicLink)
+{
+    UNICODE_STRING Path = { 0 }, Prefix, Rest = { 0 };
+    UCHAR DriveType = DOSDEVICE_DRIVE_CALCULATE;
+    POBJECT_SYMBOLIC_LINK Next;
+    PDEVICE_OBJECT DeviceObject;
+    ULONG Links;
+    USHORT End;
+
+    PAGED_CODE();
+
+    if (SymbolicLink->LinkTarget.Length <= sizeof(WCHAR)) return DriveType;
+    if (!NT_SUCCESS(ObpBuildReparsePath(&SymbolicLink->LinkTarget, &Rest, &Path))) return DriveType;
+
+    for (Links = 0; Links < OBP_MAX_DRIVE_LINKS; Links++)
+    {
+        Next = NULL;
+        for (End = 1; End <= Path.Length / sizeof(WCHAR) && Next == NULL; End++)
+        {
+            if (End < Path.Length / sizeof(WCHAR) && Path.Buffer[End] != OBJ_NAME_PATH_SEPARATOR) continue;
+            if (Path.Buffer[End - 1] == OBJ_NAME_PATH_SEPARATOR) continue;
+
+            Prefix.Buffer = Path.Buffer;
+            Prefix.Length = End * sizeof(WCHAR);
+            Prefix.MaximumLength = Prefix.Length;
+            DeviceObject = ObpReferenceTargetDevice(&Prefix);
+            if (DeviceObject != NULL)
+            {
+                DriveType = ObpDriveTypeOfDevice(DeviceObject);
+                ObDereferenceObject(DeviceObject);
+                goto Done;
+            }
+
+            if (!NT_SUCCESS(ObReferenceObjectByName(&Prefix,
+                                                    OBJ_CASE_INSENSITIVE,
+                                                    NULL,
+                                                    0,
+                                                    ObpSymbolicLinkObjectType,
+                                                    KernelMode,
+                                                    NULL,
+                                                    (PVOID *)&Next)))
+            {
+                Next = NULL;
+                continue;
+            }
+            /* a lookup by name returns what it finds, whatever its type */
+            if (ObpGetObjectTypeFromHeader(OBJECT_TO_OBJECT_HEADER(Next)) != ObpSymbolicLinkObjectType)
+            {
+                ObDereferenceObject(Next);
+                Next = NULL;
+                continue;
+            }
+
+            Rest.Buffer = &Path.Buffer[End];
+            Rest.Length = Path.Length - Prefix.Length;
+            Rest.MaximumLength = Rest.Length;
+        }
+
+        if (Next == NULL) break;
+        /* the letter of a folder on another letter is left for the caller to work out */
+        if (Next->DosDeviceDriveIndex != 0 || Next->LinkTarget.Length == 0 ||
+            !NT_SUCCESS(ObpBuildReparsePath(&Next->LinkTarget, &Rest, &Path)))
+        {
+            ObDereferenceObject(Next);
+            break;
+        }
+        ObDereferenceObject(Next);
+    }
+
+Done:
+    ObpFreeObjectNameBuffer(&Path);
     return DriveType;
 }
 
@@ -211,6 +363,59 @@ ObpCreateSymbolicLinkName(
     ObpDereferenceNameInfo(NameInfo);
 }
 
+/*
+ * Keeps the device behind a drive letter in the device map, so that a path
+ * below the letter goes to the device without being built anew.
+ */
+VOID
+NTAPI
+ObpKeepDriveObject(
+    _In_ POBJECT_SYMBOLIC_LINK SymbolicLink)
+{
+    UNICODE_STRING Target = SymbolicLink->LinkTarget;
+    POBJECT_HEADER_NAME_INFO NameInfo;
+    PDEVICE_OBJECT DeviceObject;
+    PDEVICE_MAP DeviceMap;
+    PVOID Previous;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    if (Target.Length != 0 &&
+        Target.Buffer[Target.Length / sizeof(WCHAR) - 1] == OBJ_NAME_PATH_SEPARATOR)
+    {
+        Target.Length -= sizeof(WCHAR);
+    }
+
+    DeviceObject = ObpReferenceTargetDevice(&Target);
+    if (DeviceObject == NULL) return;
+
+    NameInfo = ObpReferenceNameInfo(OBJECT_TO_OBJECT_HEADER(SymbolicLink));
+    if (NameInfo != NULL)
+    {
+        KeAcquireGuardedMutex(&ObpDeviceMapLock);
+
+        DeviceMap = (NameInfo->Directory != NULL) ? NameInfo->Directory->DeviceMap : NULL;
+        Index = SymbolicLink->DosDeviceDriveIndex;
+        ASSERT(Index <= RTL_NUMBER_OF(DeviceMap->DriveObject));
+
+        /* A link whose name is already gone has no letter left */
+        if (Index != 0 && DeviceMap != NULL)
+        {
+            ASSERT(DeviceMap->DriveMap & (1u << (Index - 1)));
+
+            /* The map takes over the reference on the device */
+            Previous = ObFastReplaceObject(&DeviceMap->DriveObject[Index - 1], DeviceObject);
+            DeviceObject = Previous;
+        }
+
+        KeReleaseGuardedMutex(&ObpDeviceMapLock);
+        ObpDereferenceNameInfo(NameInfo);
+    }
+
+    if (DeviceObject != NULL) ObDereferenceObject(DeviceObject);
+}
+
 VOID
 NTAPI
 ObpDeleteSymbolicLinkName(
@@ -218,21 +423,23 @@ ObpDeleteSymbolicLinkName(
 {
     POBJECT_HEADER Header = OBJECT_TO_OBJECT_HEADER(SymbolicLink);
     POBJECT_HEADER_NAME_INFO NameInfo;
+    PVOID DriveObject = NULL;
     PDEVICE_MAP DeviceMap;
     ULONG Index;
 
     NameInfo = ObpReferenceNameInfo(Header);
     if (NameInfo == NULL) return;
 
-    DeviceMap = (NameInfo->Directory != NULL) ?
-                NameInfo->Directory->DeviceMap : NULL;
-
     /* Read under the lock a late publish takes, so the two cannot miss each other */
     KeAcquireGuardedMutex(&ObpDeviceMapLock);
+
+    DeviceMap = (NameInfo->Directory != NULL) ?
+                NameInfo->Directory->DeviceMap : NULL;
 
     Index = SymbolicLink->DosDeviceDriveIndex;
     if (Index != 0 && DeviceMap != NULL)
     {
+        DriveObject = ObFastReplaceObject(&DeviceMap->DriveObject[Index - 1], NULL);
         DeviceMap->DriveType[Index - 1] = DOSDEVICE_DRIVE_UNKNOWN;
         DeviceMap->DriveMap &= ~(1u << (Index - 1));
         if (DeviceMap != ObSystemDeviceMap)
@@ -246,6 +453,7 @@ ObpDeleteSymbolicLinkName(
 
     KeReleaseGuardedMutex(&ObpDeviceMapLock);
 
+    if (DriveObject != NULL) ObDereferenceObject(DriveObject);
     ObpDereferenceNameInfo(NameInfo);
 }
 
@@ -268,68 +476,6 @@ ObpDeleteSymbolicLink(
         ExFreePoolWithTag(SymbolicLink->LinkTarget.Buffer, TAG_SYMLINK_TARGET);
         RtlInitEmptyUnicodeString(&SymbolicLink->LinkTarget, NULL, 0);
     }
-}
-
-/*
- * Resolving a link means handing the lookup a whole new path: the target with
- * whatever of the original path was left over appended to it.
- */
-static
-NTSTATUS
-ObpBuildReparsePath(
-    _In_ PUNICODE_STRING Target,
-    _In_ PUNICODE_STRING Remaining,
-    _Inout_ PUNICODE_STRING FullPath)
-{
-    UNICODE_STRING Rest = *Remaining;
-    ULONG Length, Maximum;
-    PWCHAR Buffer;
-
-    /* A target that ends on a separator already supplies the one the rest of the path starts with */
-    if (Target->Length != 0 && Rest.Length != 0 &&
-        Target->Buffer[Target->Length / sizeof(WCHAR) - 1] == OBJ_NAME_PATH_SEPARATOR &&
-        Rest.Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
-    {
-        Rest.Buffer++;
-        Rest.Length -= sizeof(WCHAR);
-    }
-
-    /* What is left of the path still carries its own separator */
-    Length = Target->Length + Rest.Length;
-
-    if (Length > MAXUSHORT - sizeof(UNICODE_NULL))
-        return STATUS_NAME_TOO_LONG;
-
-    /* The name buffer is freed by its length, so a replacement must never come
-     * out exactly the size the lookaside hands out */
-    Maximum = Length + sizeof(UNICODE_NULL);
-    if (Maximum == OBP_NAME_LOOKASIDE_MAX_SIZE)
-        Maximum += sizeof(UNICODE_NULL);
-
-    Buffer = ExAllocatePoolWithTag(PagedPool, Maximum, OB_NAME_TAG);
-    if (Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    RtlCopyMemory(Buffer, Target->Buffer, Target->Length);
-    if (Rest.Length != 0)
-    {
-        RtlCopyMemory(&Buffer[Target->Length / sizeof(WCHAR)],
-                      Rest.Buffer,
-                      Rest.Length);
-    }
-
-    Buffer[Length / sizeof(WCHAR)] = UNICODE_NULL;
-
-    ObpFreeObjectNameBuffer(FullPath);
-
-    FullPath->Buffer = Buffer;
-    FullPath->Length = (USHORT)Length;
-    FullPath->MaximumLength = (USHORT)Maximum;
-
-    Remaining->Buffer = NULL;
-    Remaining->Length = 0;
-    Remaining->MaximumLength = 0;
-
-    return STATUS_SUCCESS;
 }
 
 NTSTATUS

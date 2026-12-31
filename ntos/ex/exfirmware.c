@@ -16,6 +16,7 @@
 /* GLOBALS ********************************************************************/
 
 FIRMWARE_TYPE ExpFirmwareType = FirmwareTypeUnknown;
+BOOLEAN ExpSecureBootKnownOff;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -123,8 +124,11 @@ ExpInitializeSecureBoot(VOID)
     ULONG Length = sizeof(SecureBoot);
     NTSTATUS Status;
 
+    ExpSecureBootKnownOff = FALSE;
+
     if (ExpFirmwareType != FirmwareTypeUefi)
     {
+        ExpSecureBootKnownOff = TRUE;
         return;
     }
 
@@ -136,6 +140,15 @@ ExpInitializeSecureBoot(VOID)
     if (NT_SUCCESS(Status) && (Length == sizeof(SecureBoot)) && (SecureBoot == 1))
     {
         MmWriteableSharedUserData->DbgSecureBootEnabled = 1;
+    }
+    else if ((Status == STATUS_VARIABLE_NOT_FOUND) ||
+             (NT_SUCCESS(Status) && (Length == sizeof(SecureBoot)) && (SecureBoot == 0)))
+    {
+        ExpSecureBootKnownOff = TRUE;
+    }
+    else
+    {
+        DPRINT1("The state of Secure Boot is not known (0x%lx, %lu bytes, %u)\n", Status, Length, SecureBoot);
     }
 }
 

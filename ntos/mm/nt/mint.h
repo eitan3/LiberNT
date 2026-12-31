@@ -217,6 +217,7 @@ BOOLEAN MiChargeProcessCommit(_In_ PVOID Owner, _In_ LONG64 Pages);
 VOID MiReturnProcessCommit(_In_ PVOID Owner, _In_ LONG64 Pages);
 BOOLEAN MiDynamicCodeBlocked(_In_ PEPROCESS Process);
 NTSTATUS MiVerifyImageSigning(_In_ PFILE_OBJECT FileObject, _Out_ PBOOLEAN VerifiedOut);
+NTSTATUS MiVerifyTestImageSigning(_In_ PFILE_OBJECT FileObject, _Out_ PBOOLEAN VerifiedOut);
 NTSTATUS MiQueryImageSigning(_In_ PFILE_OBJECT FileObject, _Inout_ PLONG SigningState, _Out_ PLONG StateOut);
 NTSTATUS MiValidateImageSigningPolicy(_In_ PFILE_OBJECT FileObject, _Inout_ PLONG SigningState);
 NTSTATUS MiValidateDriverSigning(_In_ PSECTION Section, _In_ PCUNICODE_STRING FileName);

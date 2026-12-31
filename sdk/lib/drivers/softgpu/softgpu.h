@@ -342,8 +342,6 @@ typedef struct _SOFTGPU_DEVICE
     BOOLEAN             ScanoutVisible;
     BOOLEAN             TimingActive;
     volatile LONG       ScanoutVBlankAvailable;
-    /* Pinned path rotation; written with ScanoutMutex and ScanoutLock held. */
-    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION ScanoutRotation;
 
     /*
      * A hardware platform may point its display engine directly at the
@@ -378,8 +376,6 @@ typedef struct _SOFTGPU_DEVICE
     BOOLEAN             PointerBackingValid;
     LONG                PointerOriginX;
     LONG                PointerOriginY;
-    /* ScanoutRotation as the pointer plane applies it; written under PointerLock. */
-    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION PointerRotation;
 
     /* Optional ReactOS full-WDDM shadow-present interface. */
     KSPIN_LOCK          ShadowPresentInterfaceLock;
@@ -421,6 +417,7 @@ typedef struct _SOFTGPU_DEVICE
     BOOLEAN             VsyncTimerRunning;
     ULONGLONG           VsyncPhaseOrigin;
     BOOLEAN             DisplayPowerOff;
+    BOOLEAN             AdapterPowerOff;
 
     /*
      * dxgkrnl callback vtable.  Copied from the PDXGK_INTERFACE argument
@@ -549,6 +546,10 @@ NTSTATUS
 SoftGpuPlatformSetDisplayPower(
     _Inout_ PSOFTGPU_DEVICE Device,
     _In_ BOOLEAN On);
+
+VOID
+SoftGpuRestoreDisplayMode(
+    _Inout_ PSOFTGPU_DEVICE Device);
 
 NTSTATUS
 SoftGpuScanoutSetBlank(

@@ -471,6 +471,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/ZwMapViewOfSection.c
     ntos_ob/ObCallbacks.c
     ntos_ob/ObTagged.c
+    ntos_ob/ObDriveLink.c
     ntos_ob/ObHandle.c
     ntos_ob/ObOpenByPointer.c
     ntos_ob/ObQuery.c
@@ -876,6 +877,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoRemoveChild_user.c
     ntos_io/IoClassRemove_user.c
     ntos_io/IoRemoveUnload_user.c
+    ntos_io/IoStopPnpDriver_user.c
     ntos_io/IoSwDeviceInUse_user.c
     ntos_io/IoCreateFile_user.c
     ntos_io/IoDeviceObject_user.c
@@ -1020,6 +1022,7 @@ add_dependencies(kmtest_drivers
     ioclassremove_drv
     ioremovechild_drv
     ioremoveunload_drv
+    iostoppnpdriver_drv
     ioswdeviceinuse_drv
     kernel32_drv
     mmmaplockedpagesspecifycache_drv

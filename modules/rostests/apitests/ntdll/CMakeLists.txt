@@ -96,6 +96,7 @@ list(APPEND SOURCE
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrResources.c
+    LongObjectNames.c
     LdrForwarderPath.c
     LdrInitOrder.c
     LdrGetProcedureAddress.c
@@ -412,6 +413,7 @@ list(APPEND SOURCE
     RtlUnicodeStringToCountedOemString.c
     RtlUnicodeToOemN.c
     RtlIsTextUnicode.c
+    RtlNtStatusToDosError.c
     RtlUpcaseUnicodeStringToCountedOemString.c
     RtlValidateUnicodeString.c
     RtlWaitOnAddress.c
@@ -490,6 +492,8 @@ add_executable(ntdll_apitest
     testdata.rc
     ${CMAKE_CURRENT_BINARY_DIR}/ntdll_apitest.def)
 
+set_property(SOURCE testdata.rc APPEND PROPERTY INCLUDE_DIRECTORIES ${LIBERNT_SOURCE_DIR}/submodules/host-tests/ci)
+
 set_target_properties(ntdll_apitest
     PROPERTIES
     ENABLE_EXPORTS TRUE
@@ -497,7 +501,7 @@ set_target_properties(ntdll_apitest
 
 target_link_libraries(ntdll_apitest ntdll_crt_test_lib rtl_test_lib wine uuid ${PSEH_LIB})
 set_module_type(ntdll_apitest win32cui)
-add_importlibs(ntdll_apitest netapi32 msvcrt advapi32 kernel32 ntdll)
+add_importlibs(ntdll_apitest wintrust netapi32 msvcrt advapi32 kernel32 ntdll)
 add_pch(ntdll_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_dependencies(ntdll_apitest load_notifications empty_dll ldrfwd_a ldrfwd_b ldrfwd_c ldrinit_a ldrinit_x ldrinit_b ldrinit_c ldrinit_exe)
 
