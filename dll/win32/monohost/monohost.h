@@ -152,6 +152,10 @@ typedef struct assembly_binding
 typedef struct parsed_config_file
 {
     struct list supported_runtimes;
+#ifdef __LIBERNT__
+    WCHAR *required_runtime;
+    DWORD config_flags;
+#endif
     LPWSTR private_path;
 #ifdef __LIBERNT__
     HRESULT parse_result;
@@ -177,6 +181,7 @@ extern void free_parsed_config_file(parsed_config_file *file);
 #ifdef __LIBERNT__
 extern HRESULT check_host_config_file(LPCWSTR filename);
 
+extern ICLRRuntimeInfo *get_legacy_v2_runtime(void);
 extern HRESULT set_startup_flags(ICLRRuntimeInfo *iface, DWORD flags, BOOL set_config, LPCWSTR host_config_file);
 
 extern void RuntimeHost_NotifyEvent(EClrEvent event, void *data);
