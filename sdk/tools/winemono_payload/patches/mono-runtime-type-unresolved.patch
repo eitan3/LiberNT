@@ -1,0 +1,263 @@
+--- a/mono/metadata/class-internals.h
++++ b/mono/metadata/class-internals.h
+@@ -1319,6 +1319,9 @@
+ mono_field_get_type_checked (MonoClassField *field, MonoError *error);
+ 
+ MonoType*
++mono_field_get_declared_type_checked (MonoClassField *field, MonoError *error);
++
++MonoType*
+ mono_field_get_type_internal (MonoClassField *field);
+ 
+ MonoClassField*
+--- a/mono/metadata/class.c
++++ b/mono/metadata/class.c
+@@ -5377,6 +5377,48 @@
+ 	return type;
+ }
+ 
++/* Whether the type at SIG, behind the modifiers, is a class or an array: something that is stored as a reference. */
++static gboolean
++field_signature_is_class (const char *sig)
++{
++	while (*sig == MONO_TYPE_CMOD_REQD || *sig == MONO_TYPE_CMOD_OPT) {
++		sig ++;
++		mono_metadata_decode_value (sig, &sig);
++	}
++	return *sig == MONO_TYPE_CLASS || *sig == MONO_TYPE_SZARRAY || *sig == MONO_TYPE_ARRAY || (*sig == MONO_TYPE_GENERICINST && sig [1] == MONO_TYPE_CLASS);
++}
++
++/*
++ * mono_field_get_declared_type_checked:
++ *
++ *   Like mono_field_get_type_checked, but fails for a field whose class is not available.
++ * Such a field is laid out as a plain object reference, so that its parent class still loads.
++ */
++MonoType*
++mono_field_get_declared_type_checked (MonoClassField *field, MonoError *error)
++{
++	MonoType *type = mono_field_get_type_checked (field, error);
++	return_val_if_nok (error, NULL);
++
++	MonoClass *klass = field->parent;
++	if (type->type != MONO_TYPE_OBJECT || image_is_dynamic (m_class_get_image (klass)))
++		return type;
++	int const field_idx = field - m_class_get_fields (klass);
++	if (mono_class_is_ginst (klass)) {
++		mono_field_get_declared_type_checked (&m_class_get_fields (mono_class_get_generic_type_definition (klass)) [field_idx], error);
++		return is_ok (error) ? type : NULL;
++	}
++	if (!mono_class_has_static_metadata (klass))
++		return type;
++
++	MonoImage *image = m_class_get_image (klass);
++	const char *sig = mono_metadata_blob_heap (image, mono_metadata_decode_table_row_col (image, MONO_TABLE_FIELD, mono_class_get_first_field_idx (klass) + field_idx, MONO_FIELD_SIGNATURE));
++	mono_metadata_decode_value (sig, &sig);
++	if (!field_signature_is_class (sig + 1))
++		return type;
++	return mono_metadata_parse_type_checked (image, mono_class_is_gtd (klass) ? mono_class_get_generic_container (klass) : NULL, type->attrs, FALSE, sig + 1, &sig, error);
++}
++
+ /**
+  * mono_field_get_type_checked:
+  * \param field the \c MonoClassField to act on
+@@ -6482,8 +6524,16 @@
+ 		/* FIELD signature == 0x06 */
+ 		g_assert (*sig == 0x06);
+ 
++		gboolean const is_class = field_signature_is_class (sig + 1);
++
+ 		ftype = mono_metadata_parse_type_checked (image, container, cols [MONO_FIELD_FLAGS], FALSE, sig + 1, &sig, error);
+-		if (!ftype) {
++		if (!ftype && is_class) {
++			/* The class is not needed for the layout, see mono_field_get_declared_type_checked. */
++			mono_error_cleanup (error);
++			error_init (error);
++			ftype = mono_metadata_type_dup (image, mono_get_object_type ());
++			ftype->attrs = cols [MONO_FIELD_FLAGS];
++		} else if (!ftype) {
+ 			char *full_name = mono_type_get_full_name (klass);
+ 			mono_class_set_type_load_failure (klass, "Could not load type of field '%s:%s' (%d) due to: %s", full_name, field->name, field_idx, mono_error_get_message (error));
+ 			g_free (full_name);
+--- a/mono/metadata/custom-attrs.c
++++ b/mono/metadata/custom-attrs.c
+@@ -893,7 +893,8 @@
+ 
+ 	/*g_print ("got attr %s\n", method->klass->name);*/
+ 
+-	sig = mono_method_signature_internal (method);
++	sig = mono_method_signature_checked (method, error);
++	goto_if_nok (error, fail);
+ 	if (sig->param_count < 32) {
+ 		params = params_buf;
+ 		memset (params, 0, sizeof (void*) * sig->param_count);
+@@ -1084,6 +1085,8 @@
+ 	/* Parse each argument corresponding to the signature's parameters from
+ 	 * the blob and store in typed_args.
+ 	 */
++	mono_method_signature_checked (method, error);
++	return_if_nok (error);
+ 	typed_args = mono_array_new_checked (domain, mono_get_object_class (), mono_method_signature_internal (method)->param_count, error);
+ 	return_if_nok (error);
+ 	MONO_HANDLE_ASSIGN_RAW (typed_args_h, typed_args);
+--- a/mono/metadata/icall-decl.h
++++ b/mono/metadata/icall-decl.h
+@@ -152,6 +152,7 @@
+ ICALL_EXPORT gint64 ves_icall_System_GC_GetAllocatedBytesForCurrentThread (void);
+ ICALL_EXPORT int ves_icall_System_Threading_Thread_SystemMaxStackSize (void);
+ ICALL_EXPORT int ves_icall_get_method_attributes (MonoMethod* method);
++ICALL_EXPORT int ves_icall_get_method_impl_attributes (MonoMethod* method);
+ ICALL_EXPORT void ves_icall_Mono_Runtime_RegisterReportingForNativeLib (const char*, const char*);
+ ICALL_EXPORT void ves_icall_Mono_Runtime_RegisterReportingForAllNativeLibs (void);
+ ICALL_EXPORT void ves_icall_System_Array_GetGenericValue_icall (MonoArray**, guint32, gpointer);
+--- a/mono/metadata/icall-def.h
++++ b/mono/metadata/icall-def.h
+@@ -647,6 +647,8 @@
+ 
+ ICALL_TYPE(MMETHI, "System.Reflection.MonoMethodInfo", MMETHI_4)
+ NOHANDLES(ICALL(MMETHI_4, "get_method_attributes", ves_icall_get_method_attributes))
++HANDLES(MMETHI_6, "get_method_declaring_type", ves_icall_get_method_declaring_type, MonoReflectionType, 1, (MonoMethod_ptr))
++NOHANDLES(ICALL(MMETHI_5, "get_method_impl_attributes", ves_icall_get_method_impl_attributes))
+ HANDLES(MMETHI_1, "get_method_info", ves_icall_get_method_info, void, 2, (MonoMethod_ptr, MonoMethodInfo_ref))
+ HANDLES(MMETHI_2, "get_parameter_info", ves_icall_System_Reflection_MonoMethodInfo_get_parameter_info, MonoArray, 2, (MonoMethod_ptr, MonoReflectionMethod))
+ HANDLES(MMETHI_3, "get_retval_marshal", ves_icall_System_MonoMethodInfo_get_retval_marshal, MonoReflectionMarshalAsAttribute, 1, (MonoMethod_ptr))
+--- a/mono/metadata/icall.c
++++ b/mono/metadata/icall.c
+@@ -1986,7 +1986,7 @@
+ {
+ 	MonoClassField *field = MONO_HANDLE_GETVAL (field_h, field);
+ 
+-	MonoType *type = mono_field_get_type_checked (field, error);
++	MonoType *type = mono_field_get_declared_type_checked (field, error);
+ 	return_val_if_nok (error, NULL_HANDLE_ARRAY);
+ 
+ 	return type_array_from_modifiers (type, optional, error);
+@@ -1998,6 +1998,18 @@
+ 	return method->flags;
+ }
+ 
++MonoReflectionTypeHandle
++ves_icall_get_method_declaring_type (MonoMethod *method, MonoError *error)
++{
++	return mono_type_get_object_handle (mono_domain_get (), m_class_get_byval_arg (method->klass), error);
++}
++
++int
++ves_icall_get_method_impl_attributes (MonoMethod *method)
++{
++	return method->iflags;
++}
++
+ void
+ ves_icall_get_method_info (MonoMethod *method, MonoMethodInfo *info, MonoError *error)
+ {
+@@ -2423,7 +2435,7 @@
+ {
+ 	MonoDomain *domain = MONO_HANDLE_DOMAIN (ref_field);
+ 	MonoClassField *field = MONO_HANDLE_GETVAL (ref_field, field);
+-	MonoType *type = mono_field_get_type_checked (field, error);
++	MonoType *type = mono_field_get_declared_type_checked (field, error);
+ 	return_val_if_nok (error, MONO_HANDLE_CAST (MonoReflectionType, NULL_HANDLE));
+ 	return mono_type_get_object_handle (domain, type, error);
+ }
+@@ -3435,7 +3447,8 @@
+ ves_icall_RuntimeMethodInfo_get_IsGenericMethod (MonoReflectionMethodHandle ref_method, MonoError *erro)
+ {
+ 	MonoMethod *method = MONO_HANDLE_GETVAL (ref_method, method);
+-	return mono_method_signature_internal (method)->generic_param_count != 0;
++	/* the signature can mention types that are not available */
++	return method->is_generic || (method->is_inflated && mono_method_get_context (method)->method_inst != NULL);
+ }
+ 
+ MonoBoolean
+@@ -3495,11 +3508,11 @@
+ 		}
+ 	}
+ 
+-	int count = mono_method_signature_internal (method)->generic_param_count;
++	MonoGenericContainer *container = mono_method_get_generic_container (method);
++	int count = container ? container->type_argc : 0;
+ 	MonoArrayHandle res = mono_array_new_handle (domain, mono_defaults.systemtype_class, count, error);
+ 	return_val_if_nok (error, NULL_HANDLE_ARRAY);
+ 
+-	MonoGenericContainer *container = mono_method_get_generic_container (method);
+ 	for (int i = 0; i < count; i++) {
+ 		if (!set_array_generic_argument_handle_gparam (domain, container, i, res, error))
+ 			break;
+@@ -3522,7 +3535,8 @@
+ 	 * greater flexibility.
+ 	 */
+ 	MonoMethod *m = method->method;
+-	MonoMethodSignature* const sig = mono_method_signature_internal (m);
++	MonoMethodSignature* const sig = mono_method_signature_checked (m, error);
++	return_val_if_nok (error, NULL_HANDLE);
+ 	MonoImage *image = NULL;
+ 	int pcount = 0;
+ 	void *obj = this_arg;
+@@ -3792,7 +3806,8 @@
+ 
+ 	MonoDomain *domain = mono_object_domain (method); 
+ 	MonoMethod *m = method->method;
+-	MonoMethodSignature *sig = mono_method_signature_internal (m);
++	MonoMethodSignature *sig = mono_method_signature_checked (m, error);
++	return_val_if_nok (error, null_handle);
+ 	MonoArray *out_args;
+ 	MonoObject *result;
+ 	int i, j, outarg_count = 0;
+@@ -6717,7 +6732,8 @@
+ 	MonoType *type = MONO_HANDLE_GETVAL (ref_type, type);
+ 	MonoClass *delegate_class = mono_class_from_mono_type_internal (type);
+ 	MonoMethod *method = MONO_HANDLE_GETVAL (info, method);
+-	MonoMethodSignature *sig = mono_method_signature_internal (method);
++	MonoMethodSignature *sig = mono_method_signature_checked (method, error);
++	return_val_if_nok (error, NULL_HANDLE);
+ 
+ 	mono_class_init_checked (delegate_class, error);
+ 	return_val_if_nok (error, NULL_HANDLE);
+@@ -8244,7 +8260,8 @@
+ 	}
+ 
+ 	image = m_class_get_image (method->klass);
+-	sig = mono_method_signature_internal (method);
++	sig = mono_method_signature_checked (method, error);
++	return_val_if_nok (error, NULL_HANDLE_ARRAY);
+ 	if (pos == -1)
+ 		type = sig->ret;
+ 	else
+--- a/mono/metadata/reflection.c
++++ b/mono/metadata/reflection.c
+@@ -698,8 +698,13 @@
+ 	goto_if_nok (error, fail);
+ 	MONO_HANDLE_SET (res, name, name);
+ 
+-	if (field->type) {
+-		MonoReflectionTypeHandle rt = mono_type_get_object_handle (domain, field->type, error);
++	MonoType *type;
++	type = field->type ? mono_field_get_declared_type_checked (field, error) : NULL;
++	/* FieldInfo.FieldType tries again and throws */
++	mono_error_cleanup (error);
++	error_init (error);
++	if (type) {
++		MonoReflectionTypeHandle rt = mono_type_get_object_handle (domain, type, error);
+ 		goto_if_nok (error, fail);
+ 
+ 		MONO_HANDLE_SET (res, type, rt);
+@@ -2625,7 +2630,8 @@
+ 	if (method->is_inflated)
+ 		method = ((MonoMethodInflated *) method)->declaring;
+ 
+-	int count = mono_method_signature_internal (method)->generic_param_count;
++	MonoGenericContainer *container = mono_method_get_generic_container (method);
++	int count = container ? container->type_argc : 0;
+ 	if (count != mono_array_handle_length (types)) {
+ 		mono_error_set_argument (error, "typeArguments", "Incorrect number of generic arguments");
+ 		return NULL;
+@@ -2638,7 +2644,7 @@
+ 	tmp_context.method_inst = ginst;
+ 
+ 	inflated = mono_class_inflate_generic_method_checked (method, &tmp_context, error);
+-	mono_error_assert_ok (error);
++	return_val_if_nok (error, NULL);
+ 
+ 	if (!mono_verifier_is_method_valid_generic_instantiation (inflated)) {
+ 		mono_error_set_argument (error, "typeArguments", "Invalid generic arguments");

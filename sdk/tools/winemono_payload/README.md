@@ -43,6 +43,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-type-is-equivalent.patch`, `mono-type-is-equivalent.patch` | `Type.IsEquivalentTo` was always false for two copies of an interop type. It is now true for them and for arrays of them, and false for generic types over them. | `tests/typeequivalence-*.cs`, three more checks with the results of Windows 11: 2 failures before, 0 after, x64 and x86. |
 | `mono-runtime-written-fields.patch`, `mono-variant-clear-byref.patch` | Structure fields, and values that replace older ones. A null array or class field left old bytes in native memory. An array longer than its field was written past the field. Interface fields had no reference of their own. A value that .NET code replaced was freed too early or not at all. `ref` arrays without a size ended the program. | `tests/structureowner.cs`, 108 checks with the results of Windows 11: 38 failures and then a crash before, 0 failures after, x64 and x86. |
 | `mono-runtime-written-objects.patch` | Every visible object was offered to native code as `IDispatch`. Objects whose default interface derives from `IUnknown` only, and generic ones, are not. | `tests/variantobject.cs`, 23 checks with the results of Windows 11: 4 failures before, 0 failures after, x64 and x86. |
+| `mono-runtime-type-unresolved.patch`, `mono-method-flags.patch` | Classes that mention a class of a missing library. Questions about their methods crashed the program or threw, also for harmless ones like `IsDefined`. A class with a field of a missing class could not be loaded at all. Visual Studio hit this about 90 times while it read its parts. | `tests/unresolvedtypes*`, compared with the results of Windows 11: it crashes before, 0 failures after, x64 and x86. The test names the known differences. |
 
 `build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come after it, in this order. `mono-runtime-written-by-callbacks.patch` and `mono-runtime-written-currency.patch` change code of several `wrapper` patches and come after all of them. The patches that start with `mono-runtime-written-` after them build on both.
 
@@ -62,6 +63,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 - Opening a folder was not tested.
 - **`ref` classes set to null by native code.** .NET code gets null. Windows 11 fails there itself, so there is nothing to compare with.
 - **A name next to a price that does not fit.** When .NET code returns a structure with a number that is too large for Currency, Windows 11 returns null for a text field before it. Mono returns the new text. Both return the same error.
+- **Fields of a missing class** are treated as `object`. `Marshal` does not refuse such a class as Windows 11 does. This was not tested.
 - **Arrays of Currency** are not converted and were not tested.
 - Mono's own test suite was not run.
 
@@ -105,6 +107,12 @@ csc -platform:x64 references.cs
 csc -platform:x64 nativeexception.cs
 csc -platform:x64 structureowner.cs
 csc -platform:x64 variantobject.cs
+csc -target:library -out:missing.dll unresolvedtypes-missing.cs
+csc -target:library -r:missing.dll -out:present.dll unresolvedtypes-present.cs
+csc -target:library -r:missing.dll -r:present.dll -out:user.dll unresolvedtypes-user.cs
+csc -platform:x64 -r:System.Core.dll unresolvedtypes.cs
 ```
+
+`unresolvedtypes.exe` runs without `missing.dll` in its folder and reads `unresolvedtypes-windows11.txt`. `typeequivalence-unload.exe typeequivalence.exe` runs that test in six application domains.
 
 Use `-platform:x86` for the 32-bit runs. Each program prints its number of failures and returns it.

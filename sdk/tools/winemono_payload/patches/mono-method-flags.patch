@@ -1,0 +1,87 @@
+--- a/mcs/class/corlib/System.Reflection/RuntimeMethodInfo.cs
++++ b/mcs/class/corlib/System.Reflection/RuntimeMethodInfo.cs
+@@ -61,6 +61,12 @@
+ 		
+ 		[MethodImplAttribute(MethodImplOptions.InternalCall)]
+ 		static extern int get_method_attributes (IntPtr handle);
++
++		[MethodImplAttribute(MethodImplOptions.InternalCall)]
++		static extern int get_method_impl_attributes (IntPtr handle);
++
++		[MethodImplAttribute(MethodImplOptions.InternalCall)]
++		static extern Type get_method_declaring_type (IntPtr handle);
+ 		
+ 		internal static MonoMethodInfo GetMethodInfo (IntPtr handle)
+ 		{
+@@ -71,7 +77,7 @@
+ 
+ 		internal static Type GetDeclaringType (IntPtr handle)
+ 		{
+-			return GetMethodInfo (handle).parent;
++			return get_method_declaring_type (handle);
+ 		}
+ 
+ 		internal static Type GetReturnType (IntPtr handle)
+@@ -91,7 +97,7 @@
+ 
+ 		internal static MethodImplAttributes GetMethodImplementationFlags (IntPtr handle)
+ 		{
+-			return GetMethodInfo (handle).iattrs;
++			return (MethodImplAttributes)get_method_impl_attributes (handle);
+ 		}
+ 
+ 		[MethodImplAttribute(MethodImplOptions.InternalCall)]
+@@ -452,10 +458,11 @@
+ 
+ 			/* MS.NET doesn't report MethodImplAttribute */
+ 
+-			MonoMethodInfo info = MonoMethodInfo.GetMethodInfo (mhandle);
+-			if ((info.iattrs & MethodImplAttributes.PreserveSig) != 0)
++			MethodImplAttributes iattrs = MonoMethodInfo.GetMethodImplementationFlags (mhandle);
++			MethodAttributes attributes = MonoMethodInfo.GetAttributes (mhandle);
++			if ((iattrs & MethodImplAttributes.PreserveSig) != 0)
+ 				count ++;
+-			if ((info.attrs & MethodAttributes.PinvokeImpl) != 0)
++			if ((attributes & MethodAttributes.PinvokeImpl) != 0)
+ 				count ++;
+ 			
+ 			if (count == 0)
+@@ -463,9 +470,9 @@
+ 			object[] attrs = new object [count];
+ 			count = 0;
+ 
+-			if ((info.iattrs & MethodImplAttributes.PreserveSig) != 0)
++			if ((iattrs & MethodImplAttributes.PreserveSig) != 0)
+ 				attrs [count ++] = new PreserveSigAttribute ();
+-			if ((info.attrs & MethodAttributes.PinvokeImpl) != 0) {
++			if ((attributes & MethodAttributes.PinvokeImpl) != 0) {
+ 				attrs [count ++] = DllImportAttribute.GetCustomAttribute (this);
+ 			}
+ 
+@@ -478,10 +485,11 @@
+ 
+ 			/* MS.NET doesn't report MethodImplAttribute */
+ 
+-			MonoMethodInfo info = MonoMethodInfo.GetMethodInfo (mhandle);
+-			if ((info.iattrs & MethodImplAttributes.PreserveSig) != 0)
++			MethodImplAttributes iattrs = MonoMethodInfo.GetMethodImplementationFlags (mhandle);
++			MethodAttributes attributes = MonoMethodInfo.GetAttributes (mhandle);
++			if ((iattrs & MethodImplAttributes.PreserveSig) != 0)
+ 				count++;
+-			if ((info.attrs & MethodAttributes.PinvokeImpl) != 0)
++			if ((attributes & MethodAttributes.PinvokeImpl) != 0)
+ 				count++;
+ 
+ 			if (count == 0)
+@@ -489,9 +497,9 @@
+ 			CustomAttributeData[] attrsData = new CustomAttributeData [count];
+ 			count = 0;
+ 
+-			if ((info.iattrs & MethodImplAttributes.PreserveSig) != 0)
++			if ((iattrs & MethodImplAttributes.PreserveSig) != 0)
+ 				attrsData [count++] = new CustomAttributeData ((typeof (PreserveSigAttribute)).GetConstructor (Type.EmptyTypes));
+-			if ((info.attrs & MethodAttributes.PinvokeImpl) != 0)
++			if ((attributes & MethodAttributes.PinvokeImpl) != 0)
+ 				attrsData [count++] = GetDllImportAttributeData ();
+ 
+ 			return attrsData;
