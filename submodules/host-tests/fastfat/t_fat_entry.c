@@ -33,6 +33,11 @@ BOOLEAN FatAddMcbEntry(PVCB Volume, PLARGE_MCB Map, VBO Vbo, LBO Lbo, ULONG Size
     return TRUE;
 }
 
+VOID NTAPI CcSetDirtyPinnedData(PVOID Bcb, PLARGE_INTEGER Lsn)
+{
+    HOST_CHECK(Pins == 1 && Bcb == &Entry && Lsn == NULL);
+}
+
 VOID NTAPI CcUnpinData(PVOID Bcb)
 {
     HOST_CHECK(Pins > 0);
