@@ -92,16 +92,16 @@ KiContinuePreviousModeUser(
  */
 static
 NTSTATUS
-KiContinueService(
+KiContinueThread(
     _In_ PCONTEXT Context,
     _In_ BOOLEAN TestAlert,
-    _In_ BOOLEAN DeliverApc)
+    _In_ BOOLEAN DeliverApc,
+    _In_opt_ PKEXCEPTION_FRAME ExceptionFrame)
 {
     PKTHREAD Thread = KeGetCurrentThread();
     KPROCESSOR_MODE PreviousMode = Thread->PreviousMode;
     PKTRAP_FRAME TrapFrame = Thread->TrapFrame;
     KI_SERVICE_EXCEPTION_STATE ServiceState;
-    PKEXCEPTION_FRAME ExceptionFrame;
     NTSTATUS Status;
 
     if (TrapFrame == NULL)
@@ -111,7 +111,7 @@ KiContinueService(
                                              TrapFrame,
                                              Context,
                                              PreviousMode,
-                                             NULL,
+                                             ExceptionFrame,
                                              &ServiceState);
 
     if (PreviousMode != KernelMode)
@@ -142,11 +142,12 @@ KiContinueService(
  */
 NTSTATUS
 NTAPI
-NtContinue(
+KiContinueService(
     _In_ PCONTEXT Context,
-    _In_ BOOLEAN TestAlert)
+    _In_ BOOLEAN TestAlert,
+    _In_opt_ PKEXCEPTION_FRAME ExceptionFrame)
 {
-    return KiContinueService(Context, TestAlert, FALSE);
+    return KiContinueThread(Context, TestAlert, FALSE, ExceptionFrame);
 }
 
 /*
@@ -156,9 +157,10 @@ NtContinue(
  */
 NTSTATUS
 NTAPI
-NtContinueEx(
+KiContinueExService(
     _In_ PCONTEXT Context,
-    _In_opt_ PKCONTINUE_ARGUMENT ContinueArgument)
+    _In_opt_ PKCONTINUE_ARGUMENT ContinueArgument,
+    _In_opt_ PKEXCEPTION_FRAME ExceptionFrame)
 {
     KCONTINUE_ARGUMENT LocalArgument;
     KPROCESSOR_MODE PreviousMode = KeGetCurrentThread()->PreviousMode;
@@ -205,7 +207,7 @@ NtContinueEx(
                       KCONTINUE_FLAG_DELIVER_APC) != 0;
     }
 
-    return KiContinueService(Context, TestAlert, DeliverApc);
+    return KiContinueThread(Context, TestAlert, DeliverApc, ExceptionFrame);
 }
 
 /*
@@ -309,15 +311,15 @@ KiRaiseException(
  */
 NTSTATUS
 NTAPI
-NtRaiseException(
+KiRaiseExceptionService(
     _In_ PEXCEPTION_RECORD ExceptionRecord,
     _In_ PCONTEXT Context,
-    _In_ BOOLEAN SearchFrames)
+    _In_ BOOLEAN SearchFrames,
+    _In_opt_ PKEXCEPTION_FRAME ExceptionFrame)
 {
     PKTHREAD Thread = KeGetCurrentThread();
     PKTRAP_FRAME TrapFrame = Thread->TrapFrame;
     KI_SERVICE_EXCEPTION_STATE ServiceState;
-    PKEXCEPTION_FRAME ExceptionFrame;
     NTSTATUS Status;
 
     if (TrapFrame == NULL)
@@ -327,7 +329,7 @@ NtRaiseException(
                                              TrapFrame,
                                              Context,
                                              Thread->PreviousMode,
-                                             NULL,
+                                             ExceptionFrame,
                                              &ServiceState);
 
     Status = KiRaiseException(ExceptionRecord,

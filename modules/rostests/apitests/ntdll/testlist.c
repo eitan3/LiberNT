@@ -117,6 +117,7 @@ extern void func_NtCopyFileChunk(void);
 extern void func_ExceptionXState(void);
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
+extern void func_PartialContext(void);
 extern void func_RtlAceHelpers(void);
 extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
@@ -592,6 +593,7 @@ const struct test winetest_testlist[] =
     { "ExceptionXState",                func_ExceptionXState },
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
+    { "PartialContext",                 func_PartialContext },
     { "RtlAceHelpers", func_RtlAceHelpers },
     { "RtlRestoreContextConsolidate",   func_RtlRestoreContextConsolidate },
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },

@@ -189,7 +189,7 @@ typedef struct _KI_INTERRUPT_DISPATCH_ENTRY
 
 typedef struct _KI_SERVICE_EXCEPTION_STATE
 {
-    KEXCEPTION_FRAME ExceptionFrame;
+    UCHAR Reserved;
 } KI_SERVICE_EXCEPTION_STATE, *PKI_SERVICE_EXCEPTION_STATE;
 
 #define KeGetTrapFrame(Thread) \
@@ -315,13 +315,10 @@ KiEnterServiceException(
     UNREFERENCED_PARAMETER(TrapFrame);
     UNREFERENCED_PARAMETER(Context);
     UNREFERENCED_PARAMETER(PreviousMode);
+    UNREFERENCED_PARAMETER(State);
 
-    if (ExceptionFrame != NULL)
-        return ExceptionFrame;
-
-    /* FIXME: nonvolatiles a partial context leaves out are zeroed, not kept */
-    RtlZeroMemory(&State->ExceptionFrame, sizeof(State->ExceptionFrame));
-    return &State->ExceptionFrame;
+    ASSERT(ExceptionFrame != NULL);
+    return ExceptionFrame;
 }
 
 FORCEINLINE

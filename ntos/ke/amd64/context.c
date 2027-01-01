@@ -325,6 +325,9 @@ RtlSetUnwindContext(
     _In_ PCONTEXT Context,
     _In_ DWORD64 TargetFrame);
 
+/* A frame that KiExceptionExit leaves behind is replaced by the trap frame itself: what it calls must lie below the target */
+C_ASSERT(sizeof(KEXCEPTION_FRAME) > MAX_SYSCALL_PARAM_SIZE);
+
 /* Only the system call entry has its frame below the trap frame; a lower target ends the unwinding inside a handler for any other entry */
 static
 ULONG64
