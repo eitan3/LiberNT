@@ -345,10 +345,24 @@ static void TestLocation()
     wcscpy(HostDrivers, L"System disk");
 }
 
+/* Nobody can delete a file that is open for a link, so it is closed before the link works on its contents */
+static void TestShortRead()
+{
+    HOST_LINK Link, Reader;
+    WCHAR Text[MAX_PATH] = L"";
+
+    HOST_CHECK(Link.Link->SetPath(L"C:\\data\\a.txt") == S_OK);
+    HOST_CHECK(Link.File->Save(L"C:\\links\\short.lnk", FALSE) == S_OK);
+    HostOpenAtWork = 0;
+    HOST_CHECK(Reader.File->Load(L"C:\\links\\short.lnk", STGM_READ) == S_OK);
+    HOST_CHECK_MSG(!HostOpenAtWork && !HostOpenFiles, "%u files open at work, %u after it", HostOpenAtWork, HostOpenFiles);
+    HOST_CHECK(Reader.Link->GetPath(Text, _countof(Text), NULL, 0) == S_OK && !wcscmp(Text, L"C:\\data\\a.txt"));
+}
+
 int main()
 {
     static void (*const Tests[])() = { TestRelativePath, TestSizes, TestLongArguments, TestLinkToLink, TestFailedSave,
-                                       TestLocation };
+                                       TestLocation, TestShortRead };
 
     for (UINT i = 0; i < _countof(Long) - 1; i++)
         Long[i] = L'a' + i % 26;

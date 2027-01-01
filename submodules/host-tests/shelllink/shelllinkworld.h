@@ -26,6 +26,8 @@ static UINT HostFileCount;
 static DWORD HostMissingError = ERROR_FILE_NOT_FOUND;
 static thread_local DWORD HostLastError, HostThreadMode;
 static UINT HostProcessModeChanges;
+/* Files that are open for reading, and how many of them were when a link asked for the path of its target */
+static UINT HostOpenFiles, HostOpenAtWork;
 static void (*HostProbeHook)(PCWSTR Path);
 
 /* A folder is also found with a backslash behind it */
@@ -95,13 +97,14 @@ public:
     BYTE *Data = NULL;
     ULONG Size = 0, Position = 0;
     ULONG ReadBudget = ~0U, WriteBudget = ~0U;
-    BOOL NoStat = FALSE;
+    BOOL NoStat = FALSE, Opened = FALSE;
     HOST_FILE *File = NULL;
 
     HostStream() { HostStreams++; }
     ~HostStream()
     {
         HostStreams--;
+        HostOpenFiles -= Opened;
         Commit(0);
         free(Data);
     }
@@ -904,6 +907,8 @@ HRESULT WINAPI SHCreateStreamOnFileW(LPCWSTR Path, DWORD Mode, IStream **Stream)
     if (!File)
         File = HostAdd(Path);
     New = new HostStream;
+    New->Opened = !(Mode & STGM_CREATE);
+    HostOpenFiles += New->Opened;
     if (Mode & STGM_CREATE)
     {
         New->File = File;
@@ -990,6 +995,7 @@ HRESULT WINAPI ILLoadFromStream(IStream *Stream, LPITEMIDLIST *List)
 }
 BOOL WINAPI SHGetPathFromIDListW(LPCITEMIDLIST List, LPWSTR Path)
 {
+    HostOpenAtWork = max(HostOpenAtWork, HostOpenFiles);
     HostPath(List, Path, MAX_PATH);
     return *Path != 0;
 }
