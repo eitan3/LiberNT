@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_approuting(void);
 extern void func_capturestream(void);
 extern void func_clientrules(void);
 extern void func_defaultswitch(void);
@@ -43,6 +44,7 @@ extern void func_spatialrules(void);
 
 const struct test winetest_testlist[] =
 {
+    { "approuting", func_approuting },
     { "capturestream", func_capturestream },
     { "clientrules", func_clientrules },
     { "defaultswitch", func_defaultswitch },

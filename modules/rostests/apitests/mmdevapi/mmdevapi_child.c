@@ -410,6 +410,214 @@ static int ModePersist(DWORD Flags, UINT Percent)
     return (int)(Level * 100.0f + 0.5f);
 }
 
+/* The default render endpoint is the wanted one: 0 when it is, 1 when it is another one */
+static int ModeDefaultId(const WCHAR *wanted)
+{
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IMMDevice *Endpoint = NULL;
+    LPWSTR Id = NULL;
+    int Result = 1000;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER,
+                          &IID_IMMDeviceEnumerator, (void **)&Enumerator);
+    if (SUCCEEDED(hr))
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, eRender, eConsole, &Endpoint);
+    if (SUCCEEDED(hr))
+        hr = IMMDevice_GetId(Endpoint, &Id);
+    if (SUCCEEDED(hr))
+        Result = !lstrcmpW(Id, wanted) ? 0 : 1;
+    CoTaskMemFree(Id);
+    if (Endpoint) IMMDevice_Release(Endpoint);
+    if (Enumerator) IMMDeviceEnumerator_Release(Enumerator);
+    return Result;
+}
+
+/* The endpoint of the session of this process on a flow, when it has one on an active endpoint */
+static BOOL OwnSessionEndpoint(EDataFlow flow, WCHAR *found)
+{
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IMMDeviceCollection *Collection = NULL;
+    IMMDevice *Endpoint;
+    IAudioSessionManager2 *Manager;
+    IAudioSessionEnumerator *Sessions;
+    LPWSTR Id;
+    UINT Count = 0, i;
+    INT Total, s;
+
+    found[0] = 0;
+    if (FAILED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IMMDeviceEnumerator, (void **)&Enumerator)))
+        return FALSE;
+    if (SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(Enumerator, flow, DEVICE_STATE_ACTIVE, &Collection)))
+    {
+        IMMDeviceCollection_GetCount(Collection, &Count);
+        for (i = 0; i < Count && !found[0]; i++)
+        {
+            if (FAILED(IMMDeviceCollection_Item(Collection, i, &Endpoint)))
+                continue;
+            Id = NULL;
+            IMMDevice_GetId(Endpoint, &Id);
+            if (Id && SUCCEEDED(IMMDevice_Activate(Endpoint, &IID_IAudioSessionManager2, CLSCTX_INPROC_SERVER,
+                                                   NULL, (void **)&Manager)))
+            {
+                if (SUCCEEDED(IAudioSessionManager2_GetSessionEnumerator(Manager, &Sessions)))
+                {
+                    IAudioSessionEnumerator_GetCount(Sessions, &Total);
+                    for (s = 0; s < Total && !found[0]; s++)
+                    {
+                        IAudioSessionControl *Control;
+                        IAudioSessionControl2 *Control2;
+                        DWORD ProcessId = 0;
+
+                        if (FAILED(IAudioSessionEnumerator_GetSession(Sessions, s, &Control)))
+                            continue;
+                        if (SUCCEEDED(IAudioSessionControl_QueryInterface(Control, &IID_IAudioSessionControl2,
+                                                                           (void **)&Control2)))
+                        {
+                            IAudioSessionControl2_GetProcessId(Control2, &ProcessId);
+                            if (ProcessId == GetCurrentProcessId())
+                                lstrcpynW(found, Id, MAX_PATH);
+                            IAudioSessionControl2_Release(Control2);
+                        }
+                        IAudioSessionControl_Release(Control);
+                    }
+                    IAudioSessionEnumerator_Release(Sessions);
+                }
+                IAudioSessionManager2_Release(Manager);
+            }
+            CoTaskMemFree(Id);
+            IMMDevice_Release(Endpoint);
+        }
+        IMMDeviceCollection_Release(Collection);
+    }
+    IMMDeviceEnumerator_Release(Enumerator);
+    return found[0] != 0;
+}
+
+/* A stream of this process opened on the endpoint asked for by its id stays on it: 0 when its session is there, 1 otherwise */
+static int ModeExplicitId(const WCHAR *wanted)
+{
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IMMDevice *Endpoint = NULL;
+    IAudioClient *Client = NULL;
+    WAVEFORMATEX *Format = NULL;
+    WCHAR found[MAX_PATH];
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER,
+                          &IID_IMMDeviceEnumerator, (void **)&Enumerator);
+    if (SUCCEEDED(hr))
+        hr = IMMDeviceEnumerator_GetDevice(Enumerator, wanted, &Endpoint);
+    if (SUCCEEDED(hr))
+        hr = IMMDevice_Activate(Endpoint, &IID_IAudioClient, CLSCTX_INPROC_SERVER, NULL, (void **)&Client);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_GetMixFormat(Client, &Format);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_Initialize(Client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_NOPERSIST, 0, 0, Format, NULL);
+    if (FAILED(hr) || !OwnSessionEndpoint(eRender, found))
+    {
+        CoTaskMemFree(Format);
+        if (Client) IAudioClient_Release(Client);
+        if (Endpoint) IMMDevice_Release(Endpoint);
+        if (Enumerator) IMMDeviceEnumerator_Release(Enumerator);
+        return 1000;
+    }
+    CoTaskMemFree(Format);
+    IAudioClient_Release(Client);
+    IMMDevice_Release(Endpoint);
+    IMMDeviceEnumerator_Release(Enumerator);
+    return !lstrcmpW(found, wanted) ? 0 : 1;
+}
+
+struct default_watch
+{
+    IMMNotificationClient IMMNotificationClient_iface;
+    HANDLE changed;
+    WCHAR initial[MAX_PATH];
+};
+
+static struct default_watch *watch_from(IMMNotificationClient *iface)
+{
+    return CONTAINING_RECORD(iface, struct default_watch, IMMNotificationClient_iface);
+}
+
+static HRESULT WINAPI watch_QueryInterface(IMMNotificationClient *iface, REFIID riid, void **object)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IMMNotificationClient))
+    {
+        *object = iface;
+        return S_OK;
+    }
+    *object = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI watch_AddRef(IMMNotificationClient *iface) { return 2; }
+static ULONG WINAPI watch_Release(IMMNotificationClient *iface) { return 1; }
+static HRESULT WINAPI watch_OnDeviceStateChanged(IMMNotificationClient *iface, LPCWSTR id, DWORD state) { return S_OK; }
+static HRESULT WINAPI watch_OnDeviceAdded(IMMNotificationClient *iface, LPCWSTR id) { return S_OK; }
+static HRESULT WINAPI watch_OnDeviceRemoved(IMMNotificationClient *iface, LPCWSTR id) { return S_OK; }
+
+static HRESULT WINAPI watch_OnDefaultDeviceChanged(IMMNotificationClient *iface, EDataFlow flow, ERole role, LPCWSTR id)
+{
+    struct default_watch *watch = watch_from(iface);
+
+    if (flow == eRender && role == eConsole && id && watch->initial[0] && lstrcmpW(id, watch->initial))
+        SetEvent(watch->changed);
+    return S_OK;
+}
+
+static HRESULT WINAPI watch_OnPropertyValueChanged(IMMNotificationClient *iface, LPCWSTR id, const PROPERTYKEY key)
+{
+    return S_OK;
+}
+
+static const IMMNotificationClientVtbl watch_vtbl =
+{
+    watch_QueryInterface, watch_AddRef, watch_Release, watch_OnDeviceStateChanged, watch_OnDeviceAdded,
+    watch_OnDeviceRemoved, watch_OnDefaultDeviceChanged, watch_OnPropertyValueChanged
+};
+
+/* Tells of a change of the default render endpoint of this process: 0 when one came, 1 when none came in time */
+static int ModeDefaultWatch(void)
+{
+    struct default_watch watch = { 0 };
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IMMDevice *Endpoint = NULL;
+    LPWSTR Id = NULL;
+    DWORD wait;
+    int Result = 1001;
+    HRESULT hr;
+
+    watch.IMMNotificationClient_iface.lpVtbl = &watch_vtbl;
+    watch.changed = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!watch.changed)
+        return Result;
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER,
+                          &IID_IMMDeviceEnumerator, (void **)&Enumerator);
+    if (SUCCEEDED(hr))
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, eRender, eConsole, &Endpoint);
+    if (SUCCEEDED(hr))
+        hr = IMMDevice_GetId(Endpoint, &Id);
+    if (SUCCEEDED(hr))
+        lstrcpynW(watch.initial, Id, MAX_PATH);
+    CoTaskMemFree(Id);
+    if (Endpoint) IMMDevice_Release(Endpoint);
+    if (SUCCEEDED(hr))
+        hr = IMMDeviceEnumerator_RegisterEndpointNotificationCallback(Enumerator, &watch.IMMNotificationClient_iface);
+    if (SUCCEEDED(hr))
+    {
+        SetEvent(ReadyEvent);
+        wait = WaitForSingleObject(watch.changed, CHILD_TIMEOUT_MILLISECONDS);
+        IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(Enumerator, &watch.IMMNotificationClient_iface);
+        Result = wait == WAIT_OBJECT_0 ? 0 : 1;
+    }
+    CloseHandle(watch.changed);
+    if (Enumerator) IMMDeviceEnumerator_Release(Enumerator);
+    return Result;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -455,6 +663,35 @@ main(int argc, char **argv)
         if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED)))
             return SANDBOX_AUDIO_COM;
         Result = ModePersist(strtoul(argv[2], NULL, 16), strtoul(argv[3], NULL, 10));
+        CoUninitialize();
+        return Result;
+    }
+
+    if (argc == 3 && (!strcmp(argv[1], "default-id") || !strcmp(argv[1], "explicit-id")))
+    {
+        if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED)))
+            return 1001;
+        if (!MultiByteToWideChar(CP_ACP, 0, argv[2], -1, EndpointId, ARRAYSIZE(EndpointId)))
+            Result = 1002;
+        else
+            Result = !strcmp(argv[1], "default-id") ? ModeDefaultId(EndpointId) : ModeExplicitId(EndpointId);
+        CoUninitialize();
+        return Result;
+    }
+
+    if (argc == 3 && !strcmp(argv[1], "default-watch"))
+    {
+        ParentProcessId = (DWORD)strtoul(argv[2], NULL, 10);
+        if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED)))
+            return SANDBOX_AUDIO_COM;
+        if (!OpenSyncEvents(ParentProcessId))
+        {
+            CoUninitialize();
+            return SANDBOX_AUDIO_EVENTS;
+        }
+        Result = ModeDefaultWatch();
+        CloseHandle(ReadyEvent);
+        CloseHandle(StopEvent);
         CoUninitialize();
         return Result;
     }

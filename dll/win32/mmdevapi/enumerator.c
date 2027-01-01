@@ -23,6 +23,7 @@
 #include <endpointvolume.h>
 #include <devicetopology.h>
 #include <spatialaudioclient.h>
+#include <libernt/audiodevrouting.h>
 
 #include "endpoint.h"
 #include "activate.h"
@@ -265,13 +266,17 @@ static DWORD WINAPI report_changes(void *context)
     struct defaults old_defaults, new_defaults;
     UINT old_count = 0, new_count, count = 1;
     struct device_watch *watch, *next;
-    HANDLE events[3] = { devices_changed };
-    HKEY keys[3] = { NULL };
+    HANDLE events[4] = { devices_changed };
+    HKEY keys[4] = { NULL };
     DWORD signaled;
 
     device_watch_open(devices_changed, &watch);
     endpoints_refresh();
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, PREFERRED_KEY, 0, NULL, 0, KEY_NOTIFY, NULL, &keys[count], NULL) &&
+        (events[count] = CreateEventW(NULL, FALSE, FALSE, NULL)) && watch_key(keys[count], events[count]))
+        count++;
+    /* The endpoint a program is assigned to changes the default of that program */
+    if (!RegCreateKeyExW(HKEY_CURRENT_USER, MMDEV_APP_ROUTING_KEY, 0, NULL, 0, KEY_NOTIFY, NULL, &keys[count], NULL) &&
         (events[count] = CreateEventW(NULL, FALSE, FALSE, NULL)) && watch_key(keys[count], events[count]))
         count++;
     /* The audio service stores the states here, and so does a program that disables an endpoint */
