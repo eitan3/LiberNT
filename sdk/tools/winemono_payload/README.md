@@ -30,6 +30,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-wrapper-safearray-field.patch` | A structure with a `SAFEARRAY` field stopped the whole program when it was passed to native code, and could not be read back. Visual Studio closed while it loaded a C++ project. | `tests/safearrayfield.cs`, 12 checks run one by one. Before: 12 failed or stopped. After: 0, x64 and x86. |
 | `mono-runtime-wrapper-safearray-null-entries.patch` | A null entry in a `SAFEARRAY` of strings, interfaces or VARIANTs stopped the whole program, and so did every other error during the conversion. | `tests/safearrayentries.cs`, 5 checks run one by one. Before: 5 stopped. After: 0, x64 and x86. |
 | `mono-runtime-assembly-load-event.patch` | The `AssemblyLoad` event ran while the thread held the class loader lock. Visual Studio's handler waits for another thread that needs this lock, so Visual Studio hung after it opened a source file. | `tests/assemblyload.cs`, 5 checks: 1 failure before, 0 after, x64 and x86. |
+| `mono-runtime-wrapper-state-lock.patch` | Two threads could change the state of one COM wrapper at the same time: an object could get two wrappers, or a wrapper in use could lose its object. | `tests/ccwlock.sh <cominterop.c>` forces the order of the threads on the build machine, 6 checks: 3 failures before, 0 after. `tests/ccwthreads.cs` uses real threads and depends on timing. |
 
 `build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come last, in this order.
 
@@ -73,6 +74,7 @@ csc -platform:x64 safearrayfield.cs
 csc -platform:x64 safearrayentries.cs
 csc -t:library assemblyload-library.cs
 csc -platform:x64 -r:assemblyload-library.dll assemblyload.cs
+csc -platform:x64 ccwthreads.cs
 csc -platform:x64 -r:CustomMarshalers.dll enumvariant.cs
 csc -platform:x64 rcwreleased.cs
 csc -platform:x64 consolehandles.cs

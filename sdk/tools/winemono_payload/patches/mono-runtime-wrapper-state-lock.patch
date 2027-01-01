@@ -1,0 +1,176 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -2540,9 +2540,12 @@
+ 	if (!ccw_interface_hash)
+ 		return 0;
+ 
++	mono_cominterop_lock ();
+ 	MonoCCW * const ccw = verify ? (MonoCCW *)g_hash_table_lookup (ccw_interface_hash, ccw_entry) : ccw_entry->ccw;
+ 	g_assert (verify || ccw);
+-	return ccw ? ccw->gc_handle : 0;
++	MonoGCHandle const gc_handle = ccw ? ccw->gc_handle : 0;
++	mono_cominterop_unlock ();
++	return gc_handle;
+ }
+ 
+ static MonoObjectHandle
+@@ -2915,7 +2918,6 @@
+ 		ccw_interface_hash = g_hash_table_new (mono_aligned_addr_hash, NULL);
+ 
+ 	ccw_list = (GList *)g_hash_table_lookup (ccw_hash, GINT_TO_POINTER (mono_handle_hash (object)));
+-	mono_cominterop_unlock ();
+ 
+ 	ccw_list_item = ccw_list;
+ 	while (ccw_list_item) {
+@@ -2927,7 +2929,8 @@
+ 		ccw_list_item = g_list_next(ccw_list_item);
+ 	}
+ 
+-	if (!ccw) {
++	gboolean const new_ccw = !ccw;
++	if (new_ccw) {
+ 		ccw = g_new0 (MonoCCW, 1);
+ #ifdef HOST_WIN32
+ 		ccw->free_marshaler = 0;
+@@ -2943,12 +2946,13 @@
+ 		}
+ 		else
+ 			ccw_list = g_list_append (ccw_list, ccw);
+-		mono_cominterop_lock ();
+ 		g_hash_table_insert (ccw_hash, GINT_TO_POINTER (mono_handle_hash (object)), ccw_list);
+-		mono_cominterop_unlock ();
+-		/* register for finalization to clean up ccw */
+-		mono_object_register_finalizer_handle (object);
+ 	}
++	mono_cominterop_unlock ();
++
++	/* register for finalization to clean up ccw */
++	if (new_ccw)
++		mono_object_register_finalizer_handle (object);
+ 
+ 	if (itf == mono_class_get_iunknown_class ()) {
+ 		if (ccw->outer)
+@@ -2990,7 +2994,9 @@
+ 		start_slot = 7;
+ 	}
+ 
++	mono_cominterop_lock ();
+ 	ccw_entry = (MonoCCWInterface *)g_hash_table_lookup (ccw->vtable_hash, itf);
++	mono_cominterop_unlock ();
+ 
+ 	if (!ccw_entry) {
+ 		vtable_size = method_count;
+@@ -3186,6 +3192,15 @@
+ 			}
+ 		}
+ 
++		/* another thread may have been faster; its interface pointer is in use already */
++		mono_cominterop_lock ();
++		MonoCCWInterface* const other_entry = (MonoCCWInterface *)g_hash_table_lookup (ccw->vtable_hash, itf);
++		if (other_entry) {
++			mono_cominterop_unlock ();
++			g_free (methods);
++			return other_entry;
++		}
++
+ 		ccw_entry = g_new0 (MonoCCWInterface, 1);
+ 		ccw_entry->ccw = ccw;
+ 		ccw_entry->vtable = vtable;
+@@ -3194,6 +3209,7 @@
+ 		ccw_entry->aggregated = ccw->outer != NULL;
+ 		g_hash_table_insert (ccw->vtable_hash, itf, ccw_entry);
+ 		g_hash_table_insert (ccw_interface_hash, ccw_entry, ccw);
++		mono_cominterop_unlock ();
+ 	}
+ 
+ 	return ccw_entry;
+@@ -3243,10 +3259,14 @@
+ 
+ 	mono_cominterop_lock ();
+ 	GList *ccw_list = (GList *)g_hash_table_lookup (ccw_hash, GINT_TO_POINTER (mono_handle_hash (object)));
+-	mono_cominterop_unlock ();
+ 
+-	if (!ccw_list)
++	if (!ccw_list) {
++		mono_cominterop_unlock ();
+ 		return FALSE;
++	}
++#ifdef HOST_WIN32
++	GSList *free_marshalers = NULL;
++#endif
+ 
+ 	/* need to cache orig list address to remove from hash_table if empty */
+ 	GList * const ccw_list_orig = ccw_list;
+@@ -3279,7 +3299,8 @@
+ 			/* remove ccw from list */
+ 			ccw_list = g_list_remove (ccw_list, ccw_iter);
+ #ifdef HOST_WIN32
+-			mono_IUnknown_Release (ccw_iter->free_marshaler);
++			if (ccw_iter->free_marshaler)
++				free_marshalers = g_slist_prepend (free_marshalers, ccw_iter->free_marshaler);
+ #endif
+ 			g_free (ccw_iter);
+ 		}
+@@ -3292,6 +3313,14 @@
+ 		g_hash_table_remove (ccw_hash, GINT_TO_POINTER (mono_handle_hash (object)));
+ 	else if (ccw_list != ccw_list_orig)
+ 		g_hash_table_insert (ccw_hash, GINT_TO_POINTER (mono_handle_hash (object)), ccw_list);
++	mono_cominterop_unlock ();
++
++#ifdef HOST_WIN32
++	/* native code must not run under the lock */
++	for (GSList *item = free_marshalers; item; item = item->next)
++		mono_IUnknown_Release ((MonoIUnknown *)item->data);
++	g_slist_free (free_marshalers);
++#endif
+ 
+ 	return TRUE;
+ }
+@@ -3492,7 +3521,9 @@
+ 	MonoCCW* ccw = ccwe->ccw;
+ 	g_assert (ccw);
+ 	g_assert (ccw->gc_handle);
+-	gint32 const ref_count = mono_atomic_inc_i32 ((gint32*)&ccw->ref_count);
++	/* the reference count and the kind of handle have to change together */
++	mono_cominterop_lock ();
++	gint32 const ref_count = ++ccw->ref_count;
+ 	if (ref_count == 1) {
+ 		MonoGCHandle oldhandle = ccw->gc_handle;
+ 		g_assert (oldhandle);
+@@ -3500,6 +3531,7 @@
+ 		ccw->gc_handle = mono_gchandle_from_handle (mono_gchandle_get_target_handle (oldhandle), FALSE);
+ 		mono_gchandle_free_internal (oldhandle);
+ 	}
++	mono_cominterop_unlock ();
+ 	return ref_count;
+ }
+ 
+@@ -3523,14 +3555,12 @@
+ 	MONO_REQ_GC_UNSAFE_MODE;
+ 	MonoCCW* ccw = ccwe->ccw;
+ 	g_assert (ccw);
+-	gint32 ref_count;
+-	gint32 old_count;
+-	do {
+-		old_count = ccw->ref_count;
+-		if (old_count <= 0)
+-			return -1;
+-		ref_count = old_count - 1;
+-	} while (mono_atomic_cas_i32 ((gint32*)&ccw->ref_count, ref_count, old_count) != old_count);
++	mono_cominterop_lock ();
++	if ((gint32)ccw->ref_count <= 0) {
++		mono_cominterop_unlock ();
++		return -1;
++	}
++	gint32 const ref_count = --ccw->ref_count;
+ 	if (ref_count == 0) {
+ 		/* allow gc of object */
+ 		MonoGCHandle oldhandle = ccw->gc_handle;
+@@ -3538,6 +3568,7 @@
+ 		ccw->gc_handle = mono_gchandle_new_weakref_from_handle (mono_gchandle_get_target_handle (oldhandle));
+ 		mono_gchandle_free_internal (oldhandle);
+ 	}
++	mono_cominterop_unlock ();
+ 	return ref_count;
+ }
+ 
