@@ -248,7 +248,7 @@ static __inline LPCWSTR _ILGetFileStructName(const FileStructW *pFileStructW)
 typedef enum
 {
     ItemLocalizedName,
-    ItemClass,
+    ItemClassId,
     ItemViewClass,
     ItemFolderType,
     ItemClass2,

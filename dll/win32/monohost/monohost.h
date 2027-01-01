@@ -125,6 +125,11 @@ extern HRESULT check_monodata_assembly(REFCLSID clsid);
 
 extern MonoDomain* get_root_domain(void);
 
+#ifdef __LIBERNT__
+#define CONFIG_PATH_SIZE (MAX_PATH + ARRAY_SIZE(L".config") - 1)
+extern BOOL get_config_path(const WCHAR *exefile, WCHAR *config_path);
+#endif
+
 extern HRESULT ICLRRuntimeInfo_GetRuntimeHost(ICLRRuntimeInfo *iface, RuntimeHost **result);
 
 extern HRESULT MetaDataDispenser_CreateInstance(IUnknown **ppUnk);
@@ -147,6 +152,10 @@ typedef struct assembly_binding
 typedef struct parsed_config_file
 {
     struct list supported_runtimes;
+#ifdef __LIBERNT__
+    WCHAR *required_runtime;
+    DWORD config_flags;
+#endif
     LPWSTR private_path;
 #ifdef __LIBERNT__
     HRESULT parse_result;
@@ -172,6 +181,7 @@ extern void free_parsed_config_file(parsed_config_file *file);
 #ifdef __LIBERNT__
 extern HRESULT check_host_config_file(LPCWSTR filename);
 
+extern ICLRRuntimeInfo *get_legacy_v2_runtime(void);
 extern HRESULT set_startup_flags(ICLRRuntimeInfo *iface, DWORD flags, BOOL set_config, LPCWSTR host_config_file);
 
 extern void RuntimeHost_NotifyEvent(EClrEvent event, void *data);

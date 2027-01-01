@@ -405,6 +405,14 @@ typedef struct _VCB {
 
     ERESOURCE ChangeBitMapResource;
 
+    //
+    //  Serializes the writes of the fat.  A writer clears the marks of its
+    //  sectors in DirtyFatMcb before it writes them, so the next writer must
+    //  not see them as clean until they are on the disk.
+    //
+
+    ERESOURCE DirtyFatResource;
+
 
     //
     //  The following field points to the file object used to do I/O to

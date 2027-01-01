@@ -146,11 +146,12 @@ static void AskDrop(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLU
     DWORD Effect = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
     WCHAR Path[MAX_PATH];
     PIDLIST_ABSOLUTE File;
+    ITEMIDLIST Desktop = {};
     POINTL Point = {};
 
     GetSystemDirectoryW(Path, _countof(Path));
     File = ILCreateFromPathW(Path);
-    ok_hr(SHCreateDataObject(NULL, 1, (PCUITEMID_CHILD_ARRAY)&File, NULL, IID_PPV_ARG(IDataObject, &Data)), S_OK);
+    ok_hr(SHCreateDataObject(&Desktop, 1, (PCUITEMID_CHILD_ARRAY)&File, NULL, IID_PPV_ARG(IDataObject, &Data)), S_OK);
     ILFree(File);
     ok_hr(Parent->GetUIObjectOf(NULL, 1, &Child, IID_NULL_PPV_ARG(IDropTarget, &Target)), S_OK);
     if (!Target || !Data)
@@ -297,11 +298,12 @@ static void AskCopy(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLU
     STGMEDIUM Medium = { TYMED_HGLOBAL };
     WCHAR Path[MAX_PATH];
     PIDLIST_ABSOLUTE File;
+    ITEMIDLIST Desktop = {};
     POINTL Point = {};
 
     GetModuleFileNameW(NULL, Path, _countof(Path));
     File = ILCreateFromPathW(Path);
-    ok_hr(SHCreateDataObject(NULL, 1, (PCUITEMID_CHILD_ARRAY)&File, NULL, IID_PPV_ARG(IDataObject, &Data)), S_OK);
+    ok_hr(SHCreateDataObject(&Desktop, 1, (PCUITEMID_CHILD_ARRAY)&File, NULL, IID_PPV_ARG(IDataObject, &Data)), S_OK);
     ILFree(File);
     Medium.hGlobal = GlobalAlloc(GMEM_MOVEABLE, sizeof(*Flags));
     Flags = Medium.hGlobal ? (DWORD *)GlobalLock(Medium.hGlobal) : NULL;

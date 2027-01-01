@@ -564,6 +564,10 @@ Return Value:
             SetFlag( IrpContext->Flags, IRP_CONTEXT_FLAG_WRITE_THROUGH );
         }
 
+        NT_ASSERT( !ExIsResourceAcquiredExclusiveLite( &Vcb->DirtyFatResource ));
+
+        (VOID)ExAcquireResourceExclusiveLite( &Vcb->DirtyFatResource, TRUE );
+
         //
         //  Assert an even number of entries in the Mcb, an odd number would
         //  mean that the Mcb is corrupt.
@@ -594,6 +598,8 @@ Return Value:
 
             DebugTrace(0, DEBUG_TRACE_DEBUG_HOOKS,
                        "No dirty fat sectors in the write range.\n", 0);
+
+            ExReleaseResourceLite( &Vcb->DirtyFatResource );
 
             FatCompleteRequest( IrpContext, Irp, STATUS_SUCCESS );
             return STATUS_SUCCESS;
@@ -760,114 +766,140 @@ Return Value:
         //  then we do several muilple asyncs.
         //
 
-        {
-            ULONG Fat;
-            ULONG BytesPerFat;
-            IO_RUN StackIoRuns[2];
-            PIO_RUN IoRuns;
-
-            BytesPerFat = FatBytesPerFat( &Vcb->Bpb );
-
-            if ((ULONG)Vcb->Bpb.Fats > 2) {
-
-                IoRuns = FsRtlAllocatePoolWithTag( PagedPool,
-                                                   (ULONG)(Vcb->Bpb.Fats*sizeof(IO_RUN)),
-                                                   TAG_IO_RUNS );
-
-            } else {
-
-                IoRuns = StackIoRuns;
-            }
-
-            for (Fat = 0; Fat < (ULONG)Vcb->Bpb.Fats; Fat++) {
-
-                IoRuns[Fat].Vbo = StartingDirtyVbo;
-                IoRuns[Fat].Lbo = Fat * BytesPerFat + StartingDirtyVbo;
-                IoRuns[Fat].Offset = StartingDirtyVbo - StartingVbo;
-                IoRuns[Fat].ByteCount = WriteLength;
-            }
+        _SEH2_TRY {
 
             //
-            //  Keep track of meta-data disk ios.
+            //  Clear the marks before the write: a change made while the
+            //  sectors are written sets them again and is written next time.
             //
-
-            Vcb->Statistics[KeGetCurrentProcessorIndex() % FatData.NumberProcessors].Common.MetaDataDiskWrites += Vcb->Bpb.Fats;
-
-            _SEH2_TRY {
-
-                FatMultipleAsync( IrpContext,
-                                  Vcb,
-                                  Irp,
-                                  (ULONG)Vcb->Bpb.Fats,
-                                  IoRuns );
-
-            } _SEH2_FINALLY {
-
-                if (IoRuns != StackIoRuns) {
-
-                    ExFreePool( IoRuns );
-                }
-            } _SEH2_END;
-
-#if (NTDDI_VERSION >= NTDDI_WIN8)
-
-            //
-            //  Account for DASD Ios
-            //
-
-            if (FatDiskAccountingEnabled) {
-
-                PETHREAD ThreadIssuingIo = PsGetCurrentThread();
-
-                PsUpdateDiskCounters( PsGetThreadProcess( ThreadIssuingIo ),
-                                      0,
-                                      WriteLength,
-                                      0,
-                                      1,
-                                      0 );
-            }
-
-#endif
-            //
-            //  Wait for all the writes to finish
-            //
-
-            FatWaitSync( IrpContext );
-
-            //
-            //  If we got an error, or verify required, remember it.
-            //
-
-            if (!NT_SUCCESS( Irp->IoStatus.Status )) {
-
-                DebugTrace( 0,
-                            Dbg,
-                            "Error %X while writing volume file.\n",
-                            Irp->IoStatus.Status );
-
-                RaiseIosb = Irp->IoStatus;
-            }
-        }
-
-        //
-        //  If the writes were a success, set the sectors clean, else
-        //  raise the error status and mark the volume as needing
-        //  verification.  This will automatically reset the volume
-        //  structures.
-        //
-        //  If not, then mark this volume as needing verification to
-        //  automatically cause everything to get cleaned up.
-        //
-
-        Irp->IoStatus = RaiseIosb;
-
-        if ( NT_SUCCESS( Status = Irp->IoStatus.Status )) {
 
             FatRemoveMcbEntry( Vcb, &Vcb->DirtyFatMcb,
                                StartingDirtyVbo,
                                WriteLength );
 
-        } else {
+            {
+                ULONG Fat;
+                ULONG BytesPerFat;
+                IO_RUN StackIoRuns[2];
+                PIO_RUN IoRuns;
+
+                BytesPerFat = FatBytesPerFat( &Vcb->Bpb );
+
+                if ((ULONG)Vcb->Bpb.Fats > 2) {
+
+                    IoRuns = FsRtlAllocatePoolWithTag( PagedPool,
+                                                       (ULONG)(Vcb->Bpb.Fats*sizeof(IO_RUN)),
+                                                       TAG_IO_RUNS );
+
+                } else {
+
+                    IoRuns = StackIoRuns;
+                }
+
+                for (Fat = 0; Fat < (ULONG)Vcb->Bpb.Fats; Fat++) {
+
+                    IoRuns[Fat].Vbo = StartingDirtyVbo;
+                    IoRuns[Fat].Lbo = Fat * BytesPerFat + StartingDirtyVbo;
+                    IoRuns[Fat].Offset = StartingDirtyVbo - StartingVbo;
+                    IoRuns[Fat].ByteCount = WriteLength;
+                }
+
+                //
+                //  Keep track of meta-data disk ios.
+                //
+
+                Vcb->Statistics[KeGetCurrentProcessorIndex() % FatData.NumberProcessors].Common.MetaDataDiskWrites += Vcb->Bpb.Fats;
+
+                _SEH2_TRY {
+
+                    FatMultipleAsync( IrpContext,
+                                      Vcb,
+                                      Irp,
+                                      (ULONG)Vcb->Bpb.Fats,
+                                      IoRuns );
+
+                } _SEH2_FINALLY {
+
+                    if (IoRuns != StackIoRuns) {
+
+                        ExFreePool( IoRuns );
+                    }
+                } _SEH2_END;
+
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+
+                //
+                //  Account for DASD Ios
+                //
+
+                if (FatDiskAccountingEnabled) {
+
+                    PETHREAD ThreadIssuingIo = PsGetCurrentThread();
+
+                    PsUpdateDiskCounters( PsGetThreadProcess( ThreadIssuingIo ),
+                                          0,
+                                          WriteLength,
+                                          0,
+                                          1,
+                                          0 );
+                }
+
+#endif
+                //
+                //  Wait for all the writes to finish
+                //
+
+                FatWaitSync( IrpContext );
+
+                //
+                //  If we got an error, or verify required, remember it.
+                //
+
+                if (!NT_SUCCESS( Irp->IoStatus.Status )) {
+
+                    DebugTrace( 0,
+                                Dbg,
+                                "Error %X while writing volume file.\n",
+                                Irp->IoStatus.Status );
+
+                    RaiseIosb = Irp->IoStatus;
+                }
+            }
+
+        } _SEH2_FINALLY {
+
+            //
+            //  Sectors that did not reach the disk are still dirty.
+            //
+
+            BOOLEAN Failed = _SEH2_AbnormalTermination() || !NT_SUCCESS( RaiseIosb.Status );
+
+            _SEH2_TRY {
+
+                if (Failed) {
+
+                    /* FIXME: The marks are lost when there is no memory to grow the Mcb. */
+                    FatAddMcbEntry( Vcb, &Vcb->DirtyFatMcb,
+                                    StartingDirtyVbo,
+                                    StartingDirtyVbo,
+                                    WriteLength );
+                }
+
+            } _SEH2_FINALLY {
+
+                ExReleaseResourceLite( &Vcb->DirtyFatResource );
+            } _SEH2_END;
+        } _SEH2_END;
+
+        //
+        //  If the writes failed, raise the error status and mark the volume
+        //  as needing verification.  This will automatically reset the
+        //  volume structures.
+        //
+
+        Irp->IoStatus = RaiseIosb;
+
+        if (!NT_SUCCESS( Status = Irp->IoStatus.Status )) {
 
             FatNormalizeAndRaiseStatus( IrpContext, Status );
         }

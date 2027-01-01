@@ -3013,6 +3013,7 @@ Enum:
 
                     if (NT_SUCCESS(Status) &&
                         !USBH_PortStatusIsConnected(&PortStatus) &&
+                        !USBH_PortChangeHasConnect(&PortStatus) &&
                         HubExtension->PortData[Port - 1].ConnectionStatus == DeviceConnected)
                     {
                         /* Preserve a synthetic connect for ports we already marked. */
