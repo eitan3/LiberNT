@@ -16,7 +16,7 @@ static class Program
     delegate void Unknowns([MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_UNKNOWN)] object[] a, int count);
     delegate void Variants([MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_VARIANT)] object[] a, int count);
     delegate void Integers([MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)] object[] a, int count);
-    delegate void OutStrings([MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)] out string[] a, int count);
+    delegate void OutStrings([MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_BSTR)] out string[] a, int count);
 
     [DllImport("kernel32")] static extern IntPtr VirtualAlloc(IntPtr address, IntPtr size, int type, int protect);
     [DllImport("kernel32")] static extern int SetErrorMode(int mode);
