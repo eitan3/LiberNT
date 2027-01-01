@@ -191,6 +191,8 @@ static void test_url_choice(void)
 #define MENU_EXT L".lntmenutest"
 #define MENU_CLASS L"LiberNT.MenuTest"
 #define MENU_APP L"Applications\\LntMenuTest.exe"
+#define MENU_ANY_VERB L"LiberNT.MenuTest"
+#define MENU_ANY_FILE L"*\\shell\\" MENU_ANY_VERB
 #define MENU_FILEEXT L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" MENU_EXT
 
 static void check_file_menu(PCWSTR path, PCWSTR expected, UINT flags)
@@ -309,6 +311,36 @@ static void check_zip_menu(PCWSTR path)
     ok(DeleteFileW(zip), "Deleting the ZIP failed with %lu\n", GetLastError());
 }
 
+static void check_menu_without_program(PCWSTR path, UINT flags)
+{
+    CComHeapPtr<ITEMIDLIST> pidl;
+    CComPtr<IShellFolder> parent;
+    CComPtr<IContextMenu> menu;
+    PCUITEMID_CHILD child;
+    WCHAR verb[64] = {};
+
+    HRESULT hr = SHParseDisplayName(path, NULL, &pidl, 0, NULL);
+    ok_hr(hr, S_OK);
+    if (SUCCEEDED(hr))
+        hr = SHBindToParent(pidl, IID_IShellFolder, (void **)&parent, &child);
+    if (SUCCEEDED(hr))
+        hr = parent->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, (void **)&menu);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    HMENU popup = CreatePopupMenu();
+    hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, flags);
+    ok(SUCCEEDED(hr), "QueryContextMenu failed: 0x%lx\n", hr);
+    UINT id = GetMenuDefaultItem(popup, FALSE, 0);
+    ok(id != (UINT)-1, "No default for a file without a program, flags 0x%x\n", flags);
+    if (id != (UINT)-1)
+    {
+        hr = menu->GetCommandString(id - 1, GCS_VERBW, NULL, (LPSTR)verb, _countof(verb));
+        ok(hr == S_OK && !lstrcmpiW(verb, L"openas"), "Default verb '%ls', hr 0x%lx, flags 0x%x\n", verb, hr, flags);
+    }
+    DestroyMenu(popup);
+}
+
 static void check_file_menus(PCWSTR path, PCWSTR expected)
 {
     check_file_menu(path, expected, CMF_DEFAULTONLY);
@@ -321,6 +353,7 @@ START_TEST(AssocFileMenu)
         { HKEY_CLASSES_ROOT, MENU_EXT },
         { HKEY_CLASSES_ROOT, MENU_CLASS },
         { HKEY_CLASSES_ROOT, MENU_APP },
+        { HKEY_CLASSES_ROOT, MENU_ANY_FILE },
         { HKEY_CURRENT_USER, MENU_FILEEXT }
     };
     WCHAR dir[MAX_PATH], temp[MAX_PATH], path[MAX_PATH];
@@ -355,6 +388,9 @@ START_TEST(AssocFileMenu)
     ok(SUCCEEDED(hr), "CoInitialize failed: 0x%lx\n", hr);
     if (SUCCEEDED(hr) && count == _countof(keys))
     {
+        set_string(MENU_ANY_FILE L"\\command", NULL, L"cmd.exe /d /c rem AnyFile \"%1\"", HKEY_CLASSES_ROOT);
+        check_menu_without_program(path, CMF_DEFAULTONLY);
+        check_menu_without_program(path, CMF_NORMAL);
         set_string(MENU_CLASS L"\\shell\\open\\command", NULL, L"cmd.exe /d /c rem ClassHandler \"%1\"", HKEY_CLASSES_ROOT);
         set_string(MENU_CLASS L"\\shell\\print\\command", NULL, L"cmd.exe /d /c rem ClassPrint \"%1\"", HKEY_CLASSES_ROOT);
         set_string(MENU_CLASS L"\\shell\\print", NULL, L"ClassPrint", HKEY_CLASSES_ROOT);
