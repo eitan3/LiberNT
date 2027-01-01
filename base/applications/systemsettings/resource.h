@@ -967,4 +967,11 @@
 #define IDS_SERVERS_REMOVE_ACCOUNT     1106
 #define IDS_SERVERS_PASSWORD_SAVED     1107
 #define IDS_SERVERS_OFFLINE            1108
+#define IDS_DEFAULT_DEVICE             1109
+#define IDS_UNAVAILABLE_DEVICE         1110
+#define IDS_DEVICE_UNAVAILABLE         1111
+#define IDS_OUTPUT_SHORT               1112
+#define IDS_INPUT_SHORT                1113
+#define IDS_SHOW_DEVICES               1114
+#define IDS_HIDE_DEVICES               1115
 #define IDR_OPENH264_LICENSE           2001

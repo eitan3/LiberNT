@@ -11,7 +11,9 @@
 #include <audiopolicy.h>
 #include <endpointvolume.h>
 #include <libernt/mmdevdefault.h>
+#include <libernt/audiodevrouting.h>
 #include "soundformats.h"
+#include "audiorows.h"
 
 static const PROPERTYKEY DeviceFriendlyNameKey =
     { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14 };
@@ -346,42 +348,61 @@ AddOutputAudioRows(PageBuilder &page)
     return AddAudioRows(page, eRender, false);
 }
 
-struct AudioApp
+/* The sessions of one active endpoint of a flow */
+struct AudioSessionList
 {
-    std::wstring Id;
-    std::wstring Name;
-    float Level;
-    BOOL Muted;
+    std::wstring DeviceId;
+    IAudioSessionEnumerator *Sessions;
 };
 
-static IAudioSessionEnumerator *
-AudioSessions()
+static void
+AudioSessionLists(EDataFlow flow, std::vector<AudioSessionList> &lists)
 {
+    std::vector<std::wstring> ids, names;
     IMMDeviceEnumerator *enumerator = AudioEnumerator();
-    IMMDevice *device = NULL;
-    IAudioSessionManager2 *manager = NULL;
-    IAudioSessionEnumerator *sessions = NULL;
+    int selected;
 
     if (!enumerator)
-        return NULL;
-    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eMultimedia, &device)) &&
-        SUCCEEDED(device->Activate(IID_IAudioSessionManager2, CLSCTX_INPROC_SERVER, NULL, (void **)&manager)))
+        return;
+    AudioDevices(flow, ids, names, &selected);
+    for (size_t i = 0; i < ids.size(); i++)
     {
-        if (FAILED(manager->GetSessionEnumerator(&sessions)))
-            sessions = NULL;
-        manager->Release();
+        IMMDevice *device = NULL;
+        IAudioSessionManager2 *manager = NULL;
+        IAudioSessionEnumerator *sessions = NULL;
+
+        if (SUCCEEDED(enumerator->GetDevice(ids[i].c_str(), &device)))
+        {
+            if (SUCCEEDED(device->Activate(IID_IAudioSessionManager2, CLSCTX_INPROC_SERVER, NULL, (void **)&manager)))
+            {
+                if (SUCCEEDED(manager->GetSessionEnumerator(&sessions)))
+                {
+                    AudioSessionList list;
+
+                    list.DeviceId = ids[i];
+                    list.Sessions = sessions;
+                    lists.push_back(list);
+                }
+                manager->Release();
+            }
+            device->Release();
+        }
     }
-    if (device)
-        device->Release();
     enumerator->Release();
-    return sessions;
+}
+
+static void
+ReleaseSessionLists(std::vector<AudioSessionList> &lists)
+{
+    for (size_t i = 0; i < lists.size(); i++)
+        lists[i].Sessions->Release();
 }
 
 static std::wstring
-ProcessName(DWORD pid)
+ProcessPath(DWORD pid)
 {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    WCHAR path[MAX_PATH];
+    WCHAR path[MAX_PATH], canonical[MAX_PATH];
     DWORD length = _countof(path);
     std::wstring name;
 
@@ -389,21 +410,200 @@ ProcessName(DWORD pid)
         return name;
     if (QueryFullProcessImageNameW(process, 0, path, &length))
     {
-        name = PathFindFileNameW(path);
-        if (name.find_last_of(L'.') != std::wstring::npos)
-            name.erase(name.find_last_of(L'.'));
+        MMDevAppRoutingName(path, canonical, _countof(canonical));
+        name = canonical;
     }
     CloseHandle(process);
     return name;
 }
 
+/* Every endpoint of the flow that the system knows, with whether it can be used now */
+static void
+AudioAppDevices(EDataFlow flow, std::vector<AudioAppDevice> &devices)
+{
+    IMMDeviceEnumerator *enumerator = AudioEnumerator();
+    IMMDeviceCollection *collection = NULL;
+    UINT count = 0;
+
+    if (!enumerator)
+        return;
+    if (SUCCEEDED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE | DEVICE_STATE_UNPLUGGED | DEVICE_STATE_DISABLED,
+                                                 &collection)))
+    {
+        collection->GetCount(&count);
+        for (UINT i = 0; i < count; i++)
+        {
+            IMMDevice *device = NULL;
+            LPWSTR id = NULL;
+            DWORD state = 0;
+
+            if (SUCCEEDED(collection->Item(i, &device)) && SUCCEEDED(device->GetId(&id)))
+            {
+                AudioAppDevice entry;
+
+                entry.Id = id;
+                entry.Name = AudioName(device);
+                device->GetState(&state);
+                entry.Active = state == DEVICE_STATE_ACTIVE;
+                devices.push_back(entry);
+                CoTaskMemFree(id);
+            }
+            if (device)
+                device->Release();
+        }
+        collection->Release();
+    }
+    enumerator->Release();
+}
+
+/* The sessions of every active endpoint, render and capture, each with the program it belongs to */
+static void
+CollectSessions(std::vector<AudioAppSession> &sessions)
+{
+    static const EDataFlow flows[] = { eRender, eCapture };
+
+    for (size_t f = 0; f < _countof(flows); f++)
+    {
+        std::vector<AudioSessionList> lists;
+
+        AudioSessionLists(flows[f], lists);
+        for (size_t l = 0; l < lists.size(); l++)
+        {
+            int count = 0;
+
+            lists[l].Sessions->GetCount(&count);
+            for (int i = 0; i < count; i++)
+            {
+                IAudioSessionControl *control = NULL;
+                IAudioSessionControl2 *control2 = NULL;
+                ISimpleAudioVolume *volume = NULL;
+                LPWSTR instance = NULL, display = NULL;
+                AudioSessionState state;
+                DWORD pid = 0;
+                BOOL muted = FALSE;
+
+                if (FAILED(lists[l].Sessions->GetSession(i, &control)))
+                    continue;
+                if (SUCCEEDED(control->QueryInterface(IID_PPV_ARG(IAudioSessionControl2, &control2))) &&
+                    SUCCEEDED(control2->GetState(&state)) && state != AudioSessionStateExpired &&
+                    SUCCEEDED(control2->GetSessionInstanceIdentifier(&instance)) && instance &&
+                    SUCCEEDED(control->QueryInterface(IID_PPV_ARG(ISimpleAudioVolume, &volume))))
+                {
+                    AudioAppSession session;
+
+                    session.InstanceId = instance;
+                    session.DeviceId = lists[l].DeviceId;
+                    if (control2->IsSystemSoundsSession() == S_OK)
+                        session.Name = Str(IDS_SYSTEM_SOUNDS);
+                    else
+                    {
+                        if (SUCCEEDED(control2->GetDisplayName(&display)) && display && display[0] != L'@')
+                            session.Name = display;
+                        control2->GetProcessId(&pid);
+                        if (pid)
+                            session.Program = ProcessPath(pid);
+                        if (session.Name.empty() && !session.Program.empty())
+                            session.Name = AudioProgramName(session.Program);
+                    }
+                    if (session.Name.empty())
+                        session.Name = Str(IDS_UNKNOWN_APP);
+                    session.Level = 1.0f;
+                    session.Muted = false;
+                    volume->GetMasterVolume(&session.Level);
+                    volume->GetMute(&muted);
+                    session.Muted = muted != FALSE;
+                    sessions.push_back(session);
+                }
+                CoTaskMemFree(display);
+                CoTaskMemFree(instance);
+                if (volume)
+                    volume->Release();
+                if (control2)
+                    control2->Release();
+                control->Release();
+            }
+        }
+        ReleaseSessionLists(lists);
+    }
+}
+
+/* The devices assigned to programs for a flow, as the store lists them */
+static void
+ReadAssignments(EDataFlow flow, std::vector<std::pair<std::wstring, std::wstring>> &assignments)
+{
+    WCHAR name[2 * MAX_PATH], data[128];
+    DWORD length, size, type;
+    HKEY key;
+
+    if (MMDevAppRoutingOpen(flow, &key) != ERROR_SUCCESS)
+        return;
+    for (DWORD i = 0; ; i++)
+    {
+        length = _countof(name);
+        size = sizeof(data);
+        if (RegEnumValueW(key, i, name, &length, NULL, &type, (BYTE *)data, &size) != ERROR_SUCCESS)
+            break;
+        if (type != REG_SZ)
+            continue;
+        data[_countof(data) - 1] = 0;
+        assignments.push_back(std::make_pair(std::wstring(name), std::wstring(data)));
+    }
+    RegCloseKey(key);
+}
+
+static AudioRowStrings
+AudioStrings()
+{
+    AudioRowStrings strings;
+
+    strings.Default = Str(IDS_DEFAULT_DEVICE);
+    strings.Unavailable = Str(IDS_UNAVAILABLE_DEVICE);
+    strings.OutputFormat = Str(IDS_OUTPUT_SHORT);
+    strings.InputFormat = Str(IDS_INPUT_SHORT);
+    strings.UnavailableFormat = Str(IDS_DEVICE_UNAVAILABLE);
+    strings.Separator = L" \u00b7 ";
+    return strings;
+}
+
+/* Every program with a session, once, with its assigned devices */
+static std::vector<AudioAppRow>
+AudioAppRows(std::vector<AudioAppSession> &sessions)
+{
+    std::vector<AudioAppDevice> render, capture;
+    std::vector<std::pair<std::wstring, std::wstring>> assignedRender, assignedCapture;
+    AudioRowStrings strings = AudioStrings();
+
+    CollectSessions(sessions);
+    AudioAppDevices(eRender, render);
+    AudioAppDevices(eCapture, capture);
+    ReadAssignments(eRender, assignedRender);
+    ReadAssignments(eCapture, assignedCapture);
+    return BuildAudioAppRows(sessions, render, capture, assignedRender, assignedCapture, strings);
+}
+
 template <class Action>
 static void
-WithSession(const std::wstring &id, Action action)
+WithSession(const std::wstring &deviceId, const std::wstring &instanceId, Action action)
 {
-    IAudioSessionEnumerator *sessions = AudioSessions();
+    IMMDeviceEnumerator *enumerator = AudioEnumerator();
+    IMMDevice *device = NULL;
+    IAudioSessionManager2 *manager = NULL;
+    IAudioSessionEnumerator *sessions = NULL;
     int count = 0;
 
+    if (!enumerator)
+        return;
+    if (SUCCEEDED(enumerator->GetDevice(deviceId.c_str(), &device)))
+    {
+        if (SUCCEEDED(device->Activate(IID_IAudioSessionManager2, CLSCTX_INPROC_SERVER, NULL, (void **)&manager)))
+        {
+            if (FAILED(manager->GetSessionEnumerator(&sessions)))
+                sessions = NULL;
+            manager->Release();
+        }
+        device->Release();
+    }
+    enumerator->Release();
     if (!sessions)
         return;
     sessions->GetCount(&count);
@@ -416,7 +616,7 @@ WithSession(const std::wstring &id, Action action)
 
         if (SUCCEEDED(sessions->GetSession(i, &control)) &&
             SUCCEEDED(control->QueryInterface(IID_PPV_ARG(IAudioSessionControl2, &control2))) &&
-            SUCCEEDED(control2->GetSessionInstanceIdentifier(&instance)) && instance && id == instance &&
+            SUCCEEDED(control2->GetSessionInstanceIdentifier(&instance)) && instance && instanceId == instance &&
             SUCCEEDED(control->QueryInterface(IID_PPV_ARG(ISimpleAudioVolume, &volume))))
         {
             action(volume);
@@ -430,64 +630,6 @@ WithSession(const std::wstring &id, Action action)
             control->Release();
     }
     sessions->Release();
-}
-
-static std::vector<AudioApp>
-AudioApps()
-{
-    std::vector<AudioApp> apps;
-    IAudioSessionEnumerator *sessions = AudioSessions();
-    int count = 0;
-
-    if (!sessions)
-        return apps;
-    sessions->GetCount(&count);
-    for (int i = 0; i < count; i++)
-    {
-        IAudioSessionControl *control = NULL;
-        IAudioSessionControl2 *control2 = NULL;
-        ISimpleAudioVolume *volume = NULL;
-        LPWSTR instance = NULL, display = NULL;
-        AudioSessionState state;
-        DWORD pid = 0;
-        AudioApp app;
-
-        if (FAILED(sessions->GetSession(i, &control)))
-            continue;
-        if (SUCCEEDED(control->QueryInterface(IID_PPV_ARG(IAudioSessionControl2, &control2))) &&
-            SUCCEEDED(control2->GetState(&state)) && state != AudioSessionStateExpired &&
-            SUCCEEDED(control2->GetSessionInstanceIdentifier(&instance)) && instance &&
-            SUCCEEDED(control->QueryInterface(IID_PPV_ARG(ISimpleAudioVolume, &volume))))
-        {
-            app.Id = instance;
-            if (control2->IsSystemSoundsSession() == S_OK)
-                app.Name = Str(IDS_SYSTEM_SOUNDS);
-            else
-            {
-                if (SUCCEEDED(control2->GetDisplayName(&display)) && display && display[0] != L'@')
-                    app.Name = display;
-                control2->GetProcessId(&pid);
-                if (app.Name.empty() && pid)
-                    app.Name = ProcessName(pid);
-            }
-            if (app.Name.empty())
-                app.Name = Str(IDS_UNKNOWN_APP);
-            app.Level = 1.0f;
-            app.Muted = FALSE;
-            volume->GetMasterVolume(&app.Level);
-            volume->GetMute(&app.Muted);
-            apps.push_back(app);
-        }
-        CoTaskMemFree(display);
-        CoTaskMemFree(instance);
-        if (volume)
-            volume->Release();
-        if (control2)
-            control2->Release();
-        control->Release();
-    }
-    sessions->Release();
-    return apps;
 }
 
 #define SCHEMES_KEY L"AppEvents\\Schemes"
@@ -573,18 +715,25 @@ BuildSound(PageBuilder &page)
     page.Group(Str(IDS_APP_VOLUME));
     if (!page.Indexing)
     {
-        std::vector<AudioApp> apps = AudioApps();
-        if (apps.empty())
+        std::vector<AudioAppSession> sessions;
+        std::vector<AudioAppRow> rows = AudioAppRows(sessions);
+        AudioRowStrings strings = AudioStrings();
+
+        if (rows.empty())
             page.Text(Str(IDS_NO_AUDIO_APPS));
-        for (size_t i = 0; i < apps.size(); i++)
+        for (size_t i = 0; i < rows.size(); i++)
         {
-            std::wstring id = apps[i].Id;
-            SettingRow &row = page.Slider(apps[i].Name, std::wstring(), L"sound_wave_circle_20_regular", 0, 100,
-                                          (int)(apps[i].Level * 100.0f + 0.5f),
-                                          [id](int value)
+            std::vector<std::pair<std::wstring, std::wstring>> own;
+
+            for (size_t s = 0; s < rows[i].Sessions.size(); s++)
+                own.push_back(std::make_pair(sessions[rows[i].Sessions[s]].DeviceId, sessions[rows[i].Sessions[s]].InstanceId));
+            SettingRow &row = page.Slider(rows[i].Name, AudioRowDetail(rows[i], strings), L"sound_wave_circle_20_regular", 0, 100,
+                                          (int)(rows[i].Level * 100.0f + 0.5f),
+                                          [own](int value)
                                           {
-                                              WithSession(id, [value](ISimpleAudioVolume *volume)
-                                                          { volume->SetMasterVolume((float)value / 100.0f, NULL); });
+                                              for (size_t s = 0; s < own.size(); s++)
+                                                  WithSession(own[s].first, own[s].second, [value](ISimpleAudioVolume *volume)
+                                                              { volume->SetMasterVolume((float)value / 100.0f, NULL); });
                                           });
             row.Live = true;
             row.Label = [](int value) { return Printf(L"%d", value); };

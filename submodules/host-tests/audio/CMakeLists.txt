@@ -14,6 +14,8 @@ host_c_test(NAME audio.mmdevapi_session_records SOURCE t_mmdevapi_session_record
     DEFINES _WINSOCK2API_ _WINSOCKAPI_ OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address m pthread)
 host_c_test(NAME audio.systemsettings_sound_rates SOURCE t_systemsettings_sound_rates.cpp
     DEFINES _WINSOCK2API_ _WINSOCKAPI_)
+host_c_test(NAME audio.systemsettings_sound_rows SOURCE t_systemsettings_sound_rows.cpp
+    DEFINES _WINSOCK2API_ _WINSOCKAPI_)
 add_library(render_engine_threads STATIC render_engine_threads.c)
 host_c_test(NAME audio.render_engine_query SOURCE t_render_engine_query.c COMPONENT audioses
     DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS render_engine_threads pthread)
