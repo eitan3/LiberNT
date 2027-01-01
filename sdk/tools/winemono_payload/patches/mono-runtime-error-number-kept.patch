@@ -1,0 +1,33 @@
+--- a/mono/mini/mini-runtime.c
++++ b/mono/mini/mini-runtime.c
+@@ -2533,7 +2533,7 @@
+ }
+ 
+ static gpointer
+-mono_jit_compile_method_with_opt (MonoMethod *method, guint32 opt, gboolean jit_only, MonoError *error)
++jit_compile_method_with_opt (MonoMethod *method, guint32 opt, gboolean jit_only, MonoError *error)
+ {
+ 	MonoDomain *target_domain, *domain = mono_domain_get ();
+ 	MonoJitInfo *info;
+@@ -2747,6 +2747,21 @@
+ 	return p;
+ }
+ 
++static gpointer
++mono_jit_compile_method_with_opt (MonoMethod *method, guint32 opt, gboolean jit_only, MonoError *error)
++{
++	gpointer code;
++#ifdef HOST_WIN32
++	/* Compiling a method can load files, the program must not see the errors of that. */
++	DWORD const last_error = GetLastError ();
++#endif
++	code = jit_compile_method_with_opt (method, opt, jit_only, error);
++#ifdef HOST_WIN32
++	SetLastError (last_error);
++#endif
++	return code;
++}
++
+ gpointer
+ mono_jit_compile_method (MonoMethod *method, MonoError *error)
+ {

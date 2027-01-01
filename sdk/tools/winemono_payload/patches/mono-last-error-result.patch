@@ -1,0 +1,12 @@
+--- a/mcs/class/corlib/System.Runtime.InteropServices/Marshal.cs
++++ b/mcs/class/corlib/System.Runtime.InteropServices/Marshal.cs
+@@ -578,7 +578,8 @@
+ #if FULL_AOT_RUNTIME
+ 			throw new PlatformNotSupportedException ();
+ #else
+-			throw new NotImplementedException ();
++			int error = GetLastWin32Error ();
++			return error < 0 ? error : (error & 0xFFFF) | unchecked ((int)0x80070000);
+ #endif
+ 		}
+ 

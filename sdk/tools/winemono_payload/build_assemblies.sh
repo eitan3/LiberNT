@@ -44,6 +44,7 @@ if [ ! -d "$M/.git" ]; then
     git -C "$M" apply "$HERE/patches/mono-type-is-equivalent.patch"
     git -C "$M" apply "$HERE/patches/mono-variant-clear-byref.patch"
     git -C "$M" apply "$HERE/patches/mono-method-flags.patch"
+    git -C "$M" apply "$HERE/patches/mono-last-error-result.patch"
     git -C "$E/corefx" apply "$HERE/patches/corefx-certificatechoices.patch"
     git -C "$E/corefx" apply "$HERE/patches/corefx-pipe-end-wait-closed.patch"
     git -C "$E/corefx" apply "$HERE/patches/corefx-linq-type-descriptors.patch"
