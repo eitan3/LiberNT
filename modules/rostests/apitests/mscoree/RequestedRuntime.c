@@ -217,6 +217,22 @@ static void TestBuffers(ICLRMetaHostPolicy *Policy)
     IStream_Release(Stream);
 
     Stream = CreateConfig(SupportedConfig);
+    lstrcpyW(Version, L"");
+    lstrcpyW(ImageVersion, L"untouched");
+    VersionLength = RTL_NUMBER_OF(Version);
+    ImageLength = 0;
+    Info = NULL;
+    hr = ICLRMetaHostPolicy_GetRequestedRuntime(Policy, 0, NULL, Stream, Version, &VersionLength,
+                                                ImageVersion, &ImageLength, NULL, &IID_ICLRRuntimeInfo, (void **)&Info);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
+    ok(Info == NULL, "got a runtime with a small image version buffer\n");
+    ok(!lstrcmpW(Version, v4), "got the version %S\n", Version);
+    ok(VersionLength == RTL_NUMBER_OF(v4), "got the version length %lu\n", VersionLength);
+    ok(!lstrcmpW(ImageVersion, L"untouched"), "image version changed to %S\n", ImageVersion);
+    ok(ImageLength == 1, "got the image version length %lu\n", ImageLength);
+    IStream_Release(Stream);
+
+    Stream = CreateConfig(SupportedConfig);
     VersionLength = ImageLength = 0;
     Info = NULL;
     hr = ICLRMetaHostPolicy_GetRequestedRuntime(Policy, 0, NULL, Stream, NULL, &VersionLength,
@@ -245,6 +261,44 @@ static void TestBuffers(ICLRMetaHostPolicy *Policy)
     ok_hex(hr, E_POINTER);
     ok(!lstrcmpW(ImageVersion, L"untouched"), "image version changed to %S\n", ImageVersion);
     IStream_Release(Stream);
+}
+
+static void TestMissingRuntimes(ICLRMetaHostPolicy *Policy)
+{
+    static const struct
+    {
+        const char *Name;
+        const char *Config;
+    } Configs[] =
+    {
+        { "supportedRuntime v9.9.9", STARTUP(SUPPORTED("v9.9.9")) },
+        { "supportedRuntime v3.5", STARTUP(SUPPORTED("v3.5")) },
+        { "requiredRuntime v9.9.9", STARTUP(REQUIRED("v9.9.9")) },
+    };
+    static const DWORD Flags[] = { 0, METAHOST_POLICY_APPLY_UPGRADE_POLICY };
+    unsigned int i, j, k;
+
+    for (i = 0; i < RTL_NUMBER_OF(Configs); i++)
+    {
+        for (j = 0; j < RTL_NUMBER_OF(Flags); j++)
+        {
+            for (k = 0; k < 2; k++)
+            {
+                IStream *Stream = CreateConfig(Configs[i].Config);
+                ICLRRuntimeInfo *Info = NULL;
+                HRESULT hr;
+
+                hr = ICLRMetaHostPolicy_GetRequestedRuntime(Policy, Flags[j], k ? ManagedPath : NULL, Stream,
+                                                            NULL, NULL, NULL, NULL, NULL,
+                                                            &IID_ICLRRuntimeInfo, (void **)&Info);
+                ok(hr == CLR_E_SHIM_RUNTIME, "%s, flags %lx, %s: got %08lx\n", Configs[i].Name, Flags[j],
+                   k ? "managed binary" : "no binary", hr);
+                if (Info)
+                    ICLRRuntimeInfo_Release(Info);
+                IStream_Release(Stream);
+            }
+        }
+    }
 }
 
 START_TEST(RequestedRuntime)
@@ -294,6 +348,7 @@ START_TEST(RequestedRuntime)
         for (i = 0; i < RTL_NUMBER_OF(Requests); i++)
             TestRequest(Policy, i);
         TestBuffers(Policy);
+        TestMissingRuntimes(Policy);
         ICLRMetaHostPolicy_Release(Policy);
     }
 
