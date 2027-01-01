@@ -263,6 +263,7 @@ FatLogOf(
 #pragma alloc_text(PAGE, FatLookupFileAllocation)
 #pragma alloc_text(PAGE, FatLookupFileAllocationSize)
 #pragma alloc_text(PAGE, FatMergeAllocation)
+#pragma alloc_text(PAGE, FatMarkFatSectorsDirty)
 #pragma alloc_text(PAGE, FatSetFatEntry)
 #pragma alloc_text(PAGE, FatSetFatRun)
 #pragma alloc_text(PAGE, FatSetupAllocationSupport)
@@ -3752,6 +3753,56 @@ Arguments:
 }
 
 
+static
+VOID
+FatMarkFatSectorsDirty (
+    IN PVCB Vcb,
+    IN PBCB Bcb,
+    IN LBO StartSectorLbo,
+    IN LBO FinalSectorLbo
+    )
+
+/*++
+
+Routine Description:
+
+    This routine marks pinned sectors of the fat dirty after they changed.
+    The marks set before the change do not last when the sectors are written
+    in between.  The dirty fat Mcb comes first: a write that finds the page
+    dirty looks there for the sectors.
+
+Arguments:
+
+    Vcb - Supplies the Vcb of the volume
+
+    Bcb - Supplies the Bcb that pins the sectors
+
+    StartSectorLbo - Supplies the first sector that changed
+
+    FinalSectorLbo - Supplies the last sector that changed
+
+Return Value:
+
+    None.
+
+--*/
+
+{
+    ULONG SectorSize = 1 << Vcb->AllocationSupport.LogOfBytesPerSector;
+
+    PAGED_CODE();
+
+    NT_ASSERT( StartSectorLbo <= FinalSectorLbo );
+
+    FatAddMcbEntry( Vcb, &Vcb->DirtyFatMcb,
+                    (VBO) StartSectorLbo,
+                    StartSectorLbo,
+                    (ULONG)(FinalSectorLbo - StartSectorLbo) + SectorSize );
+
+    CcSetDirtyPinnedData( Bcb, NULL );
+}
+
+
 _Requires_lock_held_(_Global_critical_region_)
 VOID
 FatSetFatEntry (
@@ -3975,6 +4026,8 @@ Arguments:
             FatUnlockFreeClusterBitMap( Vcb );
             ReleaseMutex = FALSE;
 
+            FatMarkFatSectorsDirty( Vcb, Bcb, OffsetIntoVolumeFile & ~(SectorSize - 1), Lbo );
+
         } else if (Vcb->AllocationSupport.FatIndexBitSize == 32) {
 
             //
@@ -4031,6 +4084,8 @@ Arguments:
             ReleaseMutex = FALSE;
 #endif // ALPHA
 
+            FatMarkFatSectorsDirty( Vcb, Bcb, Lbo, Lbo );
+
         } else {
 
             //
@@ -4080,6 +4135,8 @@ Arguments:
             FatUnlockFreeClusterBitMap( Vcb );
             ReleaseMutex = FALSE;
 #endif // ALPHA
+
+            FatMarkFatSectorsDirty( Vcb, Bcb, Lbo, Lbo );
         }
 
     } _SEH2_FINALLY {
@@ -4338,6 +4395,8 @@ Return Value:
             FatUnlockFreeClusterBitMap( Vcb );
             ReleaseMutex = FALSE;
 
+            FatMarkFatSectorsDirty( Vcb, SavedBcbs[0][0], StartSectorLbo, FinalSectorLbo );
+
         } else if (Vcb->AllocationSupport.FatIndexBitSize == 32) {
 
             //
@@ -4456,6 +4515,11 @@ Return Value:
                 FatUnlockFreeClusterBitMap( Vcb );
                 ReleaseMutex = FALSE;
 #endif // ALPHA
+
+                for (Page = 0; (Page < COUNTSAVEDBCBS) && (SavedBcbs[Page][0] != NULL); Page++) {
+
+                    FatMarkFatSectorsDirty( Vcb, SavedBcbs[Page][0], StartSectorLbo, FinalSectorLbo );
+                }
 
                 {
                     ULONG i;
@@ -4604,6 +4668,11 @@ Return Value:
             FatUnlockFreeClusterBitMap( Vcb );
             ReleaseMutex = FALSE;
 #endif // ALPHA
+
+            for (Page = 0; (Page < COUNTSAVEDBCBS) && (SavedBcbs[Page][0] != NULL); Page++) {
+
+                FatMarkFatSectorsDirty( Vcb, SavedBcbs[Page][0], StartSectorLbo, FinalSectorLbo );
+            }
         }
 
     } _SEH2_FINALLY {
