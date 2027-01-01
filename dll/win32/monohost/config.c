@@ -347,8 +347,19 @@ static HRESULT parse_startup(ConfigFileHandler *This, ISAXAttributes *pAttr)
     HRESULT hr;
 
     hr = ISAXAttributes_getValueFromName(pAttr, empty, 0, legacy, lstrlenW(legacy), &value, &value_size);
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr))
+    {
+        FIXME("useLegacyV2RuntimeActivationPolicy=%s not implemented\n", debugstr_wn(value, value_size));
+        if (value_size == 4 && !_wcsnicmp(value, L"true", 4))
+            This->result->config_flags = METAHOST_CONFIG_FLAGS_LEGACY_V2_ACTIVATION_POLICY_TRUE;
+        else if (value_size == 5 && !_wcsnicmp(value, L"false", 5))
+            This->result->config_flags = METAHOST_CONFIG_FLAGS_LEGACY_V2_ACTIVATION_POLICY_FALSE;
+    }
+#else
     if (SUCCEEDED(hr))
         FIXME("useLegacyV2RuntimeActivationPolicy=%s not implemented\n", debugstr_wn(value, value_size));
+#endif
     hr = S_OK;
 
     return hr;
@@ -840,6 +851,7 @@ static void init_config(parsed_config_file *config)
     list_init(&config->supported_runtimes);
 #ifdef __LIBERNT__
     config->required_runtime = NULL;
+    config->config_flags = METAHOST_CONFIG_FLAGS_LEGACY_V2_ACTIVATION_POLICY_UNSET;
 #endif
     config->private_path = NULL;
 #ifdef __LIBERNT__

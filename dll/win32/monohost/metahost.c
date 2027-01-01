@@ -1462,6 +1462,76 @@ static ULONG WINAPI metahostpolicy_Release(ICLRMetaHostPolicy *iface)
     return 1;
 }
 
+#ifdef __LIBERNT__
+static HRESULT select_runtime(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
+    IStream *config_stream, DWORD startup_flags, DWORD runtimeinfo_flags,
+    BOOL legacy, DWORD *policy_flags, ICLRRuntimeInfo **result);
+
+static HRESULT WINAPI metahostpolicy_GetRequestedRuntime(ICLRMetaHostPolicy *iface, METAHOST_POLICY_FLAGS dwPolicyFlags,
+    LPCWSTR pwzBinary, IStream *pCfgStream, LPWSTR pwzVersion, DWORD *pcchVersion,
+    LPWSTR pwzImageVersion, DWORD *pcchImageVersion, DWORD *pdwConfigFlags, REFIID riid,
+    LPVOID *ppRuntime)
+{
+    ICLRRuntimeInfo *result;
+    HRESULT hr;
+    WCHAR filename[MAX_PATH], version[MAX_PATH];
+    DWORD version_len = ARRAY_SIZE(version), config_flags, flags = 0;
+    const WCHAR *path = pwzBinary;
+
+    TRACE("%d %s %p %s %p %p %p %p %s %p\n", dwPolicyFlags, debugstr_w(pwzBinary), pCfgStream,
+        debugstr_w(pwzVersion), pcchVersion, pwzImageVersion, pcchImageVersion, pdwConfigFlags,
+        debugstr_guid(riid), ppRuntime);
+
+    if ((pwzVersion && !pcchVersion) || (pwzImageVersion && !pcchImageVersion))
+        return E_POINTER;
+
+    if (dwPolicyFlags & METAHOST_POLICY_USE_PROCESS_IMAGE_PATH)
+    {
+        GetModuleFileNameW(0, filename, MAX_PATH);
+        path = filename;
+    }
+
+    if (dwPolicyFlags & METAHOST_POLICY_APPLY_UPGRADE_POLICY)
+        flags |= RUNTIME_INFO_UPGRADE_VERSION;
+
+    hr = select_runtime(path, pwzVersion && pwzVersion[0] ? pwzVersion : NULL, NULL, pCfgStream,
+        0, flags, FALSE, &config_flags, &result);
+    if (FAILED(hr))
+        return hr;
+
+    hr = ICLRRuntimeInfo_GetVersionString(result, version, &version_len);
+
+    if (SUCCEEDED(hr) && pcchVersion)
+    {
+        if (pwzVersion && *pcchVersion < version_len)
+            hr = E_NOT_SUFFICIENT_BUFFER;
+        else if (pwzVersion)
+            memcpy(pwzVersion, version, version_len * sizeof(WCHAR));
+        *pcchVersion = version_len;
+    }
+
+    if (SUCCEEDED(hr) && pcchImageVersion)
+    {
+        if (pwzImageVersion && !*pcchImageVersion)
+            hr = E_NOT_SUFFICIENT_BUFFER;
+        else if (pwzImageVersion)
+            pwzImageVersion[0] = 0;
+        *pcchImageVersion = 1;
+    }
+
+    if (SUCCEEDED(hr) && pdwConfigFlags)
+        *pdwConfigFlags = config_flags;
+
+    if (SUCCEEDED(hr) && ppRuntime)
+        hr = ICLRRuntimeInfo_QueryInterface(result, riid, ppRuntime);
+
+    ICLRRuntimeInfo_Release(result);
+
+    TRACE("<- 0x%08lx\n", hr);
+
+    return hr;
+}
+#else
 static HRESULT WINAPI metahostpolicy_GetRequestedRuntime(ICLRMetaHostPolicy *iface, METAHOST_POLICY_FLAGS dwPolicyFlags,
     LPCWSTR pwzBinary, IStream *pCfgStream, LPWSTR pwzVersion, DWORD *pcchVersion,
     LPWSTR pwzImageVersion, DWORD *pcchImageVersion, DWORD *pdwConfigFlags, REFIID riid,
@@ -1495,7 +1565,7 @@ static HRESULT WINAPI metahostpolicy_GetRequestedRuntime(ICLRMetaHostPolicy *ifa
     if(dwPolicyFlags & METAHOST_POLICY_APPLY_UPGRADE_POLICY)
         flags |= RUNTIME_INFO_UPGRADE_VERSION;
 
-    hr = get_runtime_info(path, pwzVersion && pwzVersion[0] ? pwzVersion : NULL, NULL, pCfgStream, 0, flags, FALSE, &result);
+    hr = get_runtime_info(path, pwzImageVersion, NULL, pCfgStream, 0, flags, FALSE, &result);
     if (SUCCEEDED(hr))
     {
         if (pwzImageVersion)
@@ -1513,6 +1583,7 @@ static HRESULT WINAPI metahostpolicy_GetRequestedRuntime(ICLRMetaHostPolicy *ifa
 
     return hr;
 }
+#endif
 
 static const struct ICLRMetaHostPolicyVtbl CLRMetaHostPolicy_vtbl =
 {
@@ -2235,9 +2306,16 @@ done:
     return result;
 }
 
+#ifdef __LIBERNT__
+/* policy_flags asks for the rules of ICLRMetaHostPolicy: requiredRuntime counts, and a runtime that the configuration names is the only choice. */
+static HRESULT select_runtime(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
+    IStream *config_stream, DWORD startup_flags, DWORD runtimeinfo_flags,
+    BOOL legacy, DWORD *policy_flags, ICLRRuntimeInfo **result)
+#else
 HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
     IStream *config_stream, DWORD startup_flags, DWORD runtimeinfo_flags,
     BOOL legacy, ICLRRuntimeInfo **result)
+#endif
 {
     static const WCHAR dotconfig[] = {'.','c','o','n','f','i','g',0};
     static const DWORD supported_startup_flags = 0;
@@ -2248,6 +2326,11 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
     WCHAR local_config_file[MAX_PATH];
     HRESULT hr;
     parsed_config_file parsed_config;
+
+#ifdef __LIBERNT__
+    if (policy_flags)
+        *policy_flags = METAHOST_CONFIG_FLAGS_LEGACY_V2_ACTIVATION_POLICY_UNSET;
+#endif
 
     if (startup_flags & ~supported_startup_flags)
         FIXME("unsupported startup flags %lx\n", startup_flags & ~supported_startup_flags);
@@ -2287,8 +2370,17 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
                 }
             }
 #ifdef __LIBERNT__
-            if (!found && list_empty(&parsed_config.supported_runtimes) && parsed_config.required_runtime)
-                found = SUCCEEDED(get_runtime(parsed_config.required_runtime, TRUE, &IID_ICLRRuntimeInfo, (void**)result));
+            if (policy_flags && SUCCEEDED(parsed_config.parse_result))
+            {
+                *policy_flags = parsed_config.config_flags;
+                if (!found && list_empty(&parsed_config.supported_runtimes) && parsed_config.required_runtime)
+                    found = SUCCEEDED(get_runtime(parsed_config.required_runtime, TRUE, &IID_ICLRRuntimeInfo, (void**)result));
+                if (!found && (!list_empty(&parsed_config.supported_runtimes) || parsed_config.required_runtime))
+                {
+                    free_parsed_config_file(&parsed_config);
+                    return CLR_E_SHIM_RUNTIME;
+                }
+            }
 #endif
         }
         else
@@ -2310,6 +2402,9 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
 
         version = local_version;
 
+#ifdef __LIBERNT__
+        if (FAILED(hr) && policy_flags) return CLR_E_SHIM_RUNTIME;
+#endif
         if (FAILED(hr)) return hr;
 
         /* When running an executable, specifically when getting the version number from
@@ -2374,3 +2469,13 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
 
     return CLR_E_SHIM_RUNTIME;
 }
+
+#ifdef __LIBERNT__
+HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
+    IStream *config_stream, DWORD startup_flags, DWORD runtimeinfo_flags,
+    BOOL legacy, ICLRRuntimeInfo **result)
+{
+    return select_runtime(exefile, version, config_file, config_stream, startup_flags,
+        runtimeinfo_flags, legacy, NULL, result);
+}
+#endif

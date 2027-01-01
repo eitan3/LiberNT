@@ -149,6 +149,7 @@ typedef struct parsed_config_file
     struct list supported_runtimes;
 #ifdef __LIBERNT__
     WCHAR *required_runtime;
+    DWORD config_flags;
 #endif
     LPWSTR private_path;
 #ifdef __LIBERNT__
