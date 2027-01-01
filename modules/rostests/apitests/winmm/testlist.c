@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_approuting(void);
 extern void func_avitime(void);
 extern void func_defaultchange(void);
 extern void func_mapper(void);
@@ -18,6 +19,7 @@ extern void func_wavefile(void);
 
 const struct test winetest_testlist[] =
 {
+    { "approuting", func_approuting },
     { "avitime", func_avitime },
     { "defaultchange", func_defaultchange },
     { "mapper", func_mapper },
