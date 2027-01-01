@@ -1,0 +1,22 @@
+diff --git a/mcs/class/corlib/System.Runtime.CompilerServices/RuntimeHelpers.cs b/mcs/class/corlib/System.Runtime.CompilerServices/RuntimeHelpers.cs
+index 068e74e2c5..6cc956d04f 100644
+--- a/mcs/class/corlib/System.Runtime.CompilerServices/RuntimeHelpers.cs
++++ b/mcs/class/corlib/System.Runtime.CompilerServices/RuntimeHelpers.cs
+@@ -106,9 +106,16 @@ public static bool TryEnsureSufficientExecutionStack ()
+ 			return SufficientExecutionStack ();
+ 		}
+ 
+-//		[MonoTODO("Currently a no-op")]
+ 		public static void ExecuteCodeWithGuaranteedCleanup (TryCode code, CleanupCode backoutCode, Object userData)
+ 		{
++			bool exceptionThrown = true;
++
++			try {
++				code (userData);
++				exceptionThrown = false;
++			} finally {
++				backoutCode (userData, exceptionThrown);
++			}
+ 		}
+ 
+ //		[MonoTODO("Currently a no-op")]

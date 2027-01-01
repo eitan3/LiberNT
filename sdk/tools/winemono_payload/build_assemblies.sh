@@ -37,6 +37,7 @@ if [ ! -d "$M/.git" ]; then
     git -C "$M" apply "$HERE/patches/mono-linq-type-descriptors.patch"
     git -C "$M" apply "$HERE/patches/mono-enumvariant-marshaler.patch"
     git -C "$M" apply "$HERE/patches/mono-console-invalid-handles.patch"
+    git -C "$M" apply "$HERE/patches/mono-guaranteed-cleanup.patch"
     git -C "$E/corefx" apply "$HERE/patches/corefx-certificatechoices.patch"
     git -C "$E/corefx" apply "$HERE/patches/corefx-pipe-end-wait-closed.patch"
     git -C "$E/corefx" apply "$HERE/patches/corefx-linq-type-descriptors.patch"
