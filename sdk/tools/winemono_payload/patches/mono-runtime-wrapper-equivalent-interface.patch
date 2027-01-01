@@ -1,0 +1,16 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -3006,6 +3006,13 @@
+ 			mono_custom_attrs_free (cinfo);
+ 	}
+ 
++	if (mono_class_is_interface (itf) && mono_class_interface_offset (klass, itf) < 0) {
++		/* an embedded copy can lack methods, so use the interface that the class implements */
++		int const equivalent = mono_class_find_equivalent_interface (klass, itf);
++		if (equivalent >= 0)
++			itf = m_class_get_interfaces_packed (klass) [equivalent];
++	}
++
+ 	iface = cominterop_get_default_iface(itf);
+ 	if (iface == mono_class_get_iunknown_class ()) {
+ 		start_slot = 3;

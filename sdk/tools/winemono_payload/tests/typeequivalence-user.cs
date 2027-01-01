@@ -5,8 +5,14 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-using System; using Te;
+using System; using System.Runtime.InteropServices; using Te;
 static class U {
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Number(IntPtr self, int a, out int result);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Plain(IntPtr self, out int result);
+  static T Slot<T>(IntPtr p, int n) { return (T)(object)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(p), n * IntPtr.Size), typeof(T)); }
+  static bool Same(object o, Type copy, string name) {
+    IntPtr mine = Marshal.GetComInterfaceForObject(o, copy), own = Marshal.GetComInterfaceForObject(o, o.GetType().GetInterface(name));
+    bool r = mine == own; Marshal.Release(mine); Marshal.Release(own); return r; }
   static int bad; static void C(string n, bool ok) { Console.WriteLine((ok ? "ok   " : "FAIL ") + n); if (!ok) bad++; }
   static void T(string n, Func<bool> f) { bool r = false; try { r = f(); } catch (Exception e) { n += " [" + e.GetType().Name + "]"; } C(n, r); }
   static int Main() {
@@ -53,6 +59,14 @@ static class U {
     T("IsEquivalentTo", () => { Type other = o.GetType().GetInterface("Te.IFactory"); return other != mine && mine.IsEquivalentTo(other); });
     T("IsAssignableFrom", () => mine.IsAssignableFrom(o.GetType()));
     T("IsInstanceOfType", () => mine.IsInstanceOfType(o));
+    object q = ((IFactory)o).Third();
+    T("COM pointer of an empty copy", () => Same(q, typeof(IOpaque), "Te.IOpaque"));
+    T("COM pointer of a copy with gaps", () => Same(o, typeof(IFactory), "Te.IFactory"));
+    T("COM pointer of a copy with many gaps", () => Same(o, typeof(IMany), "Te.IMany"));
+    /* without the right table these calls would crash */
+    T("native call through an empty copy", () => { if (!Same(q, typeof(IOpaque), "Te.IOpaque")) return false; IntPtr p = Marshal.GetComInterfaceForObject(q, typeof(IOpaque)); int v; int h = Slot<Plain>(p, 3)(p, out v); Marshal.Release(p); return h == 0 && v == 7; });
+    T("native call after a gap", () => { if (!Same(o, typeof(IFactory), "Te.IFactory")) return false; IntPtr p = Marshal.GetComInterfaceForObject(o, typeof(IFactory)); int v; int h = Slot<Number>(p, 4)(p, 21, out v); Marshal.Release(p); return h == 0 && v == 42; });
+    T("native call after many gaps", () => { if (!Same(o, typeof(IMany), "Te.IMany")) return false; IntPtr p = Marshal.GetComInterfaceForObject(o, typeof(IMany)); int v; int h = Slot<Number>(p, 3 + 38)(p, 38, out v); Marshal.Release(p); return h == 0 && v == 3838; });
     Console.WriteLine(bad + " failures"); return bad;
   }
 }
