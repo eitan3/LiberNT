@@ -214,7 +214,7 @@ CheckStructure(const PAGE_ROWS *Rows)
     ok(Index >= 0, "The Display section has no Display resolution row\n");
     if (Index >= 0)
         Order[Count++] = Index;
-    Index = FindRow(Rows, L"Sound", L"Choice", L"Choose where to play sound");
+    Index = FindRow(Rows, L"Sound", L"Choice", L"Select output device");
     ok(Audio ? Index >= 0 : Index < 0, "The output device row is %s although the machine %s an output device\n",
        Index >= 0 ? "shown" : "hidden", Audio ? "has" : "has no");
     if (Index >= 0)
