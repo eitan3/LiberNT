@@ -38,8 +38,9 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-wrapper-equivalent-interface.patch` | Native code that got a .NET object through an embedded copy of an interface called functions that the COM table did not have, because the table was built from the copy and the copy leaves out unused methods. The table now comes from the interface that the class implements. Visual Studio crashed inside a COM call when a debug run started, and the editor tab was lost. | `tests/typeequivalence-*.cs`, six more checks with the results of Windows 11: 6 failures before, 0 after, x64 and x86. |
 | `mono-runtime-wrapper-struct-variant-owner.patch` | Mono freed a VARIANT inside a structure, class or array while it read it, also when it belonged to the native caller, who then freed it again. VARIANTs that Mono made itself were not freed. Visual Studio closed when a debug run started. | `tests/variantfield.cs`, 30 checks with the results of Windows 11: 15 failures before, 0 after, x64 and x86. |
 | `mono-runtime-wrapper-text-copies.patch` | For `out` and `ref` strings, string fields and string arrays native code got a pointer into the managed string instead of a copy that it may change, keep or free. Visual Studio closed at the first typed letter. | `tests/stringowner.cs`, 31 checks with the results of Windows 11: before, 2 failures and then the program ends with a damaged heap; 0 failures after, x64 and x86. |
+| `mono-runtime-written-by-callbacks.patch` | Values that .NET code writes into the memory of a native caller, and `ref` parameters. Mono took `[In]` and `[Out]` from the called method instead of the delegate, and reused the conversion of another delegate type. It did not free a string, structure or class that it replaced. It lost the third `[In, Out]` class argument. `[Out]` on a number or a string ended the program. New COM objects and arrays passed by `ref` were not taken over, `[In, Out] ref` gave null, and an interface without `[InterfaceType]` was read as a class. `ref` classes used stack memory that native code may free. | `tests/callbackmarshal.cs`, 31 checks without Currency: 22 failures before, and 2 more checks ended the program. `tests/references.cs`, 92 checks: 8 failures before, then the program crashes. 0 after in both. With the results of Windows 11, x64 and x86. |
 
-`build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come last, in this order.
+`build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come after it, in this order. `mono-runtime-written-by-callbacks.patch` changes code of several `wrapper` patches and comes after all of them.
 
 ## Result in a LiberNT virtual machine (amd64)
 
@@ -52,11 +53,10 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 - **Lists of COM objects.** Lists passed by reference and arrays of classes are unchanged and were not tested.
 - **IntelliSense.** The helper program VCPkgSrv.exe crashed in cpfe.dll each time a project loaded. Since LiberNT's .NET host starts the runtime version that a program asks for, it stays alive.
 - **Windows 11.** Only the tests that the table names "with the results of Windows 11" were compared with .NET Framework there.
-- **Native errors.** Mono does not turn a C++ exception or `RaiseException` into `SEHException`. No `catch` or `finally` runs and the program ends.
+- **Native errors.** Windows 11 turns a native `RaiseException` or C++ exception into an `SEHException` that .NET code can catch. Mono does not: no `catch` or `finally` runs and the program ends. `tests/nativeexception.cs` has 9 checks that pass on Windows 11. Here the program ends at the first one, x64 and x86. A fix needs unwind handlers in all compiled code on x64 and exception records on x86, in the JIT itself. It was left out because Visual Studio did not need it in the runs so far, and a mistake there would affect every .NET program.
 - **One crash.** Visual Studio crashed once after Ctrl+F5, when Mono released a COM object that was no longer valid. That was before `mono-runtime-wrapper-object-aggregation.patch`. It was not seen again, but the cause is unknown.
 - Opening a folder was not tested.
-- **Delegates.** `[In]` and `[Out]` on a `ref` parameter of a delegate are taken from the called method. Windows 11 takes them from the delegate.
-- **Replaced strings.** When managed code replaces a string that a native caller passed in a structure, class or array, the old one is not freed.
+- **`ref` classes set to null by native code.** .NET code gets null. Windows 11 fails there itself, so there is nothing to compare with.
 - Mono's own test suite was not run.
 
 ## How the tested build differed
@@ -94,6 +94,9 @@ csc -platform:x64 aggregate.cs
 csc -platform:x64 rcwidentity.cs
 csc -platform:x64 variantfield.cs
 csc -platform:x64 stringowner.cs
+csc -platform:x64 callbackmarshal.cs
+csc -platform:x64 references.cs
+csc -platform:x64 nativeexception.cs
 ```
 
 Use `-platform:x86` for the 32-bit runs. Each program prints its number of failures and returns it.
