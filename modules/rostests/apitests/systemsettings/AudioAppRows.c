@@ -327,11 +327,11 @@ START_TEST(AudioAppRows)
                 if (Found.Count == Base + 2 && Hidden.Count == 1 && Picker && Input)
                 {
                     Count = Ask(Picker, CB_GETCOUNT, 0, 0);
-                    ok(Count == (LRESULT)Renderers + 1, "The output picker lists %Id devices, expected %u and Default\n", Count, Renderers + 1);
+                    ok(Count == (LRESULT)Renderers + 1, "The output picker lists %Id devices, expected %u and Default\n", (INT_PTR)Count, Renderers + 1);
                     Count = Ask(Picker, CB_GETCURSEL, 0, 0);
-                    ok(Count == (LRESULT)Place + 1, "The output picker has %Id chosen, expected the assigned device at %u\n", Count, Place + 1);
+                    ok(Count == (LRESULT)Place + 1, "The output picker has %Id chosen, expected the assigned device at %u\n", (INT_PTR)Count, Place + 1);
                     Count = Ask(Input, CB_GETCOUNT, 0, 0);
-                    ok(Count == (LRESULT)Capturers + 1, "The input picker lists %Id devices, expected %u and Default\n", Count, Capturers + 1);
+                    ok(Count == (LRESULT)Capturers + 1, "The input picker lists %Id devices, expected %u and Default\n", (INT_PTR)Count, Capturers + 1);
                     ok(Ask(Input, CB_GETCURSEL, 0, 0) == 0, "The input picker does not start at Default\n");
 
                     /* Choosing Default returns the program to the default device, and the picker keeps showing it */
