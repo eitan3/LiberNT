@@ -1,0 +1,227 @@
+--- a/mono/metadata/marshal.c
++++ b/mono/metadata/marshal.c
+@@ -276,6 +276,7 @@
+ 		register_icall (monoeg_g_free, mono_icall_sig_void_ptr, FALSE);
+ 		register_icall (mono_object_isinst_icall, mono_icall_sig_object_object_ptr, TRUE);
+ 		register_icall (mono_struct_delete_old, mono_icall_sig_void_ptr_ptr, FALSE);
++		register_icall (mono_struct_clear_variants, mono_icall_sig_void_ptr_ptr, FALSE);
+ 		register_icall (mono_delegate_begin_invoke, mono_icall_sig_object_object_ptr, FALSE);
+ 		register_icall (mono_delegate_end_invoke, mono_icall_sig_object_object_ptr, FALSE);
+ 		register_icall (mono_gc_wbarrier_generic_nostore_internal, mono_icall_sig_void_ptr, FALSE);
+@@ -5744,9 +5745,60 @@
+ 	return res;
+ }
+ 
++/*
++ * Clear the VARIANTs of a native structure that the marshaller owns, nested structures included.
++ */
++void
++mono_struct_clear_variants (MonoClass *klass, char *ptr)
++{
++#ifndef DISABLE_COM
++	if (m_class_get_parent (klass) && !m_class_is_blittable (klass))
++		mono_struct_clear_variants (m_class_get_parent (klass), ptr);
++
++	MonoMarshalType *info = mono_marshal_load_type_info (klass);
++
++	for (int i = 0; i < info->num_fields; i++) {
++		MonoMarshalConv conv;
++		MonoType *ftype = info->fields [i].field->type;
++		char *cpos = ptr + info->fields [i].offset;
++
++		if (ftype->attrs & FIELD_ATTRIBUTE_STATIC)
++			continue;
++
++		MonoMarshalNative const native = (MonoMarshalNative)mono_type_to_unmanaged (ftype, info->fields [i].mspec, TRUE,
++			m_class_is_unicode (klass), &conv);
++
++		if (conv == MONO_MARSHAL_CONV_NONE && native == MONO_NATIVE_STRUCT && ftype->type == MONO_TYPE_OBJECT) {
++			mono_cominterop_clear_variant (cpos);
++		} else if (MONO_TYPE_ISSTRUCT (ftype) || conv == MONO_MARSHAL_CONV_OBJECT_STRUCT) {
++			MonoClass *fclass = mono_class_from_mono_type_internal (ftype);
++			if (!m_class_is_blittable (fclass))
++				mono_struct_clear_variants (fclass, cpos);
++		} else if (conv == MONO_MARSHAL_CONV_ARRAY_BYVALARRAY && info->fields [i].mspec) {
++			MonoClass *eklass = m_class_get_element_class (mono_class_from_mono_type_internal (ftype));
++			if (m_class_get_byval_arg (eklass)->type == MONO_TYPE_VALUETYPE && !m_class_is_enumtype (eklass) && !m_class_is_blittable (eklass)) {
++				int const esize = mono_class_native_size (eklass, NULL);
++				for (int j = 0; j < info->fields [i].mspec->data.array_data.num_elem; j++)
++					mono_struct_clear_variants (eklass, cpos + j * esize);
++			}
++		}
++	}
++#endif
++}
++
++static void
++mono_struct_delete_fields (MonoClass *klass, char *ptr);
++
+ void
+ mono_struct_delete_old (MonoClass *klass, char *ptr)
+ {
++	mono_struct_clear_variants (klass, ptr);
++	mono_struct_delete_fields (klass, ptr);
++}
++
++static void
++mono_struct_delete_fields (MonoClass *klass, char *ptr)
++{
+ 	MonoMarshalType *info;
+ 	int i;
+ 
+@@ -5768,7 +5820,7 @@
+ 		switch (conv) {
+ 		case MONO_MARSHAL_CONV_NONE:
+ 			if (MONO_TYPE_ISSTRUCT (ftype)) {
+-				mono_struct_delete_old (ftype->data.klass, cpos);
++				mono_struct_delete_fields (ftype->data.klass, cpos);
+ 				continue;
+ 			}
+ 			break;
+--- a/mono/metadata/marshal-ilgen.c
++++ b/mono/metadata/marshal-ilgen.c
+@@ -1257,9 +1257,6 @@
+ 					mono_mb_emit_ldloc (mb, 0);
+ 					mono_mb_emit_managed_call (mb, mono_get_Marshal_GetObjectForNativeVariant (), NULL);
+ 					mono_mb_emit_byte (mb, CEE_STIND_REF);
+-
+-					mono_mb_emit_ldloc (mb, 0);
+-					mono_mb_emit_managed_call (mb, mono_get_Variant_Clear (), NULL);
+ 				}
+ 				else {
+ 					mono_mb_emit_ldloc (mb, 0);
+@@ -3303,6 +3300,13 @@
+ 			mono_mb_emit_ldloc (mb, dest_ptr);
+ 			mono_mb_emit_stloc (mb, 1);
+ 
++			if (t->attrs & PARAM_ATTRIBUTE_IN) {
++				mono_mb_emit_byte (mb, MONO_CUSTOM_PREFIX);
++				mono_mb_emit_op (mb, CEE_MONO_CLASSCONST, eklass);
++				mono_mb_emit_ldloc (mb, 1);
++				mono_mb_emit_icall (mb, mono_struct_clear_variants);
++			}
++
+ 			emit_struct_conv_full (mb, eklass, FALSE, 0, (MonoMarshalNative)-1);
+ 		}
+ 		else {
+@@ -5347,6 +5351,11 @@
+ 				
+ 		/* emit valuetype conversion code */
+ 		emit_struct_conv (mb, klass, TRUE);
++
++		mono_mb_emit_byte (mb, MONO_CUSTOM_PREFIX);
++		mono_mb_emit_op (mb, CEE_MONO_CLASSCONST, klass);
++		mono_mb_emit_ldloc (mb, m->vtaddr_var);
++		mono_mb_emit_icall (mb, mono_struct_clear_variants);
+ 		break;
+ 
+ 	case MARSHAL_ACTION_MANAGED_CONV_IN:
+@@ -5399,6 +5408,14 @@
+ 		mono_mb_emit_ldarg (mb, argnum);
+ 		mono_mb_emit_stloc (mb, 1);
+ 
++		if (t->byref && !(t->attrs & PARAM_ATTRIBUTE_OUT)) {
++			/* the new VARIANTs replace the ones of the caller */
++			mono_mb_emit_byte (mb, MONO_CUSTOM_PREFIX);
++			mono_mb_emit_op (mb, CEE_MONO_CLASSCONST, klass);
++			mono_mb_emit_ldloc (mb, 1);
++			mono_mb_emit_icall (mb, mono_struct_clear_variants);
++		}
++
+ 		/* emit valuetype conversion code */
+ 		emit_struct_conv (mb, klass, FALSE);
+ 
+@@ -6101,9 +6118,15 @@
+ 				mono_mb_emit_stloc (mb, 0);
+ 
+ 				/* Always convert value if we made a new object */
+-				if (t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT))
++				if (t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT)) {
+ 					emit_struct_conv (mb, klass, TRUE);
+ 
++					mono_mb_emit_byte (mb, MONO_CUSTOM_PREFIX);
++					mono_mb_emit_op (mb, CEE_MONO_CLASSCONST, klass);
++					mono_mb_emit_ldloc (mb, conv_arg);
++					mono_mb_emit_icall (mb, mono_struct_clear_variants);
++				}
++
+ 				if (m->orig_conv_args [argnum]) {
+ 					/* 
+ 					 * If the native function changed the pointer, then convert/free
+@@ -6372,6 +6395,13 @@
+ 			/* Set dest */
+ 			mono_mb_emit_ldarg (mb, argnum);
+ 			mono_mb_emit_stloc (mb, 1);
++
++			if (t->attrs & PARAM_ATTRIBUTE_IN) {
++				mono_mb_emit_byte (mb, MONO_CUSTOM_PREFIX);
++				mono_mb_emit_op (mb, CEE_MONO_CLASSCONST, klass);
++				mono_mb_emit_ldloc (mb, 1);
++				mono_mb_emit_icall (mb, mono_struct_clear_variants);
++			}
+ 			
+ 			/* emit valuetype conversion code */
+ 			emit_struct_conv (mb, klass, FALSE);
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -5927,6 +5927,14 @@
+ 	HANDLE_FUNCTION_RETURN ();
+ }
+ 
++void
++mono_cominterop_clear_variant (gpointer variant)
++{
++	ERROR_DECL (error);
++	mono_runtime_invoke_checked (mono_get_Variant_Clear (), variant, NULL, error);
++	mono_error_cleanup (error);
++}
++
+ static void
+ cominterop_lparray_clear (char *elements, uintptr_t count, MonoMarshalNative native)
+ {
+@@ -5934,9 +5942,7 @@
+ 
+ 	for (uintptr_t i = 0; i < count; i++, elements += size) {
+ 		if (native == MONO_NATIVE_STRUCT) {
+-			ERROR_DECL (error);
+-			mono_runtime_invoke_checked (mono_get_Variant_Clear (), elements, NULL, error);
+-			mono_error_cleanup (error);
++			mono_cominterop_clear_variant (elements);
+ 		} else {
+ 			mono_IUnknown_Release (*(MonoIUnknown **)elements);
+ 		}
+--- a/mono/metadata/cominterop.h
++++ b/mono/metadata/cominterop.h
+@@ -79,6 +79,9 @@
+ gboolean
+ mono_cominterop_is_interface (MonoClass* klass);
+ 
++void
++mono_cominterop_clear_variant (gpointer variant);
++
+ gboolean
+ mono_cominterop_is_rcw_method (MonoMethod *method);
+ 
+--- a/mono/metadata/marshal.h
++++ b/mono/metadata/marshal.h
+@@ -593,6 +593,10 @@
+ 
+ ICALL_EXTERN_C
+ void 
++mono_struct_clear_variants (MonoClass *klass, char *ptr);
++
++ICALL_EXTERN_C
++void 
+ mono_struct_delete_old (MonoClass *klass, char *ptr);
+ 
+ int
+--- a/mono/metadata/jit-icall-reg.h
++++ b/mono/metadata/jit-icall-reg.h
+@@ -308,6 +308,7 @@
+ MONO_JIT_ICALL (mono_string_utf16_to_builder2) \
+ MONO_JIT_ICALL (mono_string_utf8_to_builder) \
+ MONO_JIT_ICALL (mono_string_utf8_to_builder2) \
++MONO_JIT_ICALL (mono_struct_clear_variants) \
+ MONO_JIT_ICALL (mono_struct_delete_old) \
+ MONO_JIT_ICALL (mono_thread_force_interruption_checkpoint_noraise) \
+ MONO_JIT_ICALL (mono_thread_get_undeniable_exception) \
