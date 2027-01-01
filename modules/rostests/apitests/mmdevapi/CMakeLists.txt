@@ -22,6 +22,7 @@ add_importlibs(mmdevapi_child ole32 setupapi advapi32 msvcrt kernel32 ntdll)
 add_dependencies(mmdevapi_child dxsdk)
 
 add_executable(mmdevapi_apitest
+    AdapterLoopback.c
     capturestream.c
     clientrules.c
     defaultswitch.c

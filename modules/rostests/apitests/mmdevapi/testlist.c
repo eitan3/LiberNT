@@ -9,6 +9,7 @@
 #include <apitest.h>
 
 extern void func_capturestream(void);
+extern void func_AdapterLoopback(void);
 extern void func_clientrules(void);
 extern void func_defaultswitch(void);
 extern void func_deviceapi(void);
@@ -44,6 +45,7 @@ extern void func_spatialrules(void);
 const struct test winetest_testlist[] =
 {
     { "capturestream", func_capturestream },
+    { "AdapterLoopback", func_AdapterLoopback },
     { "clientrules", func_clientrules },
     { "defaultswitch", func_defaultswitch },
     { "deviceapi", func_deviceapi },
