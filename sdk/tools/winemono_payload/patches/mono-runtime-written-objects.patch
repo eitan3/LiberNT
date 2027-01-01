@@ -1,0 +1,59 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -2169,9 +2169,47 @@
+ 	return mono_IUnknown_Release_IgnoreExceptions (pUnk);
+ }
+ 
++/* Whether KLASS has no class interface and its default interface derives from IUnknown only. */
++static gboolean
++cominterop_default_interface_is_unknown (MonoClass *klass)
++{
++	ERROR_DECL (error);
++	MonoClass *iface = NULL;
++	gboolean none = FALSE;
++	MonoCustomAttrInfo *cinfo = mono_custom_attrs_from_class_checked (klass, error);
++	mono_error_assert_ok (error);
++	if (!cinfo)
++		return FALSE;
++
++	MonoClassInterfaceAttribute *class_attr = (MonoClassInterfaceAttribute *)mono_custom_attrs_get_attr_checked (cinfo, mono_class_get_class_interface_attribute_class (), error);
++	mono_error_assert_ok (error);
++	none = class_attr && class_attr->intType == 0;
++	if (none) {
++		MonoReflectionComDefaultInterfaceAttribute *def_attr = (MonoReflectionComDefaultInterfaceAttribute *)mono_custom_attrs_get_attr_checked (cinfo, mono_class_get_com_default_interface_attribute_class (), error);
++		mono_error_assert_ok (error);
++		if (def_attr && def_attr->type && def_attr->type->type->type == MONO_TYPE_CLASS)
++			iface = mono_type_get_class_internal (def_attr->type->type);
++	}
++	if (!cinfo->cached)
++		mono_custom_attrs_free (cinfo);
++	if (!none)
++		return FALSE;
++
++	for (; klass && !iface; klass = m_class_get_parent (klass)) {
++		for (guint16 i = 0; i < m_class_get_interface_count (klass) && !iface; i++) {
++			if (cominterop_com_visible (m_class_get_interfaces (klass) [i]))
++				iface = m_class_get_interfaces (klass) [i];
++		}
++	}
++	return iface && mono_class_is_interface (iface) && cominterop_get_com_slot_begin (iface) == 3;
++}
++
+ static gboolean
+ cominterop_can_support_dispatch (MonoClass* klass)
+ {
++	if (mono_class_is_ginst (klass))
++		return FALSE;
++
+ 	guint32 visibility = (mono_class_get_flags (klass) & TYPE_ATTRIBUTE_VISIBILITY_MASK);
+ 	if (visibility != TYPE_ATTRIBUTE_PUBLIC && visibility != TYPE_ATTRIBUTE_NESTED_PUBLIC)
+ 		return FALSE;
+@@ -2179,7 +2217,7 @@
+ 	if (!cominterop_com_visible (klass))
+ 		return FALSE;
+ 
+-	return TRUE;
++	return !cominterop_default_interface_is_unknown (klass);
+ }
+ 
+ void*
