@@ -52,6 +52,11 @@ VOID FatPrepareWriteVolumeFile(PIRP_CONTEXT IrpContext, PVCB Volume_, VBO Offset
     FatReadVolumeFile(IrpContext, Volume_, Offset, Size, Bcb, Buffer);
 }
 
+VOID NTAPI CcSetDirtyPinnedData(PVOID Bcb, PLARGE_INTEGER Lsn)
+{
+    HOST_CHECK(Bcb == &Pins && Pins > 0 && Lsn == NULL);
+}
+
 VOID NTAPI CcUnpinData(PVOID Bcb)
 {
     HOST_CHECK(Bcb == &Pins && Pins > 0);

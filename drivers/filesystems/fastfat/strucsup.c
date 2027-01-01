@@ -272,6 +272,7 @@ Return Value:
     PLIST_ENTRY UnwindEntryList = NULL;
     PERESOURCE UnwindResource = NULL;
     PERESOURCE UnwindResource2 = NULL;
+    PERESOURCE UnwindResource3 = NULL;
     PFILE_OBJECT UnwindFileObject = NULL;
     PFILE_OBJECT UnwindCacheMap = NULL;
     BOOLEAN UnwindWeAllocatedMcb = FALSE;
@@ -459,6 +460,9 @@ Return Value:
         ExInitializeResourceLite( &Vcb->ChangeBitMapResource );
         UnwindResource2 = &Vcb->ChangeBitMapResource;
 
+        ExInitializeResourceLite( &Vcb->DirtyFatResource );
+        UnwindResource3 = &Vcb->DirtyFatResource;
+
         //
         //  Initialize the free cluster bitmap mutex.
         //
@@ -629,6 +633,7 @@ Return Value:
             if (UnwindFileObject != NULL) { ObDereferenceObject( UnwindFileObject ); }
             if (UnwindResource != NULL) { FatDeleteResource( UnwindResource ); }
             if (UnwindResource2 != NULL) { FatDeleteResource( UnwindResource2 ); }
+            if (UnwindResource3 != NULL) { FatDeleteResource( UnwindResource3 ); }
             if (UnwindWeAllocatedMcb) { FsRtlUninitializeLargeMcb( &Vcb->DirtyFatMcb ); }
             if (UnwindWeAllocatedBadBlockMap) { FsRtlUninitializeLargeMcb(&Vcb->BadBlockMcb ); }
             if (UnwindEntryList != NULL) {
@@ -921,6 +926,7 @@ Return Value:
     //  UnInitialize the Mcb structure that kept track of dirty fat sectors.
     //
 
+    FatDeleteResource( &Vcb->DirtyFatResource );
     FsRtlUninitializeLargeMcb( &Vcb->DirtyFatMcb );
 
     //
