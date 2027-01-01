@@ -58,7 +58,7 @@ CheckDepth(HIC Codec, WORD BitCount, LONG Expected)
 START_TEST(RleInputDepth)
 {
     HMODULE Module;
-    FARPROC Handler;
+    DRIVERPROC Handler;
     HIC Codec;
 
     Module = LoadLibraryW(L"msrle32.dll");
@@ -68,7 +68,7 @@ START_TEST(RleInputDepth)
         return;
     }
 
-    Handler = GetProcAddress(Module, "DriverProc");
+    Handler = (DRIVERPROC)GetProcAddress(Module, "DriverProc");
     ok(Handler != NULL, "The codec does not export its driver function\n");
     Codec = Handler ? ICOpenFunction(ICTYPE_VIDEO, mmioFOURCC('M', 'R', 'L', 'E'), ICMODE_COMPRESS, Handler) : NULL;
     ok(Codec != NULL, "The codec could not be opened\n");
