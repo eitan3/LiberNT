@@ -1160,7 +1160,6 @@ GLOBAL_LABEL KiSystemServiceExit
     jz NoUserApcPending
 
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rax], rax
-    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rbp], rbp
     mov rax, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rsp]
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R8], rax
     mov rax, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rip]
@@ -1187,6 +1186,8 @@ NoUserApcPending:
 
     cli
 
+    /* NtSetContextThread changes rbp in the trap frame */
+    mov rbp, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rbp]
     ldmxcsr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_MxCsr]
 
     mov rcx, gs:[PcCurrentThread]
@@ -1346,6 +1347,7 @@ PUBLIC KiServiceExit3
 .PROC KiServiceExit3
     .PUSHFRAME
     .ALLOCSTACK (KTRAP_FRAME_LENGTH - MachineFrameLength)
+    .SAVEREG rbp, KTRAP_FRAME_Rbp
     .ENDPROLOG
 
     mov rbp, rsp

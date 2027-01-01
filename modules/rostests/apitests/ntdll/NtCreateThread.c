@@ -138,6 +138,67 @@ TestThreadProc(IN PVOID StartContext)
     NtTerminateThread(NtCurrentThread(), STATUS_SUCCESS);
 }
 
+#ifdef _M_AMD64
+static
+VOID
+CompareIntegers(const char *When, const CONTEXT *Seen, const CONTEXT *Expected)
+{
+    static const char *const Names[] = { "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15" };
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        if (&(&Seen->Rax)[Index] != &Seen->Rsp)
+            ok((&Seen->Rax)[Index] == (&Expected->Rax)[Index], "%s: %s is %p, expected %p\n", When, Names[Index],
+               (PVOID)(&Seen->Rax)[Index], (PVOID)(&Expected->Rax)[Index]);
+    }
+}
+
+/* The registers of a thread that never ran can be read and set like those of any other thread */
+static
+VOID
+TestContextBeforeFirstRun(PINITIAL_TEB InitialTeb)
+{
+    CONTEXT Context, Seen;
+    CLIENT_ID ClientId;
+    HANDLE ThreadHandle;
+    NTSTATUS Status;
+
+    InitializeTestContext(&Context);
+    RtlFillMemory(&TestThreadStartupContext, sizeof(TestThreadStartupContext), 0xCC);
+    Status = NtCreateThread(&ThreadHandle, THREAD_ALL_ACCESS, NULL, NtCurrentProcess(), &ClientId, &Context, InitialTeb, TRUE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    RtlZeroMemory(&Seen, sizeof(Seen));
+    Seen.ContextFlags = CONTEXT_INTEGER | CONTEXT_CONTROL;
+    ok_eq_hex(NtGetContextThread(ThreadHandle, &Seen), STATUS_SUCCESS);
+    CompareIntegers("before the first run", &Seen, &Context);
+
+    Context.Rbx = 0x1111111111111111;
+    Context.Rbp = 0x2222222222222222;
+    Context.Rsi = 0x3333333333333333;
+    Context.Rdi = 0x4444444444444444;
+    Context.R12 = 0x5555555555555555;
+    Context.R15 = 0x6666666666666666;
+    Context.ContextFlags = CONTEXT_INTEGER;
+    ok_eq_hex(NtSetContextThread(ThreadHandle, &Context), STATUS_SUCCESS);
+
+    RtlZeroMemory(&Seen, sizeof(Seen));
+    Seen.ContextFlags = CONTEXT_INTEGER | CONTEXT_CONTROL;
+    ok_eq_hex(NtGetContextThread(ThreadHandle, &Seen), STATUS_SUCCESS);
+    CompareIntegers("set before the first run", &Seen, &Context);
+
+    NtResumeThread(ThreadHandle, NULL);
+    WaitForSingleObject(ThreadHandle, INFINITE);
+    CloseHandle(ThreadHandle);
+    ok_eq_bool(TestThreadFunctionCalled, TRUE);
+    TestThreadFunctionCalled = FALSE;
+    CompareIntegers("in the thread", &TestThreadStartupContext, &Context);
+}
+#endif
+
 START_TEST(NtCreateThread)
 {
     NTSTATUS Status;
@@ -376,6 +437,11 @@ START_TEST(NtCreateThread)
                             &InitialTeb,
                             FALSE);
     ok_eq_hex(Status, (GetNTVersion() >= _WIN32_WINNT_WIN10) ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS);
+#endif
+
+#ifdef _M_AMD64
+    InitialTeb.PreviousStackLimit = NULL;
+    TestContextBeforeFirstRun(&InitialTeb);
 #endif
 }
 

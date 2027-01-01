@@ -325,6 +325,21 @@ RtlSetUnwindContext(
     _In_ PCONTEXT Context,
     _In_ DWORD64 TargetFrame);
 
+/* Only the system call entry has its frame below the trap frame; a lower target ends the unwinding inside a handler for any other entry */
+static
+ULONG64
+KiEntryFrameOfUserTrap(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    ASSERT(KiIsUserFrame(TrapFrame));
+    ASSERT(TrapFrame->ExceptionActive <= KEXCEPTION_ACTIVE_SERVICE_FRAME);
+
+    if (TrapFrame->ExceptionActive == KEXCEPTION_ACTIVE_SERVICE_FRAME)
+        return (ULONG64)TrapFrame - MAX_SYSCALL_PARAM_SIZE;
+
+    return (ULONG64)TrapFrame;
+}
+
 /* A system service frame has no exception frame: the nonvolatiles live in the service's own frames below it */
 VOID
 KiGetTrapContextInternal(
@@ -332,7 +347,10 @@ KiGetTrapContextInternal(
     _Out_ PCONTEXT Context)
 {
     KeTrapFrameToContext(TrapFrame, NULL, Context);
-    RtlGetUnwindContext(Context, (ULONG64)TrapFrame - MAX_SYSCALL_PARAM_SIZE);
+    RtlGetUnwindContext(Context, KiEntryFrameOfUserTrap(TrapFrame));
+
+    /* Every entry saves rbp in the trap frame: another value means that the unwinding ended elsewhere */
+    ASSERT(!(Context->ContextFlags & CONTEXT_INTEGER & ~CONTEXT_AMD64) || Context->Rbp == TrapFrame->Rbp);
 }
 
 VOID
@@ -342,7 +360,7 @@ KiSetTrapContextInternal(
     _In_ KPROCESSOR_MODE RequestorMode)
 {
     KeContextToTrapFrame(Context, NULL, TrapFrame, Context->ContextFlags, RequestorMode);
-    RtlSetUnwindContext(Context, (ULONG64)TrapFrame - MAX_SYSCALL_PARAM_SIZE);
+    RtlSetUnwindContext(Context, KiEntryFrameOfUserTrap(TrapFrame));
 }
 
 VOID

@@ -420,6 +420,7 @@ extern void func_ViewCommitCharge(void);
 extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
 extern void func_RtlInitializeContext(void);
+extern void func_ThreadContextRegisters(void);
 extern void func_UserModeException(void);
 #endif
 
@@ -891,6 +892,7 @@ const struct test winetest_testlist[] =
     { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "RtlInitializeContext",           func_RtlInitializeContext },
+    { "ThreadContextRegisters",         func_ThreadContextRegisters },
     { "UserModeException",              func_UserModeException },
 #endif
 #ifdef _M_IX86
