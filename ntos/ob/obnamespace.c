@@ -499,7 +499,8 @@ ObpParseAt(
     _Inout_opt_ PVOID ParseContext,
     _In_opt_ PSECURITY_QUALITY_OF_SERVICE SecurityQos,
     _Inout_ POBP_LOOKUP_CONTEXT LookupContext,
-    _Out_ PVOID *FoundObject)
+    _Out_ PVOID *FoundObject,
+    _Out_ PBOOLEAN AccessChecked)
 {
     NTSTATUS Status;
     KIRQL CalloutIrql;
@@ -523,6 +524,9 @@ ObpParseAt(
                                    SecurityQos,
                                    FoundObject);
     ObpCalloutEnd(CalloutIrql, "Parse", FoundType, Object);
+
+    /* A link leaves the access to whatever it returns to be checked, itself included */
+    *AccessChecked = (FoundType != ObpSymbolicLinkObjectType);
 
     if (*FoundObject != Object) ObDereferenceObject(Object);
     return Status;
@@ -601,7 +605,8 @@ ObpLookupObjectName(
     _In_opt_ PVOID InsertObject,
     _Inout_ PACCESS_STATE AccessState,
     _Out_ POBP_LOOKUP_CONTEXT LookupContext,
-    _Out_ PVOID *FoundObject)
+    _Out_ PVOID *FoundObject,
+    _Out_ PBOOLEAN AccessChecked)
 {
     KPROCESSOR_MODE CheckMode;
     UNICODE_STRING Component;
@@ -618,6 +623,7 @@ ObpLookupObjectName(
 
     RtlInitEmptyUnicodeString(&Component, NULL, 0);
     *FoundObject = NULL;
+    *AccessChecked = FALSE;
     ObpInitializeLookupContext(LookupContext);
 
     RtlZeroMemory(&Walk, sizeof(Walk));
@@ -684,10 +690,11 @@ ObpLookupObjectName(
 
             Status = ObpParseAt(&Walk, Object, FoundType, ObjectType, AccessState,
                                 CheckMode, Attributes, ObjectName, ParseContext,
-                                SecurityQos, LookupContext, FoundObject);
+                                SecurityQos, LookupContext, FoundObject, AccessChecked);
 
             if (Status == STATUS_REPARSE)
             {
+                *AccessChecked = FALSE;
                 Status = ObpRestartWalk(&Walk, FoundType, ObjectName);
                 continue;
             }
@@ -792,10 +799,11 @@ ObpLookupObjectName(
             Status = ObpParseAt(&Walk, Object, FoundType, ObjectType,
                                 AccessState, CheckMode, Attributes, ObjectName,
                                 ParseContext, SecurityQos, LookupContext,
-                                FoundObject);
+                                FoundObject, AccessChecked);
 
             if (Status == STATUS_REPARSE)
             {
+                *AccessChecked = FALSE;
                 Status = ObpRestartWalk(&Walk, FoundType, ObjectName);
                 continue;
             }
