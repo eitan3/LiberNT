@@ -1,0 +1,65 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -2934,7 +2934,7 @@
+ }
+ 
+ static gpointer
+-cominterop_get_ccw_method (MonoClass *iface, MonoMethod *method, MonoError *error)
++cominterop_get_ccw_method (MonoMethod *method, MonoError *error)
+ {
+ 	int param_index = 0;
+ 	MonoMethodBuilder *mb;
+@@ -2945,7 +2945,12 @@
+ 	gboolean const preserve_sig = (method->iflags & METHOD_IMPL_ATTRIBUTE_PRESERVE_SIG) != 0;
+ 	EmitMarshalContext m;
+ 
+-	mb = mono_mb_new (iface, method->name, MONO_WRAPPER_NATIVE_TO_MANAGED);
++	/* the wrapper depends on the method alone; the compiled code is looked up for each domain */
++	GHashTable *cache = mono_marshal_get_cache (&mono_method_get_wrapper_cache (method)->cominterop_ccw_method_cache, mono_aligned_addr_hash, NULL);
++	if ((wrapper_method = mono_marshal_find_in_cache (cache, method)))
++		return mono_compile_method_checked (wrapper_method, error);
++
++	mb = mono_mb_new (method->klass, method->name, MONO_WRAPPER_NATIVE_TO_MANAGED);
+ 	adjust_method = cominterop_get_managed_wrapper_adjusted (method);
+ 	sig_adjusted = mono_method_signature_internal (adjust_method);
+ 
+@@ -2989,9 +2994,7 @@
+ 	cominterop_setup_marshal_context (&m, adjust_method);
+ 	m.mb = mb;
+ 	mono_marshal_emit_managed_wrapper (mb, sig_adjusted, mspecs, &m, adjust_method, 0);
+-	mono_cominterop_lock ();
+-	wrapper_method = mono_mb_create_method (mb, m.csig, m.csig->param_count + 16);
+-	mono_cominterop_unlock ();
++	wrapper_method = mono_mb_create_and_cache (cache, method, mb, m.csig, m.csig->param_count + 16);
+ 
+ 	gpointer ret = mono_compile_method_checked (wrapper_method, error);
+ 
+@@ -3282,7 +3285,7 @@
+ 
+ 		/* Fill the vtable */
+ 		for (i = 0; i < vtable_size; i++) {
+-			vtable [i + start_slot] = cominterop_get_ccw_method (iface, methods [i].method, error);
++			vtable [i + start_slot] = cominterop_get_ccw_method (methods [i].method, error);
+ 			if (!is_ok (error)) {
+ 				g_free (methods);
+ 				return NULL;
+--- a/mono/metadata/image.c
++++ b/mono/metadata/image.c
+@@ -2513,6 +2513,7 @@
+ 	free_hash (cache->unbox_wrapper_cache);
+ 	free_hash (cache->cominterop_invoke_cache);
+ 	free_hash (cache->cominterop_wrapper_cache);
++	free_hash (cache->cominterop_ccw_method_cache);
+ 	free_hash (cache->thunk_invoke_cache);
+ }
+ 
+--- a/mono/metadata/metadata-internals.h
++++ b/mono/metadata/metadata-internals.h
+@@ -281,6 +281,7 @@
+ 	GHashTable *unbox_wrapper_cache;
+ 	GHashTable *cominterop_invoke_cache;
+ 	GHashTable *cominterop_wrapper_cache; /* LOCKING: marshal lock */
++	GHashTable *cominterop_ccw_method_cache; /* LOCKING: marshal lock */
+ 	GHashTable *thunk_invoke_cache;
+ } MonoWrapperCaches;
+ 
