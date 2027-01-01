@@ -1,0 +1,63 @@
+--- a/mono/metadata/class-internals.h
++++ b/mono/metadata/class-internals.h
+@@ -346,6 +346,7 @@
+ MONO_API int mono_class_interface_offset (MonoClass *klass, MonoClass *itf);
+ int mono_class_interface_offset_with_variance (MonoClass *klass, MonoClass *itf, gboolean *non_exact_match);
+ gboolean mono_class_has_type_equivalence (MonoClass *klass);
++void mono_type_equivalence_clean_for_image (MonoImage *image);
+ gboolean mono_class_is_decimal (MonoClass *klass);
+ int mono_class_find_equivalent_interface (MonoClass *klass, MonoClass *itf);
+ MonoMethod *mono_method_get_type_equivalent_key (MonoMethod *method);
+--- a/mono/metadata/custom-attrs.c
++++ b/mono/metadata/custom-attrs.c
+@@ -2907,6 +2907,22 @@
+ static GHashTable *type_equivalence_groups;
+ static GSList *type_equivalence_group_list;
+ 
++static gboolean
++type_equivalence_class_in_image (gpointer key, gpointer value, gpointer image)
++{
++	return m_class_get_image ((MonoClass *)key) == (MonoImage *)image;
++}
++
++/* The classes and methods that identify a group keep their image loaded, all others have to go with it. */
++void
++mono_type_equivalence_clean_for_image (MonoImage *image)
++{
++	mono_image_lock (mono_defaults.corlib);
++	if (type_equivalence_groups)
++		g_hash_table_foreach_remove (type_equivalence_groups, type_equivalence_class_in_image, image);
++	mono_image_unlock (mono_defaults.corlib);
++}
++
+ static TypeEquivalenceGroup *
+ type_equivalence_get_group (MonoClass *klass)
+ {
+@@ -2944,6 +2960,7 @@
+ 			group = g_new0 (TypeEquivalenceGroup, 1);
+ 			group->klass = klass;
+ 			group->methods = g_hash_table_new (NULL, NULL);
++			mono_image_addref (m_class_get_image (klass));
+ 			type_equivalence_group_list = g_slist_prepend (type_equivalence_group_list, group);
+ 		}
+ 	} else {
+@@ -2994,6 +3011,8 @@
+ 	mono_image_lock (mono_defaults.corlib);
+ 	key = (MonoMethod *)g_hash_table_lookup (group->methods, GINT_TO_POINTER (method->slot + 1));
+ 	if (!key) {
++		if (m_class_get_image (method->klass) != m_class_get_image (group->klass))
++			mono_image_addref (m_class_get_image (method->klass));
+ 		g_hash_table_insert (group->methods, GINT_TO_POINTER (method->slot + 1), method);
+ 		key = method;
+ 	}
+--- a/mono/metadata/metadata.c
++++ b/mono/metadata/metadata.c
+@@ -3543,6 +3543,8 @@
+ 	CleanForImageUserData ginst_data, gclass_data, amods_data;
+ 	GSList *l, *set_list;
+ 
++	mono_type_equivalence_clean_for_image (image);
++
+ 	//check_image_sets (image);
+ 
+ 	/*

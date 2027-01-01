@@ -44,6 +44,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-written-fields.patch`, `mono-variant-clear-byref.patch` | Structure fields, and values that replace older ones. A null array or class field left old bytes in native memory. An array longer than its field was written past the field. Interface fields had no reference of their own. A value that .NET code replaced was freed too early or not at all. `ref` arrays without a size ended the program. | `tests/structureowner.cs`, 108 checks with the results of Windows 11: 38 failures and then a crash before, 0 failures after, x64 and x86. |
 | `mono-runtime-written-objects.patch` | Every visible object was offered to native code as `IDispatch`. Objects whose default interface derives from `IUnknown` only, and generic ones, are not. | `tests/variantobject.cs`, 23 checks with the results of Windows 11: 4 failures before, 0 failures after, x64 and x86. |
 | `mono-runtime-type-unresolved.patch`, `mono-method-flags.patch` | Classes that mention a class of a missing library. Questions about their methods crashed the program or threw, also for harmless ones like `IsDefined`. A class with a field of a missing class could not be loaded at all. Visual Studio hit this about 90 times while it read its parts. | `tests/unresolvedtypes*`, compared with the results of Windows 11: it crashes before, 0 failures after, x64 and x86. The test names the known differences. |
+| `mono-runtime-written-equivalence-unload.patch` | The table of equivalent types kept classes of libraries that were unloaded with their application domain. | `tests/typeequivalence-unload.cs`, 6 checks that pass on Windows 11: it ends with a failed assertion before, 0 failures after, x64 and x86. |
 
 `build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come after it, in this order. `mono-runtime-written-by-callbacks.patch` and `mono-runtime-written-currency.patch` change code of several `wrapper` patches and come after all of them. The patches that start with `mono-runtime-written-` after them build on both.
 
@@ -111,6 +112,7 @@ csc -target:library -out:missing.dll unresolvedtypes-missing.cs
 csc -target:library -r:missing.dll -out:present.dll unresolvedtypes-present.cs
 csc -target:library -r:missing.dll -r:present.dll -out:user.dll unresolvedtypes-user.cs
 csc -platform:x64 -r:System.Core.dll unresolvedtypes.cs
+csc -platform:x64 typeequivalence-unload.cs
 ```
 
 `unresolvedtypes.exe` runs without `missing.dll` in its folder and reads `unresolvedtypes-windows11.txt`. `typeequivalence-unload.exe typeequivalence.exe` runs that test in six application domains.
