@@ -15,6 +15,7 @@ static class U {
     bool r = mine == own; Marshal.Release(mine); Marshal.Release(own); return r; }
   static int bad; static void C(string n, bool ok) { Console.WriteLine((ok ? "ok   " : "FAIL ") + n); if (!ok) bad++; }
   static void T(string n, Func<bool> f) { bool r = false; try { r = f(); } catch (Exception e) { n += " [" + e.GetType().Name + "]"; } C(n, r); }
+  static bool Report(bool value) { Console.WriteLine("value " + value); return value; }
   static int Main() {
     object o = Maker.Make(); Type mine = typeof(IFactory);
     C("interface is an embedded copy", mine.Assembly == typeof(U).Assembly);
@@ -57,6 +58,9 @@ static class U {
     T("plain object gives null", () => (new object() as IFactory) == null);
     T("array element", () => { IFactory[] a = new IFactory[1]; a[0] = (IFactory)o; object[] b = a; b[0] = o; return a[0].Second(1) == 2; });
     T("IsEquivalentTo", () => { Type other = o.GetType().GetInterface("Te.IFactory"); return other != mine && mine.IsEquivalentTo(other); });
+    T("IsEquivalentTo of an array", () => { Type other = o.GetType().GetInterface("Te.IFactory"); return Report(mine.MakeArrayType().IsEquivalentTo(other.MakeArrayType())); });
+    T("IsEquivalentTo of a list is false", () => { Type other = o.GetType().GetInterface("Te.IFactory"), list = typeof(System.Collections.Generic.List<>); return !Report(list.MakeGenericType(mine).IsEquivalentTo(list.MakeGenericType(other))); });
+    T("IsEquivalentTo of other types", () => { Type other = o.GetType().GetInterface("Te.IMany"); return !mine.IsEquivalentTo(other) && !mine.IsEquivalentTo(typeof(object)) && !mine.IsEquivalentTo(null) && mine.IsEquivalentTo(mine) && !typeof(int).IsEquivalentTo(typeof(uint)); });
     T("IsAssignableFrom", () => mine.IsAssignableFrom(o.GetType()));
     T("IsInstanceOfType", () => mine.IsInstanceOfType(o));
     object q = ((IFactory)o).Third();

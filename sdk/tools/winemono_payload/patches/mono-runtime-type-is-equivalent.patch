@@ -1,0 +1,46 @@
+--- a/mono/metadata/icall-def.h
++++ b/mono/metadata/icall-def.h
+@@ -923,6 +923,7 @@
+ HANDLES(RTH_20, "HasReferences", ves_icall_RuntimeTypeHandle_HasReferences, MonoBoolean, 1, (MonoReflectionType))
+ HANDLES(RTH_21, "IsByRefLike", ves_icall_RuntimeTypeHandle_IsByRefLike, MonoBoolean, 1, (MonoReflectionType))
+ HANDLES(RTH_12, "IsComObject", ves_icall_RuntimeTypeHandle_IsComObject, MonoBoolean, 1, (MonoReflectionType))
++HANDLES(RTH_22, "IsEquivalentTo", ves_icall_RuntimeTypeHandle_IsEquivalentTo, MonoBoolean, 2, (MonoReflectionType, MonoReflectionType))
+ HANDLES(RTH_13, "IsGenericTypeDefinition", ves_icall_RuntimeTypeHandle_IsGenericTypeDefinition, MonoBoolean, 1, (MonoReflectionType))
+ HANDLES(RTH_14, "IsGenericVariable", ves_icall_RuntimeTypeHandle_IsGenericVariable, MonoBoolean, 1, (MonoReflectionType))
+ HANDLES(RTH_15, "IsInstanceOfType", ves_icall_RuntimeTypeHandle_IsInstanceOfType, guint32, 2, (MonoReflectionType, MonoObject))
+--- a/mono/metadata/icall.c
++++ b/mono/metadata/icall.c
+@@ -2923,6 +2923,33 @@
+ 	return mono_class_is_com_object (klass);
+ }
+ 
++MonoBoolean
++ves_icall_RuntimeTypeHandle_IsEquivalentTo (MonoReflectionTypeHandle ref_type, MonoReflectionTypeHandle ref_other, MonoError *error)
++{
++	MonoType *type = MONO_HANDLE_GETVAL (ref_type, type);
++	MonoType *other = MONO_HANDLE_GETVAL (ref_other, type);
++
++	/* arrays of equivalent types are equivalent, generic types over them are not */
++	while (type->type == other->type && type->byref == other->byref) {
++		if (type->type == MONO_TYPE_SZARRAY) {
++			type = m_class_get_byval_arg (type->data.klass);
++			other = m_class_get_byval_arg (other->data.klass);
++		} else if (type->type == MONO_TYPE_ARRAY && type->data.array->rank == other->data.array->rank) {
++			type = m_class_get_byval_arg (type->data.array->eklass);
++			other = m_class_get_byval_arg (other->data.array->eklass);
++		} else {
++			break;
++		}
++	}
++	if (type->type == MONO_TYPE_GENERICINST)
++		return FALSE;
++
++	/* type parameters of different owners are only equal in a signature */
++	if (mono_class_is_open_constructed_type (type) || mono_class_is_open_constructed_type (other))
++		return FALSE;
++	return mono_metadata_type_equal_full (type, other, TRUE);
++}
++
+ guint32
+ ves_icall_reflection_get_token (MonoObjectHandle obj, MonoError *error)
+ {

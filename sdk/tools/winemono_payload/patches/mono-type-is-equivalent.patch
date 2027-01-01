@@ -1,0 +1,16 @@
+--- a/mcs/class/corlib/System/RuntimeTypeHandle.cs
++++ b/mcs/class/corlib/System/RuntimeTypeHandle.cs
+@@ -227,11 +227,8 @@
+ 			return typeof (ContextBoundObject).IsAssignableFrom (type);
+ 		}
+ 
+-		internal static bool IsEquivalentTo (RuntimeType rtType1, RuntimeType rtType2)
+-		{
+-			// refence check is done earlier and we don't recognize anything else
+-			return false;
+-		}		
++		[MethodImplAttribute(MethodImplOptions.InternalCall)]
++		internal extern static bool IsEquivalentTo (RuntimeType rtType1, RuntimeType rtType2);
+ 
+ 		internal static bool IsInterface (RuntimeType type)
+ 		{
