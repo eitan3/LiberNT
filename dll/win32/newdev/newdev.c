@@ -193,6 +193,46 @@ GetDeviceMultiSzProperty(
     return TRUE;
 }
 
+/* Registers a device of the class of the INF under ROOT with the hardware ID */
+static BOOL
+CreateRootDevice(
+    IN HWND hwndParent,
+    IN LPCWSTR HardwareId,
+    IN LPCWSTR FullInfPath)
+{
+    WCHAR ClassName[MAX_CLASS_NAME_LEN];
+    WCHAR Ids[MAX_DEVICE_ID_LEN];
+    SP_DEVINFO_DATA DeviceInfoData;
+    GUID ClassGuid;
+    HDEVINFO DevInfoSet;
+    BOOL Ret;
+
+    if (!SetupDiGetINFClassW(FullInfPath, &ClassGuid, ClassName, ARRAYSIZE(ClassName), NULL))
+        return FALSE;
+
+    DevInfoSet = SetupDiCreateDeviceInfoList(&ClassGuid, hwndParent);
+    if (DevInfoSet == INVALID_HANDLE_VALUE)
+        return FALSE;
+
+    DeviceInfoData.cbSize = sizeof(DeviceInfoData);
+    lstrcpynW(Ids, HardwareId, MAX_DEVICE_ID_LEN - 1);
+    Ids[wcslen(Ids) + 1] = UNICODE_NULL;
+    Ret = SetupDiCreateDeviceInfoW(DevInfoSet, ClassName, &ClassGuid, NULL, hwndParent, DICD_GENERATE_ID, &DeviceInfoData) &&
+          SetupDiSetDeviceRegistryPropertyW(DevInfoSet, &DeviceInfoData, SPDRP_HARDWAREID,
+                                           (PBYTE)Ids, (DWORD)((wcslen(Ids) + 2) * sizeof(WCHAR))) &&
+          SetupDiRegisterDeviceInfo(DevInfoSet, &DeviceInfoData, 0, NULL, NULL, NULL);
+    if (!Ret)
+    {
+        DWORD Error = GetLastError();
+
+        SetupDiDestroyDeviceInfoList(DevInfoSet);
+        SetLastError(Error);
+        return FALSE;
+    }
+    SetupDiDestroyDeviceInfoList(DevInfoSet);
+    return TRUE;
+}
+
 /*
 * @implemented
 */
@@ -411,6 +451,15 @@ UpdateDriverForPlugAndPlayDevicesW(
             *bRebootRequired = TRUE;
 
         FoundAtLeastOneDevice = TRUE;
+    }
+
+    /* Windows creates a root-enumerated device for a hardware ID that no present device has */
+    if (!FoundAtLeastOneDevice && InstallError == ERROR_SUCCESS && !FoundCurrentDriver &&
+        CreateRootDevice(hwndParent, HardwareId, FullInfPath))
+    {
+        /* The new device is present now; the install is the one of a present device */
+        ret = UpdateDriverForPlugAndPlayDevicesW(hwndParent, HardwareId, FullInfPath, InstallFlags, bRebootRequired);
+        goto cleanup;
     }
 
     if (FoundAtLeastOneDevice)

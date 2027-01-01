@@ -23,6 +23,15 @@ static const char TestInf[] =
     "[Models.NTx86]\r\nDevice=Install,ROOT\\LNTNEWDEV_MISSING\r\n"
     "[Install.NT]\r\n[Install.NT.Services]\r\nAddService=,2\r\n";
 
+static const char CreatedInf[] =
+    "[Version]\r\nSignature=\"$WINDOWS NT$\"\r\nClass=System\r\n"
+    "ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}\r\nProvider=LiberNT\r\nDriverVer=01/01/2026,1.0.0.0\r\nCatalogFile=lntnewdev.cat\r\n"
+    "[Manufacturer]\r\nLiberNT=Models,NTamd64,NTarm64,NTx86\r\n"
+    "[Models.NTamd64]\r\nDevice=Install,ROOT\\LNTNEWDEV_MISSING\r\n"
+    "[Models.NTarm64]\r\nDevice=Install,ROOT\\LNTNEWDEV_MISSING\r\n"
+    "[Models.NTx86]\r\nDevice=Install,ROOT\\LNTNEWDEV_MISSING\r\n"
+    "[Install.NT]\r\n[Install.NT.Services]\r\nAddService=,2\r\n";
+
 static const char PresentInf[] =
     "[Version]\r\nSignature=\"$WINDOWS NT$\"\r\nClass=System\r\n"
     "ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}\r\nProvider=LiberNT\r\nDriverVer=01/01/2026,1.0.0.0\r\n"
@@ -199,6 +208,54 @@ CheckUpdate(LPCWSTR HardwareId, LPCWSTR Inf, DWORD Flags, DWORD Expected, BOOL E
     ok_(__FILE__, Line)(Reboot == ExpectedReboot, "reboot %d, expected %d\n", Reboot, ExpectedReboot);
 }
 
+/* Windows creates a root-enumerated device for a hardware ID that no present device has; the install on it is the one of a present device */
+static
+VOID
+CheckCreatedDevice(LPCWSTR HardwareId, LPCWSTR Inf, DWORD Flags, DWORD ExpectedError, ULONG Line)
+{
+    SP_DEVINFO_DATA Data;
+    WCHAR InstanceId[MAX_DEVICE_ID_LEN], Ids[MAX_DEVICE_ID_LEN], Driver[MAX_PATH];
+    DEVINST DevInst;
+    HDEVINFO Set;
+    DWORD Size, i;
+    CONFIGRET cr;
+    BOOL Reboot = 7, Ret, Removed = FALSE;
+
+    SetLastError(0xdeadbeef);
+    Ret = UpdateDriverForPlugAndPlayDevicesW(NULL, HardwareId, Inf, Flags, &Reboot);
+    ok_(__FILE__, Line)(Ret == (ExpectedError == ERROR_SUCCESS), "UpdateDriverForPlugAndPlayDevicesW returned %d, error 0x%lx\n", Ret, GetLastError());
+    ok_(__FILE__, Line)(GetLastError() == (Ret ? ERROR_SUCCESS : ExpectedError), "error 0x%lx, expected 0x%lx\n", GetLastError(), ExpectedError);
+    ok_(__FILE__, Line)(Reboot == FALSE, "reboot %d, expected 0\n", Reboot);
+
+    Set = SetupDiGetClassDevsW(NULL, NULL, NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    ok(Set != INVALID_HANDLE_VALUE, "SetupDiGetClassDevsW failed, error 0x%lx\n", GetLastError());
+    if (Set == INVALID_HANDLE_VALUE)
+        return;
+    Data.cbSize = sizeof(Data);
+    for (i = 0; !Removed && SetupDiEnumDeviceInfo(Set, i, &Data); i++)
+    {
+        Size = sizeof(Ids);
+        if (!SetupDiGetDeviceRegistryPropertyW(Set, &Data, SPDRP_HARDWAREID, NULL, (PBYTE)Ids, Size, NULL) ||
+            _wcsicmp(Ids, HardwareId))
+            continue;
+        ok(SetupDiGetDeviceInstanceIdW(Set, &Data, InstanceId, ARRAYSIZE(InstanceId), NULL), "no instance id, error 0x%lx\n", GetLastError());
+        ok(!_wcsnicmp(InstanceId, L"ROOT\\", 5), "the device is %ls, not under ROOT\\\n", InstanceId);
+        ok(CMP_WaitNoPendingInstallEvents(120000) == WAIT_OBJECT_0, "PnP installs still pending\n");
+        cr = CM_Locate_DevNodeW(&DevInst, InstanceId, CM_LOCATE_DEVNODE_NORMAL);
+        ok(cr == CR_SUCCESS, "%ls is not present: %lu\n", InstanceId, cr);
+        if (Ret)
+        {
+            Size = sizeof(Driver);
+            cr = CM_Get_DevNode_Registry_PropertyW(DevInst, CM_DRP_DRIVER, NULL, Driver, &Size, 0);
+            ok(cr == CR_SUCCESS && Driver[0], "PnP installed no driver on %ls: %lu\n", InstanceId, cr);
+        }
+        Removed = SetupDiCallClassInstaller(DIF_REMOVE, Set, &Data);
+        ok(Removed, "removing %ls failed, error 0x%lx\n", InstanceId, GetLastError());
+    }
+    ok(Removed, "no device with the hardware ID %ls was created\n", HardwareId);
+    SetupDiDestroyDeviceInfoList(Set);
+}
+
 /* Every file of the test is in this directory, so nothing else can own or replace one of them */
 static
 BOOL
@@ -216,12 +273,13 @@ static
 VOID
 TestUpdateErrors(LPCWSTR Directory)
 {
-    WCHAR Prefix[MAX_PATH], Inf[MAX_PATH], Missing[MAX_PATH];
+    WCHAR Prefix[MAX_PATH], Inf[MAX_PATH], Missing[MAX_PATH], Created[MAX_PATH];
     BOOL Wow64 = FALSE, Ret;
 
     if (_snwprintf(Prefix, RTL_NUMBER_OF(Prefix), L"%ls\\", Directory) < 0 ||
         !FormatTestPath(Inf, RTL_NUMBER_OF(Inf), Prefix, L"other", L"") ||
-        !FormatTestPath(Missing, RTL_NUMBER_OF(Missing), Prefix, L"missing", L""))
+        !FormatTestPath(Missing, RTL_NUMBER_OF(Missing), Prefix, L"missing", L"") ||
+        !FormatTestPath(Created, RTL_NUMBER_OF(Created), Prefix, L"created", L""))
     {
         return;
     }
@@ -229,6 +287,13 @@ TestUpdateErrors(LPCWSTR Directory)
     ok(Ret, "could not create %ls, error %lu\n", Inf, GetLastError());
     if (!Ret)
         return;
+    Ret = CreateTestFile(Created, CreatedInf, sizeof(CreatedInf) - 1);
+    ok(Ret, "could not create %ls, error %lu\n", Created, GetLastError());
+    if (!Ret)
+    {
+        DeleteFileW(Inf);
+        return;
+    }
 
     IsWow64Process(GetCurrentProcess(), &Wow64);
     if (Wow64)
@@ -239,14 +304,16 @@ TestUpdateErrors(LPCWSTR Directory)
     }
     else
     {
-        CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Inf, 0, ERROR_NO_SUCH_DEVINST, FALSE, __LINE__);
-        CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Inf, INSTALLFLAG_NONINTERACTIVE, ERROR_NO_SUCH_DEVINST, FALSE, __LINE__);
-        CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Inf, INSTALLFLAG_FORCE, ERROR_NO_SUCH_DEVINST, FALSE, __LINE__);
+        CheckCreatedDevice(L"ROOT\\LNTNEWDEV_MISSING", Created, 0, ERROR_SUCCESS, __LINE__);
+        CheckCreatedDevice(L"ROOT\\LNTNEWDEV_MISSING", Created, INSTALLFLAG_NONINTERACTIVE, ERROR_SUCCESS, __LINE__);
+        CheckCreatedDevice(L"ROOT\\LNTNEWDEV_MISSING", Created, INSTALLFLAG_FORCE, ERROR_SUCCESS, __LINE__);
+        CheckCreatedDevice(L"ROOT\\LNTNEWDEV_MISSING", Inf, 0, ERROR_NO_CATALOG_FOR_OEM_INF, __LINE__);
         CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Missing, 0, ERROR_FILE_NOT_FOUND, 7, __LINE__);
         CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Inf, 0x8, ERROR_INVALID_FLAGS, 7, __LINE__);
         TestPresentDevice(Prefix, Inf);
     }
 
+    ok(DeleteFileW(Created), "could not delete %ls, error %lu\n", Created, GetLastError());
     ok(DeleteFileW(Inf), "could not delete %ls, error %lu\n", Inf, GetLastError());
 }
 
