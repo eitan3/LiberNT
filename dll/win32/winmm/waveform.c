@@ -1826,7 +1826,7 @@ static void WOD_PushData(WINMM_Device *device)
 
     EnterCriticalSection(&device->lock);
 
-    if(!device->device)
+    if(!device->device || !device->render)
         goto exit;
 
     if(!device->first){
@@ -2061,7 +2061,7 @@ static void WID_PullData(WINMM_Device *device)
 
     EnterCriticalSection(&device->lock);
 
-    if(!device->device || !device->first)
+    if(!device->device || !device->first || !device->capture)
         goto exit;
 
     first = device->first;
