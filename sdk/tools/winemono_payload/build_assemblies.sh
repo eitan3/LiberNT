@@ -99,7 +99,7 @@ sed -e "s/@MONO_VERSION@/6.13.0.0/g" -e "s/@MONO_CORLIB_VERSION@/1A5E0066-58DC-4
 sed -e "s|@[A-Za-z_]*@|73610cc7350b7b51dd3bde3323a8ae28eaf5f7fc|g" build/common/sourcelink.json.in > build/common/sourcelink.json
 mcs -nologo -out:class/lib/build/gensources.exe tools/gensources/gensources.cs
 cp /usr/lib/mono/4.5/sn.exe /usr/lib/mono/4.5/ilasm.exe class/lib/build/
-C=$(find /usr/lib/mono/gac/Mono.Cecil -name Mono.Cecil.dll | head -1)
+C=$(find /usr/lib/mono/gac/Mono.Cecil -name Mono.Cecil.dll | sort -V | tail -1)
 cp "$C" class/lib/build/
 mcs -nologo -r:"$C" -out:class/lib/build/cil-stringreplacer.exe tools/cil-stringreplacer/cil-stringreplacer.cs class/Mono.Options/Mono.Options/Options.cs
 cd tools/resgen && mcs -nologo -unsafe -d:NET_4_0 -d:NET_4_5 -d:MONO -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.Xml.dll -r:System.Runtime.Serialization.Formatters.Soap.dll -out:/w/mono/mcs/class/lib/build/resgen.exe $(grep -v "^#" resgen.exe.sources | grep -v "^$" | tr "\n" " ")
