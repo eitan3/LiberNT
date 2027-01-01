@@ -1,0 +1,10 @@
+--- a/mcs/class/corlib/System.Threading/Thread.cs
++++ b/mcs/class/corlib/System.Threading/Thread.cs
+@@ -748,7 +748,6 @@
+ 
+ 		public void DisableComObjectEagerCleanup ()
+ 		{
+-			throw new PlatformNotSupportedException ();
+ 		}
+ 
+ 		ThreadState ValidateThreadState ()
