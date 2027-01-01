@@ -98,9 +98,19 @@ void WINAPI ReleaseSRWLockExclusive(PSRWLOCK lock) {}
 
 BOOL WINAPI InitOnceExecuteOnce(PINIT_ONCE once, PINIT_ONCE_FN function, PVOID parameter, LPVOID *context)
 {
-    static BOOL done;
+    if (once->Ptr)
+        return TRUE;
+    if (!function(once, parameter, context))
+        return FALSE;
+    once->Ptr = (PVOID)1;
+    return TRUE;
+}
 
-    return done || (done = function(once, parameter, context));
+/* No program of its own: the default of this process is never assigned */
+DWORD WINAPI GetModuleFileNameW(HMODULE module, LPWSTR path, DWORD size)
+{
+    path[0] = 0;
+    return 0;
 }
 
 /* The objects */

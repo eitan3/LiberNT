@@ -474,6 +474,8 @@ BOOL endpoint_get_default(EDataFlow flow, ERole role, struct endpoint *endpoint)
     BOOL found = FALSE;
     DWORD index;
 
+    if (endpoint_get_app_override(flow, endpoint))
+        return TRUE;
     if (get_preferred(flow, role, &candidate) && endpoint_get_state(&candidate) == DEVICE_STATE_ACTIVE)
     {
         *endpoint = candidate;

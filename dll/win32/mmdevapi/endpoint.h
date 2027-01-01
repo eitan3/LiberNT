@@ -52,6 +52,9 @@ DWORD endpoint_get_state(const struct endpoint *endpoint);
 BOOL endpoint_exists(const struct endpoint *endpoint);
 BOOL endpoint_get_default(EDataFlow flow, ERole role, struct endpoint *endpoint);
 
+/* approuting.c: the endpoint the user assigned to this program for the flow, when it is active */
+BOOL endpoint_get_app_override(EDataFlow flow, struct endpoint *endpoint);
+
 /* devicechanges.c */
 struct device_watch;
 HRESULT device_watch_open(HANDLE changed, struct device_watch **watch);

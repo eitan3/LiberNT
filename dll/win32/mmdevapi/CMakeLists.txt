@@ -6,6 +6,7 @@
 spec2def(mmdevapi.dll mmdevapi.spec ADD_IMPORTLIB)
 
 add_library(mmdevapi MODULE
+    approuting.c
     builder.c
     device.c
     devicechanges.c

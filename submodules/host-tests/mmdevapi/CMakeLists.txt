@@ -9,4 +9,10 @@ foreach(Test device_watch endpoint_rank missing_wave_filter)
 endforeach()
 host_c_test(NAME mmdevapi.stored_endpoints SOURCE t_stored_endpoints.c COMPONENT mmdevapi
     SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/mmdevapi/builder.c ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/mmdevapi/enumerator.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/mmdevapi/approuting.c
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/mmdevapi DEFINES WIN32_LEAN_AND_MEAN _WINSOCK2API_ _WINSOCKAPI_)
+host_c_test(NAME mmdevapi.app_routing SOURCE t_app_routing.c COMPONENT mmdevapi
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/mmdevapi/builder.c ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/mmdevapi/enumerator.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/mmdevapi/endpointkey.c ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/mmdevapi/approuting.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/mmdevapi DEFINES WIN32_LEAN_AND_MEAN _WINSOCK2API_ _WINSOCKAPI_)
+host_c_test(NAME mmdevapi.app_routing_store SOURCE t_app_routing_store.c)
