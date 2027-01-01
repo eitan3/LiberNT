@@ -1,0 +1,53 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -5355,16 +5355,19 @@
+ 		if (mono_marshal_safearray_get_value_internal (safearray, idx, &val) >= 0) {
+ 			gpointer arg [1] = { &i };
+ 			MonoObject* obj = mono_runtime_invoke_checked (get_value, (MonoObject*)array, arg, error);
+-			if (mono_error_set_pending_exception (error)) {
+-				ves_icall_System_Variant_SafeArrayDestroyInternal (safearray, error);
++			if (!is_ok (error)) {
++				mono_cominterop_free_safearray (safearray);
+ 				safearray = NULL;
+ 				goto leave;
+ 			}
+ 
+-			gpointer args [3] = { obj, &vt, &val };
+-			mono_runtime_invoke_checked (set_value_at, NULL, args, error);
+-			if (mono_error_set_pending_exception (error)) {
+-				ves_icall_System_Variant_SafeArrayDestroyInternal (safearray, error);
++			/* SafeArrayCreate cleared the element, which is how null is represented for every element type */
++			if (obj) {
++				gpointer args [3] = { obj, &vt, &val };
++				mono_runtime_invoke_checked (set_value_at, NULL, args, error);
++			}
++			if (!is_ok (error)) {
++				mono_cominterop_free_safearray (safearray);
+ 				safearray = NULL;
+ 				goto leave;
+ 			}
+@@ -5550,7 +5553,7 @@
+ 	else
+ 	{
+ 		array = mono_array_new_full_checked (mono_domain_get (), aclass, sizes, bounds, error);
+-		if (mono_error_set_pending_exception (error))
++		if (!is_ok (error))
+ 			goto leave;
+ 	}
+ 
+@@ -5585,13 +5588,13 @@
+ 				gpointer args [2] = { &vt, &val };
+ 				obj = mono_runtime_invoke_checked (get_value_at, NULL, args, error);
+ 			}
+-			if (mono_error_set_pending_exception (error))
++			if (!is_ok (error))
+ 				goto leave;
+ 		}
+ 
+ 		gpointer args [2] = { obj, &i };
+ 		obj = mono_runtime_invoke_checked (set_value, (MonoObject*)array, args, error);
+-		if (mono_error_set_pending_exception (error))
++		if (!is_ok (error))
+ 			goto leave;
+ 
+ 		/* advance to next element */

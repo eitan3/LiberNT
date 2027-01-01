@@ -28,8 +28,9 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-guaranteed-cleanup.patch` | `RuntimeHelpers.ExecuteCodeWithGuaranteedCleanup` was empty, so `NamedPipeServerStream.RunAsClient` ran nothing. MSBuild could not check who connects to its second process, and every build that needs one failed. | `tests/guaranteedcleanup.cs`: 5 failures in 5 checks before, 0 after, x64 and x86. |
 | `mono-runtime-wrapper-object-aggregation.patch`, `mono-aggregation.patch` | `Marshal.CreateAggregatedObject` was not implemented, so `DTE.Solution` failed and Visual Studio could not find the project to start. The two patches need each other. | `tests/aggregate.cs`: 11 failures in 11 checks before, 0 after, x64 and x86. |
 | `mono-runtime-wrapper-safearray-field.patch` | A structure with a `SAFEARRAY` field stopped the whole program when it was passed to native code, and could not be read back. Visual Studio closed while it loaded a C++ project. | `tests/safearrayfield.cs`, 12 checks run one by one. Before: 12 failed or stopped. After: 0, x64 and x86. |
+| `mono-runtime-wrapper-safearray-null-entries.patch` | A null entry in a `SAFEARRAY` of strings, interfaces or VARIANTs stopped the whole program, and so did every other error during the conversion. | `tests/safearrayentries.cs`, 5 checks run one by one. Before: 5 stopped. After: 0, x64 and x86. |
 
-`build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch` and `mono-runtime-wrapper-safearray-field.patch` have to come last, in this order.
+`build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come last, in this order.
 
 ## Result in a LiberNT virtual machine (amd64)
 
@@ -68,6 +69,7 @@ csc -platform:x64 -link:pia.dll -r:impl.dll -out:typeequivalence.exe typeequival
 csc -platform:x64 safearrayelement.cs
 csc -platform:x64 comlistarray.cs
 csc -platform:x64 safearrayfield.cs
+csc -platform:x64 safearrayentries.cs
 csc -platform:x64 -r:CustomMarshalers.dll enumvariant.cs
 csc -platform:x64 rcwreleased.cs
 csc -platform:x64 consolehandles.cs
