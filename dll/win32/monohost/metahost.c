@@ -1495,7 +1495,7 @@ static HRESULT WINAPI metahostpolicy_GetRequestedRuntime(ICLRMetaHostPolicy *ifa
     if(dwPolicyFlags & METAHOST_POLICY_APPLY_UPGRADE_POLICY)
         flags |= RUNTIME_INFO_UPGRADE_VERSION;
 
-    hr = get_runtime_info(path, pwzImageVersion, NULL, pCfgStream, 0, flags, FALSE, &result);
+    hr = get_runtime_info(path, pwzVersion && pwzVersion[0] ? pwzVersion : NULL, NULL, pCfgStream, 0, flags, FALSE, &result);
     if (SUCCEEDED(hr))
     {
         if (pwzImageVersion)
@@ -2286,6 +2286,10 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
                     break;
                 }
             }
+#ifdef __LIBERNT__
+            if (!found && list_empty(&parsed_config.supported_runtimes) && parsed_config.required_runtime)
+                found = SUCCEEDED(get_runtime(parsed_config.required_runtime, TRUE, &IID_ICLRRuntimeInfo, (void**)result));
+#endif
         }
         else
         {

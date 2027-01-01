@@ -523,6 +523,30 @@ static HRESULT parse_code_base(ConfigFileHandler *This, ISAXAttributes *pAttr)
 }
 #endif
 
+#ifdef __LIBERNT__
+static HRESULT parse_required_runtime(ConfigFileHandler *This, ISAXAttributes *pAttr)
+{
+    const WCHAR *value;
+    int value_size;
+    WCHAR *version;
+
+    if (FAILED(ISAXAttributes_getValueFromName(pAttr, L"", 0, L"version", 7, &value, &value_size)))
+    {
+        WARN("Missing version attribute\n");
+        return S_OK;
+    }
+
+    if (!(version = malloc((value_size + 1) * sizeof(WCHAR))))
+        return E_OUTOFMEMORY;
+    memcpy(version, value, value_size * sizeof(WCHAR));
+    version[value_size] = 0;
+
+    free(This->result->required_runtime);
+    This->result->required_runtime = version;
+    return S_OK;
+}
+#endif
+
 static HRESULT parse_supported_runtime(ConfigFileHandler *This, ISAXAttributes *pAttr)
 {
     static const WCHAR version[] = {'v','e','r','s','i','o','n',0};
@@ -669,6 +693,14 @@ static HRESULT WINAPI ConfigFileHandler_startElement(ISAXContentHandler *iface,
             This->states[++This->statenum] = STATE_UNKNOWN;
             break;
         }
+#ifdef __LIBERNT__
+        else if (nLocalName == 15 && wcsncmp(pLocalName, L"requiredRuntime", 15) == 0)
+        {
+            hr = parse_required_runtime(This, pAttr);
+            This->states[++This->statenum] = STATE_UNKNOWN;
+            break;
+        }
+#endif
         else
             goto unknown;
     default:
@@ -806,6 +838,9 @@ static const struct ISAXErrorHandlerVtbl ConfigFileHandlerErrorVtbl =
 static void init_config(parsed_config_file *config)
 {
     list_init(&config->supported_runtimes);
+#ifdef __LIBERNT__
+    config->required_runtime = NULL;
+#endif
     config->private_path = NULL;
 #ifdef __LIBERNT__
     config->parse_result = S_OK;
@@ -935,6 +970,7 @@ void free_parsed_config_file(parsed_config_file *file)
     }
 
 #ifdef __LIBERNT__
+    free(file->required_runtime);
     {
         assembly_binding *binding, *binding2;
 

@@ -147,6 +147,9 @@ typedef struct assembly_binding
 typedef struct parsed_config_file
 {
     struct list supported_runtimes;
+#ifdef __LIBERNT__
+    WCHAR *required_runtime;
+#endif
     LPWSTR private_path;
 #ifdef __LIBERNT__
     HRESULT parse_result;
