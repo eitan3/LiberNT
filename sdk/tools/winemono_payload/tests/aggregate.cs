@@ -69,6 +69,12 @@ static class Program
         Console.WriteLine((ok ? "ok   " : "FAIL ") + name + error);
     }
 
+    static bool Refused(string parameter, Action f)
+    {
+        try { f(); } catch (ArgumentException e) { return e.ParamName == parameter; }
+        return false;
+    }
+
     static IntPtr Query(IntPtr p, Guid iid)
     {
         IntPtr result;
@@ -132,15 +138,26 @@ static class Program
             GC.WaitForPendingFinalizers();
             return weak.Target != null && Marshal.AddRef(inner) == 2 && Marshal.Release(inner) == 1 && Marshal.Release(inner) == 0;
         });
-        Check("a pointer from before counts on the object", () => {
+        Check("an object with an interface pointer is refused", () => {
             var o = new Inner();
-            IntPtr before = Marshal.GetComInterfaceForObject(o, typeof(IInner));
-            var outer = Create(o);
-            Marshal.AddRef(before);
-            Marshal.Release(before);
-            Marshal.Release(before);
-            return outer.References == 1 && Call(Query(outer.Inner, iid)) == 42;
+            Marshal.GetComInterfaceForObject(o, typeof(IInner));
+            return Refused("o", () => Create(o));
         });
+        Check("also after the pointer was released", () => {
+            var o = new Inner();
+            return Marshal.Release(Marshal.GetIUnknownForObject(o)) == 0 && Refused("o", () => Create(o));
+        });
+        Check("an aggregated object is refused", () => {
+            var o = new Inner();
+            Create(o);
+            return Refused("o", () => Create(o));
+        });
+        Check("also after the inner was released", () => {
+            var o = new Inner();
+            return Marshal.Release(Create(o).Inner) == 0 && Refused("o", () => Create(o));
+        });
+        Check("no outer object", () => Refused("pOuter", () => Marshal.CreateAggregatedObject(IntPtr.Zero, new Inner())));
+        Check("no object", () => Refused("o", () => Marshal.CreateAggregatedObject(new Outer().Pointer, (object)null)));
         Check("the outer is not used after the inner is released", () => {
             var o = new Inner();
             var outer = Create(o);

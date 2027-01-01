@@ -105,7 +105,7 @@
  		return MONO_S_OK;
  	}
  
-@@ -3659,13 +3681,102 @@
+@@ -3659,13 +3681,119 @@
  			return MONO_E_NOINTERFACE;
  		}
  		/* remember to addref on QI */
@@ -171,19 +171,36 @@
 +	g_hash_table_insert ((GHashTable*)user_data, value, value);
 +}
 +
++static gboolean
++cominterop_object_has_ccw (MonoObjectHandle object)
++{
++	gboolean result = FALSE;
++	mono_cominterop_lock ();
++	GList* item = ccw_hash ? (GList*)g_hash_table_lookup (ccw_hash, GINT_TO_POINTER (mono_handle_hash (object))) : NULL;
++	for (; item && !result; item = g_list_next (item))
++		result = mono_gchandle_target_equal (((MonoCCW*)item->data)->gc_handle, object);
++	mono_cominterop_unlock ();
++	return result;
++}
++
 +gpointer
 +ves_icall_System_Runtime_InteropServices_Marshal_CreateAggregatedObjectInternal (gpointer outer, MonoObjectHandle object, MonoError *error)
 +{
++	if (cominterop_object_has_ccw (object)) {
++		mono_error_set_argument (error, "o", "The object already has a COM callable wrapper");
++		return NULL;
++	}
++
 +	MonoCCWInterface* entry = (MonoCCWInterface*)cominterop_get_ccw_checked (object, mono_class_get_idispatch_class (), error);
 +	return_val_if_nok (error, NULL);
 +	MonoCCW* const ccw = entry->ccw;
 +
 +	if (mono_atomic_cas_ptr ((volatile gpointer*)&ccw->outer, outer, NULL) != NULL) {
-+		mono_error_set_invalid_operation (error, "The object is already aggregated");
++		mono_error_set_argument (error, "o", "The object already has a COM callable wrapper");
 +		return NULL;
 +	}
 +
-+	/* interfaces from before keep their own references, so the aggregate needs new ones */
++	/* interfaces that another thread got keep their own references, so the aggregate needs new ones */
 +	GHashTable* const vtable_hash = g_hash_table_new (mono_aligned_addr_hash, NULL);
 +	mono_cominterop_lock ();
 +	g_hash_table_foreach (ccw->vtable_hash, cominterop_ccw_retire_entry, vtable_hash);
