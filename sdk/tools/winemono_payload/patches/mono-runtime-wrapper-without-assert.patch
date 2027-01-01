@@ -1,0 +1,57 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -4601,6 +4601,12 @@
+ 		*conv_arg_type = int_type;
+ 		conv_arg = mono_mb_add_local (mb, object_type);
+ 
++		if (!t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT)) {
++			char *msg = g_strdup ("Output safearray marshaling by value is not implemented");
++			mono_mb_emit_exception_full (mb, "System.Runtime.InteropServices", "MarshalDirectiveException", msg);
++			return conv_arg;
++		}
++
+ 		if ((t->attrs & (PARAM_ATTRIBUTE_IN | PARAM_ATTRIBUTE_OUT)) == PARAM_ATTRIBUTE_OUT)
+ 			break;
+ 
+@@ -4621,9 +4627,7 @@
+ 		break;
+ 	}
+ 	case MARSHAL_ACTION_MANAGED_CONV_OUT: {
+-		if (t->attrs & PARAM_ATTRIBUTE_OUT) {
+-			g_assert (t->byref);
+-
++		if (t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT)) {
+ 			/* *argnum = mono_marshal_safearray_from_array(conv_arg, elem_type) */
+ 			mono_mb_emit_ldarg (mb, argnum);
+ 			mono_mb_emit_ldloc (mb, conv_arg);
+--- a/mono/metadata/marshal-ilgen.c
++++ b/mono/metadata/marshal-ilgen.c
+@@ -3338,7 +3338,10 @@
+ 			conv = mono_marshal_get_string_to_ptr_conv (m->piinfo, spec);
+ 		}
+ 		else {
+-			g_assert_not_reached ();
++			char *msg = g_strdup ("Returning non-string arrays to native code is not implemented.");
++			mono_mb_emit_byte (mb, CEE_POP);
++			mono_mb_emit_exception_marshal_directive (mb, msg);
++			return conv_arg;
+ 		}
+ 
+ 		if (is_string)
+@@ -4881,10 +4884,12 @@
+ 		case MONO_TYPE_VALUETYPE:
+ 			break;
+ 
+-		default:
+-			g_warning ("custom marshalling of type %x is currently not supported", t->type);
+-			g_assert_not_reached ();
+-			break;
++		default: {
++			char *msg = g_strdup ("Custom marshalers are only supported on reference types and structures.");
++			mono_mb_emit_exception_marshal_directive (mb, msg);
++			*conv_arg_type = int_type;
++			return mono_mb_add_local (mb, int_type);
++		}
+ 		}
+ 
+ 		conv_arg = mono_mb_add_local (mb, int_type);
