@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     Contracts.c
     CorBindToRuntimeEx.c
+    LegacyBinding.c
     Mono.c
     RequestedRuntime.c
     Runtime.c

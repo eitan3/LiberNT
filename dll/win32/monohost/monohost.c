@@ -194,6 +194,19 @@ static const struct IClassFactoryVtbl mscorecf_vtbl =
     mscorecf_LockServer
 };
 
+static HRESULT get_legacy_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
+    IStream *config_stream, DWORD startup_flags, DWORD runtimeinfo_flags, ICLRRuntimeInfo **result)
+{
+#ifdef __LIBERNT__
+    ICLRRuntimeInfo *bound = get_legacy_v2_runtime();
+
+    if (bound)
+        return ICLRRuntimeInfo_QueryInterface(bound, &IID_ICLRRuntimeInfo, (void **)result);
+#endif
+
+    return get_runtime_info(exefile, version, config_file, config_stream, startup_flags, runtimeinfo_flags, TRUE, result);
+}
+
 HRESULT WINAPI CorBindToRuntimeHost(LPCWSTR pwszVersion, LPCWSTR pwszBuildFlavor,
                                     LPCWSTR pwszHostConfigFile, VOID *pReserved,
                                     DWORD startupFlags, REFCLSID rclsid,
@@ -208,12 +221,13 @@ HRESULT WINAPI CorBindToRuntimeHost(LPCWSTR pwszVersion, LPCWSTR pwszBuildFlavor
 
     *ppv = NULL;
 
-    ret = get_runtime_info(NULL, pwszVersion, pwszHostConfigFile, NULL, startupFlags, 0, TRUE, &info);
+    ret = get_legacy_runtime_info(NULL, pwszVersion, pwszHostConfigFile, NULL, startupFlags, 0, &info);
 
     if (SUCCEEDED(ret))
     {
 #ifdef __LIBERNT__
-        ret = set_startup_flags(info, startupFlags, TRUE, pwszHostConfigFile);
+        if (!get_legacy_v2_runtime())
+            ret = set_startup_flags(info, startupFlags, TRUE, pwszHostConfigFile);
         if (SUCCEEDED(ret))
             ret = ICLRRuntimeInfo_GetInterface(info, rclsid, riid, ppv);
 #else
@@ -222,6 +236,11 @@ HRESULT WINAPI CorBindToRuntimeHost(LPCWSTR pwszVersion, LPCWSTR pwszBuildFlavor
 
         ICLRRuntimeInfo_Release(info);
     }
+
+#ifdef __LIBERNT__
+    if (ret == S_OK && get_legacy_v2_runtime())
+        ret = S_FALSE;
+#endif
 
     return ret;
 }
@@ -349,7 +368,7 @@ HRESULT WINAPI GetCORSystemDirectory(LPWSTR pbuffer, DWORD cchBuffer, DWORD *dwL
     if (!dwLength || !pbuffer)
         return E_POINTER;
 
-    ret = get_runtime_info(NULL, NULL, NULL, NULL, 0, RUNTIME_INFO_UPGRADE_VERSION, TRUE, &info);
+    ret = get_legacy_runtime_info(NULL, NULL, NULL, NULL, 0, RUNTIME_INFO_UPGRADE_VERSION, &info);
 
     if (SUCCEEDED(ret))
     {
@@ -372,7 +391,7 @@ HRESULT WINAPI GetCORVersion(LPWSTR pbuffer, DWORD cchBuffer, DWORD *dwLength)
     if (!dwLength || !pbuffer)
         return E_POINTER;
 
-    ret = get_runtime_info(NULL, NULL, NULL, NULL, 0, RUNTIME_INFO_UPGRADE_VERSION, TRUE, &info);
+    ret = get_legacy_runtime_info(NULL, NULL, NULL, NULL, 0, RUNTIME_INFO_UPGRADE_VERSION, &info);
 
     if (SUCCEEDED(ret))
     {
@@ -571,12 +590,13 @@ HRESULT WINAPI CorBindToRuntimeEx(LPWSTR szVersion, LPWSTR szBuildFlavor, DWORD 
 
     *ppv = NULL;
 
-    ret = get_runtime_info(NULL, szVersion, NULL, NULL, nflags, RUNTIME_INFO_UPGRADE_VERSION, TRUE, &info);
+    ret = get_legacy_runtime_info(NULL, szVersion, NULL, NULL, nflags, RUNTIME_INFO_UPGRADE_VERSION, &info);
 
     if (SUCCEEDED(ret))
     {
 #ifdef __LIBERNT__
-        ret = set_startup_flags(info, nflags, FALSE, NULL);
+        if (!get_legacy_v2_runtime())
+            ret = set_startup_flags(info, nflags, FALSE, NULL);
         if (SUCCEEDED(ret))
             ret = ICLRRuntimeInfo_GetInterface(info, rslsid, riid, ppv);
 #else
@@ -585,6 +605,11 @@ HRESULT WINAPI CorBindToRuntimeEx(LPWSTR szVersion, LPWSTR szBuildFlavor, DWORD 
 
         ICLRRuntimeInfo_Release(info);
     }
+
+#ifdef __LIBERNT__
+    if (ret == S_OK && get_legacy_v2_runtime())
+        ret = S_FALSE;
+#endif
 
     return ret;
 }
@@ -598,7 +623,7 @@ HRESULT WINAPI CorBindToCurrentRuntime(LPCWSTR filename, REFCLSID rclsid, REFIID
 
     *ppv = NULL;
 
-    ret = get_runtime_info(NULL, NULL, filename, NULL, 0, RUNTIME_INFO_UPGRADE_VERSION, TRUE, &info);
+    ret = get_legacy_runtime_info(NULL, NULL, filename, NULL, 0, RUNTIME_INFO_UPGRADE_VERSION, &info);
 
     if (SUCCEEDED(ret))
     {
@@ -606,6 +631,11 @@ HRESULT WINAPI CorBindToCurrentRuntime(LPCWSTR filename, REFCLSID rclsid, REFIID
 
         ICLRRuntimeInfo_Release(info);
     }
+
+#ifdef __LIBERNT__
+    if (ret == S_OK && get_legacy_v2_runtime())
+        ret = S_FALSE;
+#endif
 
     return ret;
 }
@@ -620,7 +650,7 @@ STDAPI ClrCreateManagedInstance(LPCWSTR pTypeName, REFIID riid, void **ppObject)
     TRACE("(%s,%s,%p)\n", debugstr_w(pTypeName), debugstr_guid(riid), ppObject);
 
     /* FIXME: How to determine which runtime version to use? */
-    ret = get_runtime_info(NULL, NULL, NULL, NULL, 0, RUNTIME_INFO_UPGRADE_VERSION, TRUE, &info);
+    ret = get_legacy_runtime_info(NULL, NULL, NULL, NULL, 0, RUNTIME_INFO_UPGRADE_VERSION, &info);
 
     if (SUCCEEDED(ret))
     {

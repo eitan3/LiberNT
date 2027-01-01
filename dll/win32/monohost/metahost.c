@@ -823,11 +823,30 @@ static HRESULT WINAPI CLRRuntimeInfo_GetDefaultStartupFlags(ICLRRuntimeInfo* ifa
 #endif
 }
 
+#ifdef __LIBERNT__
+static ICLRRuntimeInfo *legacy_v2_runtime;
+
+ICLRRuntimeInfo *get_legacy_v2_runtime(void)
+{
+    return InterlockedCompareExchangePointer((void **)&legacy_v2_runtime, NULL, NULL);
+}
+#endif
+
 static HRESULT WINAPI CLRRuntimeInfo_BindAsLegacyV2Runtime(ICLRRuntimeInfo* iface)
 {
+#ifdef __LIBERNT__
+    ICLRRuntimeInfo *bound;
+
+    TRACE("%p\n", iface);
+
+    bound = InterlockedCompareExchangePointer((void **)&legacy_v2_runtime, iface, NULL);
+
+    return !bound || bound == iface ? S_OK : CLR_E_SHIM_LEGACYRUNTIMEALREADYBOUND;
+#else
     FIXME("%p\n", iface);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI CLRRuntimeInfo_IsStarted(ICLRRuntimeInfo* iface,
@@ -1380,9 +1399,22 @@ static HRESULT WINAPI CLRMetaHost_RequestRuntimeLoadedNotification(ICLRMetaHost*
 static HRESULT WINAPI CLRMetaHost_QueryLegacyV2RuntimeBinding(ICLRMetaHost* iface,
     REFIID riid, LPVOID *ppUnk)
 {
+#ifdef __LIBERNT__
+    ICLRRuntimeInfo *bound = get_legacy_v2_runtime();
+
+    TRACE("%s %p\n", debugstr_guid(riid), ppUnk);
+
+    if (!ppUnk)
+        return E_POINTER;
+
+    *ppUnk = NULL;
+
+    return bound ? ICLRRuntimeInfo_QueryInterface(bound, riid, ppUnk) : S_FALSE;
+#else
     FIXME("%s %p\n", debugstr_guid(riid), ppUnk);
 
     return E_NOTIMPL;
+#endif
 }
 
 HRESULT WINAPI CLRMetaHost_ExitProcess(ICLRMetaHost* iface, INT32 iExitCode)
