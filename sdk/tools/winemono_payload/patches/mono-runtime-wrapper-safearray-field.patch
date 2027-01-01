@@ -1,0 +1,112 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -4597,6 +4597,54 @@
+ 	return conv_arg;
+ }
+ 
++/* Converts a structure field: local 0 points to the source, local 1 to the destination, local 2 says whether to free the old native value. */
++void
++mono_cominterop_emit_safearray_field_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalSpec *spec, gboolean to_object)
++{
++#ifndef DISABLE_JIT
++	MonoClass *klass = mono_class_from_mono_type_internal (type);
++	MonoMarshalVariant elem_type = spec->data.safearray_data.elem_type;
++
++	if (elem_type == 0)
++		elem_type = vt_from_class (m_class_get_element_class (klass));
++
++	if (to_object) {
++		mono_mb_emit_ldloc (mb, 1);
++		mono_mb_emit_ldloc (mb, 0);
++		mono_mb_emit_byte (mb, CEE_LDIND_I);
++		mono_mb_emit_ptr (mb, klass);
++		mono_mb_emit_icon (mb, elem_type);
++		mono_mb_emit_ptr (mb, NULL);
++		mono_mb_emit_icall (mb, mono_marshal_safearray_to_array);
++		mono_mb_emit_byte (mb, CEE_STIND_REF);
++	} else {
++		int pos;
++
++		mono_mb_emit_ldloc (mb, 2);
++		pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
++		mono_mb_emit_ldloc (mb, 1);
++		mono_mb_emit_byte (mb, CEE_LDIND_I);
++		mono_mb_emit_icall (mb, mono_marshal_safearray_destroy);
++		mono_mb_patch_branch (mb, pos);
++
++		mono_mb_emit_ldloc (mb, 1);
++		mono_mb_emit_ldloc (mb, 0);
++		mono_mb_emit_byte (mb, CEE_LDIND_REF);
++		mono_mb_emit_icon (mb, elem_type);
++		mono_mb_emit_icall (mb, mono_marshal_safearray_from_array);
++		mono_mb_emit_byte (mb, CEE_STIND_I);
++	}
++#endif /* DISABLE_JIT */
++}
++
++void
++mono_cominterop_free_safearray (gpointer safearray)
++{
++#ifdef HOST_WIN32
++	SafeArrayDestroy ((SAFEARRAY*)safearray);
++#endif
++}
++
+ #ifdef HOST_WIN32
+ #if HAVE_API_SUPPORT_WIN32_SAFE_ARRAY
+ static guint32
+--- a/mono/metadata/cominterop.h
++++ b/mono/metadata/cominterop.h
+@@ -55,6 +55,12 @@
+ 										int conv_arg, MonoType **conv_arg_type,
+ 										MarshalAction action);
+ 
++void
++mono_cominterop_emit_safearray_field_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalSpec *spec, gboolean to_object);
++
++void
++mono_cominterop_free_safearray (gpointer safearray);
++
+ MONO_API MONO_RT_EXTERNAL_ONLY MonoString *
+ mono_string_from_bstr (/*mono_bstr*/gpointer bstr);
+ 
+--- a/mono/metadata/marshal-ilgen.c
++++ b/mono/metadata/marshal-ilgen.c
+@@ -571,7 +571,11 @@
+ 		break;
+ 	}
+ 		
++#ifndef DISABLE_COM
+ 	case MONO_MARSHAL_CONV_ARRAY_SAVEARRAY:
++		mono_cominterop_emit_safearray_field_conv (mb, type, mspec, TRUE);
++		break;
++#endif
+ 	default: {
+ 		char *msg = g_strdup_printf ("marshaling conversion %d not implemented", conv);
+ 
+@@ -831,7 +835,11 @@
+ 		mono_mb_emit_byte (mb, stind_op);
+ 		break;
+ 	}
++#ifndef DISABLE_COM
+ 	case MONO_MARSHAL_CONV_ARRAY_SAVEARRAY:
++		mono_cominterop_emit_safearray_field_conv (mb, type, mspec, FALSE);
++		break;
++#endif
+ 	case MONO_MARSHAL_CONV_ARRAY_LPARRAY:
+ 	case MONO_MARSHAL_CONV_DEL_FTN:
+ 		mono_mb_emit_ldloc (mb, 1);
+--- a/mono/metadata/marshal.c
++++ b/mono/metadata/marshal.c
+@@ -5791,6 +5791,11 @@
+ 		case MONO_MARSHAL_CONV_STR_BSTR:
+ 			mono_free_bstr (*(gpointer*)cpos);
+ 			break;
++#ifndef DISABLE_COM
++		case MONO_MARSHAL_CONV_ARRAY_SAVEARRAY:
++			mono_cominterop_free_safearray (*(gpointer*)cpos);
++			break;
++#endif
+ 		default:
+ 			continue;
+ 		}
