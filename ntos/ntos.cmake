@@ -703,6 +703,11 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
         ${LIBERNT_SOURCE_DIR}/ntos/kd64/i386/kdx86common.c)
 endif()
 
+# amd64 enters these services through ke/amd64/trap.S, which saves the nonvolatile registers
+if(NOT ARCH STREQUAL "amd64")
+    list(APPEND SOURCE ${LIBERNT_SOURCE_DIR}/ntos/ke/exceptentry.c)
+endif()
+
 if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "arm")
     list(APPEND SOURCE ${LIBERNT_SOURCE_DIR}/ntos/ke/spinlock.c)
 endif()

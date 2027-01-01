@@ -124,6 +124,7 @@ extern void func_NtCopyFileChunk(void);
 extern void func_ExceptionXState(void);
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
+extern void func_PartialContext(void);
 extern void func_RtlAceHelpers(void);
 extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
@@ -427,6 +428,7 @@ extern void func_ViewCommitCharge(void);
 extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
 extern void func_RtlInitializeContext(void);
+extern void func_ThreadContextRegisters(void);
 extern void func_UserModeException(void);
 #endif
 
@@ -605,6 +607,7 @@ const struct test winetest_testlist[] =
     { "ExceptionXState",                func_ExceptionXState },
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
+    { "PartialContext",                 func_PartialContext },
     { "RtlAceHelpers", func_RtlAceHelpers },
     { "RtlRestoreContextConsolidate",   func_RtlRestoreContextConsolidate },
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },
@@ -905,6 +908,7 @@ const struct test winetest_testlist[] =
     { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "RtlInitializeContext",           func_RtlInitializeContext },
+    { "ThreadContextRegisters",         func_ThreadContextRegisters },
     { "UserModeException",              func_UserModeException },
 #endif
 #ifdef _M_IX86
