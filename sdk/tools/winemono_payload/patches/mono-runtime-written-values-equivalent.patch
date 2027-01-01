@@ -1,0 +1,289 @@
+--- a/mono/metadata/class-internals.h
++++ b/mono/metadata/class-internals.h
+@@ -346,6 +346,9 @@
+ MONO_API int mono_class_interface_offset (MonoClass *klass, MonoClass *itf);
+ int mono_class_interface_offset_with_variance (MonoClass *klass, MonoClass *itf, gboolean *non_exact_match);
+ gboolean mono_class_has_type_equivalence (MonoClass *klass);
++gboolean mono_class_has_value_equivalence (MonoClass *klass);
++gboolean mono_class_has_cast_equivalence (MonoClass *klass);
++gboolean mono_class_is_cast_equivalent (MonoClass *c1, MonoClass *c2);
+ void mono_type_equivalence_clean_for_image (MonoImage *image);
+ gboolean mono_class_is_decimal (MonoClass *klass);
+ int mono_class_find_equivalent_interface (MonoClass *klass, MonoClass *itf);
+--- a/mono/metadata/class.c
++++ b/mono/metadata/class.c
+@@ -4182,7 +4182,8 @@
+ 		return;
+ 	}
+ 
+-	*result = mono_class_has_parent (oklass, klass);
++	*result = mono_class_has_parent (oklass, klass) ||
++		((m_class_is_valuetype (klass) || m_class_is_delegate (klass)) && mono_class_is_cast_equivalent (klass, oklass));
+ }	
+ 
+ /*Check if @oklass is variant compatible with @klass.*/
+--- a/mono/metadata/custom-attrs.c
++++ b/mono/metadata/custom-attrs.c
+@@ -2845,34 +2845,61 @@
+ 	return FALSE;
+ }
+ 
++typedef struct {
++	gboolean interop;
++	char guid [128];
++} TypeEquivalenceAssemblyInfo;
++
+ static gboolean
+ type_equivalence_assembly_attr (MonoImage *image, guint32 typeref_scope_token, const gchar *nspace, const gchar *name, guint32 method_token, guint32 index, guint32 value, gpointer user_data)
+ {
++	TypeEquivalenceAssemblyInfo *info = (TypeEquivalenceAssemblyInfo *)user_data;
++
+ 	if (strcmp (nspace, "System.Runtime.InteropServices"))
+ 		return FALSE;
+-	if (strcmp (name, "PrimaryInteropAssemblyAttribute") && strcmp (name, "ImportedFromTypeLibAttribute"))
+-		return FALSE;
+-	*(gboolean *)user_data = TRUE;
+-	return TRUE;
++	if (!strcmp (name, "PrimaryInteropAssemblyAttribute") || !strcmp (name, "ImportedFromTypeLibAttribute")) {
++		info->interop = TRUE;
++	} else if (!strcmp (name, "GuidAttribute")) {
++		char *out [1] = { info->guid };
++		size_t sizes [1] = { sizeof (info->guid) };
++
++		if (!type_equivalence_read_strings (image, value, out, sizes, 1))
++			info->guid [0] = 0;
++	}
++	return FALSE;
+ }
+ 
+ static gboolean
+ type_equivalence_info (MonoClass *klass, TypeEquivalenceInfo *info)
+ {
+ 	MonoAssembly *assembly = m_class_get_image (klass)->assembly;
+-	gboolean interop = FALSE;
++	TypeEquivalenceAssemblyInfo origin;
+ 
+ 	memset (info, 0, sizeof (*info));
++	memset (&origin, 0, sizeof (origin));
+ 	mono_class_metadata_foreach_custom_attr (klass, type_equivalence_class_attr, info);
+ 	if (info->has_scope)
+ 		return TRUE;
++	if (m_class_is_valuetype (klass) || m_class_is_delegate (klass)) {
++		/* the original type: its library and its name identify it, as the attribute of a copy does */
++		if (info->type_identifier || !assembly || (mono_class_get_flags (klass) & TYPE_ATTRIBUTE_VISIBILITY_MASK) != TYPE_ATTRIBUTE_PUBLIC)
++			return FALSE;
++		mono_assembly_metadata_foreach_custom_attr (assembly, type_equivalence_assembly_attr, &origin);
++		if (!origin.interop || !origin.guid [0])
++			return FALSE;
++		if (g_snprintf (info->identifier, sizeof (info->identifier), "%s%s%s", m_class_get_name_space (klass), m_class_get_name_space (klass) [0] ? "." : "", m_class_get_name (klass)) >= sizeof (info->identifier))
++			return FALSE;
++		g_strlcpy (info->scope, origin.guid, sizeof (info->scope));
++		info->has_scope = TRUE;
++		return TRUE;
++	}
+ 	if (!MONO_CLASS_IS_INTERFACE_INTERNAL (klass) || !(mono_class_get_flags (klass) & TYPE_ATTRIBUTE_IMPORT) || !info->guid [0])
+ 		return FALSE;
+ 	if (info->type_identifier)
+ 		return TRUE;
+ 	if (assembly)
+-		mono_assembly_metadata_foreach_custom_attr (assembly, type_equivalence_assembly_attr, &interop);
+-	return interop;
++		mono_assembly_metadata_foreach_custom_attr (assembly, type_equivalence_assembly_attr, &origin);
++	return origin.interop;
+ }
+ 
+ gboolean
+@@ -2902,6 +2929,88 @@
+ 	return !g_ascii_strcasecmp (i1.guid, i2.guid);
+ }
+ 
++static gboolean
++type_equivalence_same_marshalling (MonoClass *c1, MonoClassField *f1, MonoClass *c2, MonoClassField *f2)
++{
++	const char *p1 = mono_metadata_get_marshal_info (m_class_get_image (c1), mono_metadata_token_index (mono_class_get_field_token (f1)) - 1, TRUE);
++	const char *p2 = mono_metadata_get_marshal_info (m_class_get_image (c2), mono_metadata_token_index (mono_class_get_field_token (f2)) - 1, TRUE);
++	guint32 size;
++
++	if (!p1 || !p2)
++		return p1 == p2;
++	size = mono_metadata_decode_blob_size (p1, &p1);
++	return size == mono_metadata_decode_blob_size (p2, &p2) && !memcmp (p1, p2, size);
++}
++
++static MonoClassField *
++type_equivalence_next_field (MonoClass *klass, gpointer *iter)
++{
++	MonoClassField *field;
++
++	while ((field = mono_class_get_fields_internal (klass, iter))) {
++		if (!(mono_field_get_flags (field) & FIELD_ATTRIBUTE_STATIC))
++			break;
++	}
++	return field;
++}
++
++/* The names of the fields and the values of an enumeration do not count. */
++static gboolean
++type_equivalence_same_fields (MonoClass *c1, MonoClass *c2)
++{
++	const guint32 layout = TYPE_ATTRIBUTE_LAYOUT_MASK | TYPE_ATTRIBUTE_STRING_FORMAT_MASK;
++	gpointer i1 = NULL, i2 = NULL;
++	MonoClassField *f1, *f2;
++
++	mono_class_init_internal (c1);
++	mono_class_init_internal (c2);
++	if (mono_class_has_failure (c1) || mono_class_has_failure (c2))
++		return FALSE;
++	if (m_class_is_enumtype (c1) != m_class_is_enumtype (c2) ||
++	    (mono_class_get_flags (c1) & layout) != (mono_class_get_flags (c2) & layout) ||
++	    m_class_get_packing_size (c1) != m_class_get_packing_size (c2) || m_class_get_instance_size (c1) != m_class_get_instance_size (c2))
++		return FALSE;
++	for (;;) {
++		f1 = type_equivalence_next_field (c1, &i1);
++		f2 = type_equivalence_next_field (c2, &i2);
++		if (!f1 || !f2)
++			return f1 == f2;
++		if (f1->offset != f2->offset || !mono_metadata_type_equal_full (mono_field_get_type_internal (f1), mono_field_get_type_internal (f2), TRUE) ||
++		    !type_equivalence_same_marshalling (c1, f1, c2, f2))
++			return FALSE;
++	}
++}
++
++/* Whether an object of one class can be used as the other: a method signature is enough to call, a cast compares more. */
++gboolean
++mono_class_is_cast_equivalent (MonoClass *c1, MonoClass *c2)
++{
++	if (c1 == c2)
++		return TRUE;
++	if (!mono_class_is_type_equivalent (c1, c2))
++		return FALSE;
++	if (m_class_is_valuetype (c1))
++		return type_equivalence_same_fields (c1, c2);
++	if (m_class_is_delegate (c1) && m_class_is_delegate (c2)) {
++		MonoMethod *m1 = mono_get_delegate_invoke_internal (c1), *m2 = mono_get_delegate_invoke_internal (c2);
++
++		return m1 && m2 && mono_metadata_signature_equal (mono_method_signature_internal (m1), mono_method_signature_internal (m2));
++	}
++	return MONO_CLASS_IS_INTERFACE_INTERNAL (c1);
++}
++
++gboolean
++mono_class_has_value_equivalence (MonoClass *klass)
++{
++	TypeEquivalenceInfo info;
++
++	if (!m_class_is_valuetype (klass) && !m_class_is_delegate (klass))
++		return FALSE;
++	if (mono_class_is_ginst (klass) || mono_class_is_gtd (klass) || m_class_get_rank (klass) || m_class_get_nested_in (klass) || image_is_dynamic (m_class_get_image (klass)))
++		return FALSE;
++	return m_class_get_type_token (klass) && type_equivalence_info (klass, &info);
++}
++
+ typedef struct {
+ 	MonoClass *klass;
+ 	GHashTable *methods;
+@@ -2982,6 +3091,15 @@
+ 	return type_equivalence_get_group (klass) != NULL;
+ }
+ 
++/* Whether another class can be cast to KLASS or to the elements of the array KLASS. */
++gboolean
++mono_class_has_cast_equivalence (MonoClass *klass)
++{
++	while (m_class_get_rank (klass))
++		klass = m_class_get_element_class (klass);
++	return mono_class_has_type_equivalence (klass) || mono_class_has_value_equivalence (klass);
++}
++
+ /* Returns the index in interfaces_packed of an interface equivalent to ITF, or -1. */
+ int
+ mono_class_find_equivalent_interface (MonoClass *klass, MonoClass *itf)
+--- a/mono/metadata/icall.c
++++ b/mono/metadata/icall.c
+@@ -2959,6 +2959,8 @@
+ 	/* type parameters of different owners are only equal in a signature */
+ 	if (mono_class_is_open_constructed_type (type) || mono_class_is_open_constructed_type (other))
+ 		return FALSE;
++	if (type->type == other->type && type->byref == other->byref && (type->type == MONO_TYPE_VALUETYPE || type->type == MONO_TYPE_CLASS))
++		return mono_class_is_cast_equivalent (type->data.klass, other->data.klass);
+ 	return mono_metadata_type_equal_full (type, other, TRUE);
+ }
+ 
+--- a/mono/metadata/marshal.c
++++ b/mono/metadata/marshal.c
+@@ -4846,6 +4846,8 @@
+ {
+ 	if (element_class == mono_defaults.object_class)
+ 		return STELEMREF_OBJECT;
++	if (mono_class_has_cast_equivalence (element_class))
++		return STELEMREF_COMPLEX;
+ 	if (is_monomorphic_array (element_class))
+ 		return STELEMREF_SEALED_CLASS;
+ 
+@@ -4853,9 +4855,6 @@
+ 	if (MONO_CLASS_IS_INTERFACE_INTERNAL (element_class) && m_class_is_array_special_interface (element_class))
+ 		return STELEMREF_COMPLEX;
+ 
+-	if (mono_class_has_type_equivalence (element_class))
+-		return STELEMREF_COMPLEX;
+-
+ 	/* Compressed interface bitmaps require code that is quite complex, so don't optimize for it. */
+ 	if (MONO_CLASS_IS_INTERFACE_INTERNAL (element_class) && !mono_class_has_variant_generic_params (element_class))
+ #ifdef COMPRESSED_INTERFACE_BITMAP
+--- a/mono/metadata/object.c
++++ b/mono/metadata/object.c
+@@ -7466,7 +7466,8 @@
+ 		}
+ 
+ 		mono_class_setup_supertypes (klass);
+-		if (mono_class_has_parent_fast (oklass, klass)) {
++		if (mono_class_has_parent_fast (oklass, klass) ||
++		    ((m_class_is_valuetype (klass) || m_class_is_delegate (klass)) && mono_class_is_cast_equivalent (klass, oklass))) {
+ 			result = TRUE;
+ 			goto leave;
+ 		}
+--- a/mono/mini/method-to-ir.c
++++ b/mono/mini/method-to-ir.c
+@@ -3156,6 +3156,22 @@
+ 
+ 	obj_reg = sp [0]->dreg;
+ 	MONO_EMIT_NEW_LOAD_MEMBASE_FAULT (cfg, vtable_reg, obj_reg, MONO_STRUCT_OFFSET (MonoObject, vtable));
++
++	/* an enumeration is compared by its base type below */
++	if (!context_used && !m_class_is_enumtype (klass) && mono_class_has_value_equivalence (klass)) {
++		MonoInst *args [2];
++
++		args [0] = sp [0];
++		EMIT_NEW_CLASSCONST (cfg, args [1], klass);
++		obj_reg = mono_emit_jit_icall (cfg, mono_object_castclass_unbox, args)->dreg;
++
++		NEW_BIALU_IMM (cfg, add, OP_ADD_IMM, alloc_dreg (cfg, STACK_MP), obj_reg, MONO_ABI_SIZEOF (MonoObject));
++		MONO_ADD_INS (cfg->cbb, add);
++		add->type = STACK_MP;
++		add->klass = klass;
++		return add;
++	}
++
+ 	MONO_EMIT_NEW_LOAD_MEMBASE_OP (cfg, OP_LOADU1_MEMBASE, rank_reg, vtable_reg, MONO_STRUCT_OFFSET (MonoVTable, rank));
+ 
+ 	/* FIXME: generics */
+--- a/mono/mini/type-checking.c
++++ b/mono/mini/type-checking.c
+@@ -390,7 +390,7 @@
+ 	if (MONO_INS_IS_PCONST_NULL (src))
+ 		return src;
+ 
+-	if (!context_used && mono_class_has_type_equivalence (klass))
++	if (!context_used && mono_class_has_cast_equivalence (klass))
+ 		return emit_castclass_with_cache (cfg, src, klass, 0);
+ 
+ 	if (context_used) {
+@@ -549,7 +549,7 @@
+ 	int res_reg = alloc_ireg_ref (cfg);
+ 	MonoInst *klass_inst = NULL;
+ 
+-	if (!context_used && mono_class_has_type_equivalence (klass))
++	if (!context_used && mono_class_has_cast_equivalence (klass))
+ 		return emit_isinst_with_cache (cfg, src, klass, 0);
+ 
+ 	if (context_used) {

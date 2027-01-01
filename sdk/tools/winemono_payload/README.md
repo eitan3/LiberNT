@@ -46,6 +46,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-written-equivalence-unload.patch` | The table of equivalent types kept classes of libraries that were unloaded with their application domain. | `tests/typeequivalence-unload.cs`, 6 checks that pass on Windows 11: it ends with a failed assertion before, 0 failures after, x64 and x86. |
 | `mono-runtime-error-number-kept.patch`, `mono-last-error-result.patch` | Compiling a method or loading a library changed the last error number that the program sees. `Marshal.GetHRForLastWin32Error` was not implemented. This replaces the patch that cleared the number before each call, which Windows 11 does not do. | `tests/errornumber.cs`, 28 checks with the results of Windows 11: 5 failures before, 0 failures after, x64 and x86. |
 | `mono-runtime-written-once-per-method.patch` | Mono compiled the code through which native callers reach a .NET object again for each object. 1,000 objects of one class took more than 3 seconds and 4 to 7 MB. The code is now made once for each method. Visual Studio needed minutes to open a folder. | `tests/ccwcode.cs`, 63 checks with the results of Windows 11, also with several threads and application domains: 3 failures before, 0 after, x64 and x86. 1,000 objects take about 0.12 seconds. |
+| `mono-runtime-written-values-equivalent.patch` | Structures, enumerations and delegates of an interop library were not equal to their embedded copies. Calls failed with a `MissingMethodException`, casts and unboxing with an `InvalidCastException`. Visual Studio showed no files in an opened folder. | `tests/equivalentvalues-*.cs`, 60 checks with the results of Windows 11: 44 failures before, 0 after, x64 and x86. |
 
 `build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come after it, in this order. `mono-runtime-written-by-callbacks.patch` and `mono-runtime-written-currency.patch` change code of several `wrapper` patches and come after all of them. The patches that start with `mono-runtime-written-` after them build on both.
 
@@ -118,10 +119,14 @@ csc -platform:x64 typeequivalence-unload.cs
 csc -target:library errornumber-library.cs
 csc -platform:x64 -r:errornumber-library.dll errornumber.cs
 csc -platform:x64 -r:System.Core.dll ccwcode.cs
+csc -target:library -out:tv.dll equivalentvalues-interop.cs
+csc -target:library -define:CHANGED -out:changed\tv.dll equivalentvalues-interop.cs
+csc -target:library -r:tv.dll -out:tvlib.dll equivalentvalues-provider.cs
+csc -platform:x64 -link:changed\tv.dll -r:tvlib.dll -out:equivalentvalues.exe equivalentvalues-user.cs
 ```
 
 `unresolvedtypes.exe` runs without `missing.dll` in its folder and reads `unresolvedtypes-windows11.txt`. `typeequivalence-unload.exe typeequivalence.exe` runs that test in six application domains.
 
-`ccwcode.exe many 1000` measures time and memory.
+Compile `equivalentvalues` with a newer C# compiler (Roslyn 3.9 was used). The one of .NET Framework 4 writes calls that name the original structure, and then the error does not appear. Create the folder `changed` first: its library has structures with other fields. `ccwcode.exe many 1000` measures time and memory.
 
 Use `-platform:x86` for the 32-bit runs. Each program prints its number of failures and returns it.
