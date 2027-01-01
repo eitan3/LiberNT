@@ -1,0 +1,223 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -230,6 +230,8 @@
+ #ifdef  HOST_WIN32
+ 	MonoIUnknown *free_marshaler; // actually IMarshal
+ #endif
++	MonoIUnknown *outer; // not referenced, set while the object is aggregated
++	guint32 inner_ref_count;
+ } MonoCCW;
+ 
+ enum ccw_method_type {
+@@ -256,6 +258,7 @@
+ 	MonoCCW* ccw;
+ 	struct ccw_method* methods;
+ 	unsigned int methods_count;
++	gboolean aggregated; // references are counted on the outer object
+ } MonoCCWInterface;
+ 
+ /*
+@@ -2947,9 +2950,12 @@
+ 		mono_object_register_finalizer_handle (object);
+ 	}
+ 
+-	/* .NET Framework always gives a dispatch interface when requesting IUnknown */
+-	if (itf == mono_class_get_iunknown_class ())
++	if (itf == mono_class_get_iunknown_class ()) {
++		if (ccw->outer)
++			return ccw->outer;
++		/* .NET Framework always gives a dispatch interface when requesting IUnknown */
+ 		itf = mono_class_get_idispatch_class ();
++	}
+ 
+ 	cinfo = mono_custom_attrs_from_class_checked (itf, error);
+ 	mono_error_assert_ok (error);
+@@ -3185,6 +3191,7 @@
+ 		ccw_entry->vtable = vtable;
+ 		ccw_entry->methods = methods;
+ 		ccw_entry->methods_count = method_count;
++		ccw_entry->aggregated = ccw->outer != NULL;
+ 		g_hash_table_insert (ccw->vtable_hash, itf, ccw_entry);
+ 		g_hash_table_insert (ccw_interface_hash, ccw_entry, ccw);
+ 	}
+@@ -3455,12 +3462,25 @@
+ static int STDCALL 
+ cominterop_ccw_addref_impl (MonoCCWInterface* ccwe);
+ 
++static MonoIUnknown*
++cominterop_ccw_get_outer (MonoCCWInterface* ccwe)
++{
++	return ccwe->aggregated ? ccwe->ccw->outer : NULL;
++}
++
++static int
++cominterop_ccw_addref_delegate (MonoCCWInterface* ccwe)
++{
++	MonoIUnknown* const outer = cominterop_ccw_get_outer (ccwe);
++	return outer ? mono_IUnknown_AddRef (outer) : cominterop_ccw_addref_impl (ccwe);
++}
++
+ static int STDCALL 
+ cominterop_ccw_addref (MonoCCWInterface* ccwe)
+ {
+ 	int result;
+ 	MONO_CCW_CALL_ENTER;
+-	result = cominterop_ccw_addref_impl (ccwe);
++	result = cominterop_ccw_addref_delegate (ccwe);
+ 	MONO_CCW_CALL_EXIT;
+ 	return result;
+ }
+@@ -3491,7 +3511,8 @@
+ {
+ 	int result;
+ 	MONO_CCW_CALL_ENTER;
+-	result = cominterop_ccw_release_impl (ccwe);
++	MonoIUnknown* const outer = cominterop_ccw_get_outer (ccwe);
++	result = outer ? mono_IUnknown_Release (outer) : cominterop_ccw_release_impl (ccwe);
+ 	MONO_CCW_CALL_EXIT;
+ 	return result;
+ }
+@@ -3546,7 +3567,8 @@
+ {
+ 	int result;
+ 	MONO_CCW_CALL_ENTER;
+-	result = cominterop_ccw_queryinterface_impl (ccwe, riid, ppv);
++	MonoIUnknown* const outer = ccwe->ccw->outer;
++	result = outer ? mono_IUnknown_QueryInterface (outer, riid, ppv) : cominterop_ccw_queryinterface_impl (ccwe, riid, ppv);
+ 	MONO_CCW_CALL_EXIT;
+ 	return result;
+ }
+@@ -3577,7 +3599,7 @@
+ 		*ppv = cominterop_get_ccw_checked (object, mono_class_get_iunknown_class (), error);
+ 		mono_error_assert_ok (error);
+ 		/* remember to addref on QI */
+-		cominterop_ccw_addref_impl ((MonoCCWInterface *)*ppv);
++		cominterop_ccw_addref_delegate ((MonoCCWInterface *)*ppv);
+ 		return MONO_S_OK;
+ 	}
+ 
+@@ -3619,7 +3641,7 @@
+ 		*ppv = cominterop_get_ccw_checked (object, mono_class_get_idispatch_class (), error);
+ 		mono_error_assert_ok (error);
+ 		/* remember to addref on QI */
+-		cominterop_ccw_addref_impl ((MonoCCWInterface *)*ppv);
++		cominterop_ccw_addref_delegate ((MonoCCWInterface *)*ppv);
+ 		return MONO_S_OK;
+ 	}
+ 
+@@ -3659,13 +3681,102 @@
+ 			return MONO_E_NOINTERFACE;
+ 		}
+ 		/* remember to addref on QI */
+-		cominterop_ccw_addref_impl ((MonoCCWInterface *)*ppv);
++		cominterop_ccw_addref_delegate ((MonoCCWInterface *)*ppv);
+ 		return MONO_S_OK;
+ 	}
+ 
+ 	return MONO_E_NOINTERFACE;
+ }
+ 
++/* The IUnknown that an aggregated object gives to its outer object */
++static int STDCALL
++cominterop_ccw_inner_addref (MonoCCWInterface* ccwe)
++{
++	int result;
++	MONO_CCW_CALL_ENTER;
++	cominterop_ccw_addref_impl (ccwe);
++	result = mono_atomic_inc_i32 ((gint32*)&ccwe->ccw->inner_ref_count);
++	MONO_CCW_CALL_EXIT;
++	return result;
++}
++
++static int STDCALL
++cominterop_ccw_inner_release (MonoCCWInterface* ccwe)
++{
++	int result;
++	MONO_CCW_CALL_ENTER;
++	result = mono_atomic_dec_i32 ((gint32*)&ccwe->ccw->inner_ref_count);
++	if (result == 0)
++		ccwe->ccw->outer = NULL;
++	cominterop_ccw_release_impl (ccwe);
++	MONO_CCW_CALL_EXIT;
++	return result;
++}
++
++static int STDCALL
++cominterop_ccw_inner_queryinterface (MonoCCWInterface* ccwe, const guint8* riid, gpointer* ppv)
++{
++	int result;
++	MONO_CCW_CALL_ENTER;
++	if (cominterop_class_guid_equal (riid, mono_class_get_iunknown_class ())) {
++		cominterop_ccw_addref_impl (ccwe);
++		mono_atomic_inc_i32 ((gint32*)&ccwe->ccw->inner_ref_count);
++		*ppv = ccwe;
++		result = MONO_S_OK;
++	} else
++		result = cominterop_ccw_queryinterface_impl (ccwe, riid, ppv);
++	MONO_CCW_CALL_EXIT;
++	return result;
++}
++
++static const gpointer ccw_inner_vtable [] = {
++	(gpointer)cominterop_ccw_inner_queryinterface,
++	(gpointer)cominterop_ccw_inner_addref,
++	(gpointer)cominterop_ccw_inner_release
++};
++
++static void
++cominterop_ccw_retire_entry (gpointer key, gpointer value, gpointer user_data)
++{
++	((MonoCCWInterface*)value)->aggregated = FALSE;
++	g_hash_table_insert ((GHashTable*)user_data, value, value);
++}
++
++gpointer
++ves_icall_System_Runtime_InteropServices_Marshal_CreateAggregatedObjectInternal (gpointer outer, MonoObjectHandle object, MonoError *error)
++{
++	MonoCCWInterface* entry = (MonoCCWInterface*)cominterop_get_ccw_checked (object, mono_class_get_idispatch_class (), error);
++	return_val_if_nok (error, NULL);
++	MonoCCW* const ccw = entry->ccw;
++
++	if (mono_atomic_cas_ptr ((volatile gpointer*)&ccw->outer, outer, NULL) != NULL) {
++		mono_error_set_invalid_operation (error, "The object is already aggregated");
++		return NULL;
++	}
++
++	/* interfaces from before keep their own references, so the aggregate needs new ones */
++	GHashTable* const vtable_hash = g_hash_table_new (mono_aligned_addr_hash, NULL);
++	mono_cominterop_lock ();
++	g_hash_table_foreach (ccw->vtable_hash, cominterop_ccw_retire_entry, vtable_hash);
++	g_hash_table_destroy (ccw->vtable_hash);
++	ccw->vtable_hash = vtable_hash;
++
++	MonoCCWInterface* const inner = g_new0 (MonoCCWInterface, 1);
++	inner->vtable = (gpointer)ccw_inner_vtable;
++	inner->ccw = ccw;
++	g_hash_table_insert (ccw->vtable_hash, inner, inner);
++	g_hash_table_insert (ccw_interface_hash, inner, ccw);
++	mono_cominterop_unlock ();
++
++	/* mono_marshal_free_ccw_handle finds the object through this one */
++	cominterop_get_ccw_checked (object, mono_class_get_idispatch_class (), error);
++	mono_error_assert_ok (error);
++
++	cominterop_ccw_addref_impl (inner);
++	ccw->inner_ref_count = 1;
++	return inner;
++}
++
+ static int STDCALL 
+ cominterop_ccw_get_type_info_count (MonoCCWInterface* ccwe, guint32 *pctinfo)
+ {
+--- a/mono/metadata/icall-def.h
++++ b/mono/metadata/icall-def.h
+@@ -756,6 +756,9 @@
+ NOHANDLES(ICALL(MARSHAL_51,"AllocCoTaskMemSize(uintptr)", ves_icall_System_Runtime_InteropServices_Marshal_AllocCoTaskMemSize))
+ NOHANDLES(ICALL(MARSHAL_3, "AllocHGlobal", ves_icall_System_Runtime_InteropServices_Marshal_AllocHGlobal))
+ NOHANDLES(ICALL(MARSHAL_50, "BufferToBSTR", ves_icall_System_Runtime_InteropServices_Marshal_BufferToBSTR))
++#ifndef DISABLE_COM
++HANDLES(MARSHAL_55, "CreateAggregatedObjectInternal", ves_icall_System_Runtime_InteropServices_Marshal_CreateAggregatedObjectInternal, gpointer, 2, (gpointer, MonoObject))
++#endif
+ HANDLES(MARSHAL_4, "DestroyStructure", ves_icall_System_Runtime_InteropServices_Marshal_DestroyStructure, void, 2, (gpointer, MonoReflectionType))
+ NOHANDLES(ICALL(MARSHAL_5, "FreeBSTR", ves_icall_System_Runtime_InteropServices_Marshal_FreeBSTR))
+ NOHANDLES(ICALL(MARSHAL_6, "FreeCoTaskMem", ves_icall_System_Runtime_InteropServices_Marshal_FreeCoTaskMem))

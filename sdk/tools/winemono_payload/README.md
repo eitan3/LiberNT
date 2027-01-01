@@ -26,6 +26,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-rcw-use-after-release.patch` | Using a COM object after `Marshal.ReleaseComObject` ended the whole program. Now it throws `InvalidComObjectException`. Visual Studio closed when a build started. | `tests/rcwreleased.cs`, 5 checks: before, 2 failed and 1 ended the program; after, 0, x64 and x86. |
 | `mono-console-invalid-handles.patch` | `System.Console` threw in a process started with invalid standard handles. MSBuild stopped at its start, and Visual Studio waited forever for the build. | `tests/consolehandles.cs`: 5 failures in 5 checks before, 0 after, x64 and x86. The part with null handles is skipped, because LiberNT gives the process other handles. |
 | `mono-guaranteed-cleanup.patch` | `RuntimeHelpers.ExecuteCodeWithGuaranteedCleanup` was empty, so `NamedPipeServerStream.RunAsClient` ran nothing. MSBuild could not check who connects to its second process, and every build that needs one failed. | `tests/guaranteedcleanup.cs`: 5 failures in 5 checks before, 0 after, x64 and x86. |
+| `mono-runtime-wrapper-object-aggregation.patch`, `mono-aggregation.patch` | `Marshal.CreateAggregatedObject` was not implemented, so `DTE.Solution` failed and Visual Studio could not find the project to start. The two patches need each other. | `tests/aggregate.cs`: 11 failures in 11 checks before, 0 after, x64 and x86. |
 
 `build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch` and has to come last.
 
@@ -66,6 +67,7 @@ csc -platform:x64 -r:CustomMarshalers.dll enumvariant.cs
 csc -platform:x64 rcwreleased.cs
 csc -platform:x64 consolehandles.cs
 csc -platform:x64 -r:System.Core.dll guaranteedcleanup.cs
+csc -platform:x64 aggregate.cs
 ```
 
 Use `-platform:x86` for the 32-bit runs. Each program prints its number of failures and returns it.

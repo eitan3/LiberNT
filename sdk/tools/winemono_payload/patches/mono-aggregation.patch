@@ -1,0 +1,28 @@
+diff --git a/mcs/class/corlib/System.Runtime.InteropServices/Marshal.cs b/mcs/class/corlib/System.Runtime.InteropServices/Marshal.cs
+index f171187..0907f5d 100644
+--- a/mcs/class/corlib/System.Runtime.InteropServices/Marshal.cs
++++ b/mcs/class/corlib/System.Runtime.InteropServices/Marshal.cs
+@@ -287,9 +287,22 @@ namespace System.Runtime.InteropServices
+ 		public static IntPtr CreateAggregatedObject (IntPtr pOuter,
+ 							     object o)
+ 		{
+-			throw new NotImplementedException ();
++#if FULL_AOT_RUNTIME
++			throw new PlatformNotSupportedException ();
++#else
++			if (pOuter == IntPtr.Zero)
++				throw new ArgumentNullException ("pOuter");
++			if (o == null)
++				throw new ArgumentNullException ("o");
++			return CreateAggregatedObjectInternal (pOuter, o);
++#endif
+ 		}
+ 
++#if !FULL_AOT_RUNTIME
++		[MethodImplAttribute (MethodImplOptions.InternalCall)]
++		private extern static IntPtr CreateAggregatedObjectInternal (IntPtr pOuter, object o);
++#endif
++
+ 		public static IntPtr CreateAggregatedObject<T> (IntPtr pOuter, T o) {
+ 			return CreateAggregatedObject (pOuter, (object)o);
+ 		}
