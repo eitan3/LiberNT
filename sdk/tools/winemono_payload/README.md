@@ -41,8 +41,9 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-written-by-callbacks.patch` | Values that .NET code writes into the memory of a native caller, and `ref` parameters. Mono took `[In]` and `[Out]` from the called method instead of the delegate, and reused the conversion of another delegate type. It did not free a string, structure or class that it replaced. It lost the third `[In, Out]` class argument. `[Out]` on a number or a string ended the program. New COM objects and arrays passed by `ref` were not taken over, `[In, Out] ref` gave null, and an interface without `[InterfaceType]` was read as a class. `ref` classes used stack memory that native code may free. | `tests/callbackmarshal.cs`, 31 checks without Currency: 22 failures before, and 2 more checks ended the program. `tests/references.cs`, 92 checks: 8 failures before, then the program crashes. 0 after in both. With the results of Windows 11, x64 and x86. |
 | `mono-runtime-written-currency.patch` | `decimal` with `UnmanagedType.Currency` was passed as a 16-byte decimal. Native code expects a 64-bit number of ten-thousandths. | `tests/callbackmarshal.cs`, 17 Currency checks with the results of Windows 11: 15 failures before, 0 after, x64 and x86. |
 | `mono-runtime-type-is-equivalent.patch`, `mono-type-is-equivalent.patch` | `Type.IsEquivalentTo` was always false for two copies of an interop type. It is now true for them and for arrays of them, and false for generic types over them. | `tests/typeequivalence-*.cs`, three more checks with the results of Windows 11: 2 failures before, 0 after, x64 and x86. |
+| `mono-runtime-written-fields.patch`, `mono-variant-clear-byref.patch` | Structure fields, and values that replace older ones. A null array or class field left old bytes in native memory. An array longer than its field was written past the field. Interface fields had no reference of their own. A value that .NET code replaced was freed too early or not at all. `ref` arrays without a size ended the program. | `tests/structureowner.cs`, 108 checks with the results of Windows 11: 38 failures and then a crash before, 0 failures after, x64 and x86. |
 
-`build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come after it, in this order. `mono-runtime-written-by-callbacks.patch` and `mono-runtime-written-currency.patch` change code of several `wrapper` patches and come after all of them.
+`build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come after it, in this order. `mono-runtime-written-by-callbacks.patch` and `mono-runtime-written-currency.patch` change code of several `wrapper` patches and come after all of them. The patches that start with `mono-runtime-written-` after them build on both.
 
 ## Result in a LiberNT virtual machine (amd64)
 
@@ -59,6 +60,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 - **One crash.** Visual Studio crashed once after Ctrl+F5, when Mono released a COM object that was no longer valid. That was before `mono-runtime-wrapper-object-aggregation.patch`. It was not seen again, but the cause is unknown.
 - Opening a folder was not tested.
 - **`ref` classes set to null by native code.** .NET code gets null. Windows 11 fails there itself, so there is nothing to compare with.
+- **A name next to a price that does not fit.** When .NET code returns a structure with a number that is too large for Currency, Windows 11 returns null for a text field before it. Mono returns the new text. Both return the same error.
 - **Arrays of Currency** are not converted and were not tested.
 - Mono's own test suite was not run.
 
@@ -100,6 +102,7 @@ csc -platform:x64 stringowner.cs
 csc -platform:x64 callbackmarshal.cs
 csc -platform:x64 references.cs
 csc -platform:x64 nativeexception.cs
+csc -platform:x64 structureowner.cs
 ```
 
 Use `-platform:x86` for the 32-bit runs. Each program prints its number of failures and returns it.
