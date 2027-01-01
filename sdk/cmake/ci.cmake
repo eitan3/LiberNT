@@ -38,13 +38,19 @@ add_custom_command(
         -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/optional_files.cmake
     VERBATIM)
 set_source_files_properties("${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.always" PROPERTIES SYMBOLIC TRUE)
+# Images that are not built here, for the architectures that have such a list
+set(_ci_listed "${LIBERNT_SOURCE_DIR}/sdk/lib/ci/catalog-${ARCH}.txt")
+if(NOT EXISTS "${_ci_listed}")
+    set(_ci_listed "")
+endif()
 add_custom_command(
     OUTPUT "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h"
     COMMAND "${CI_PYTHON_EXECUTABLE}" "${LIBERNT_SOURCE_DIR}/sdk/lib/ci/catalog.py"
         "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt"
         "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h"
         "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt"
-    DEPENDS ${_ci_files} "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt" "${LIBERNT_SOURCE_DIR}/sdk/lib/ci/catalog.py"
+        ${_ci_listed}
+    DEPENDS ${_ci_files} ${_ci_listed} "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt" "${LIBERNT_SOURCE_DIR}/sdk/lib/ci/catalog.py"
         "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp"
     COMMENT "Cataloging system images for code integrity"
     VERBATIM)

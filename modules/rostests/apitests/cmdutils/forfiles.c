@@ -121,7 +121,7 @@ START_TEST(forfiles)
     WCHAR Folder[MAX_PATH], Date[64], Time[64];
     WIN32_FILE_ATTRIBUTE_DATA Data;
     SYSTEMTIME Universal, Local;
-    CHAR Expected[2 * MAX_PATH];
+    CHAR Expected[2 * MAX_PATH + 64];
     DWORD Result;
 
     if (!CreateTestFolder(Folder))
@@ -152,7 +152,7 @@ START_TEST(forfiles)
 
     Result = RunTool(L"forfiles", L"/s /m x.txt /c \"cmd /c echo @path& cd\"", NULL);
     ok(Result == 0, "got %ld\n", Result);
-    sprintf(Expected, "\r\n\"%ls\\t\\a\\x.txt\"\r\n%ls\\t\\a\r\n", Folder, Folder);
+    _snprintf(Expected, sizeof(Expected), "\r\n\"%ls\\t\\a\\x.txt\"\r\n%ls\\t\\a\r\n", Folder, Folder);
     ok(!strcmp(Output, Expected), "got '%s', expected '%s'\n", Output, Expected);
 
     ok(GetFileAttributesExW(L"age\\old.txt", GetFileExInfoStandard, &Data), "got %lu\n", GetLastError());

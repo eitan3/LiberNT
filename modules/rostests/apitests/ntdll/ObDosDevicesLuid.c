@@ -131,7 +131,7 @@ CheckLinks(
         RtlInitEmptyUnicodeString(&Target, Buffer, sizeof(Buffer));
         Status = NtQuerySymbolicLinkObject(Link, &Target, NULL);
         ok_hex(Status, STATUS_SUCCESS);
-        ok(RtlEqualUnicodeString(&Target, &Global, TRUE), "Global points to %wZ\n", &Target);
+        ok(RtlEqualUnicodeString(&Target, &Global, TRUE), "Global points to %.*ls\n", (int)(Target.Length / sizeof(WCHAR)), Target.Buffer);
         NtClose(Link);
     }
 

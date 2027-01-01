@@ -34,7 +34,13 @@ static unsigned short ReadX87ControlWord(void)
 
 static unsigned int ReadMxcsr(void)
 {
+#if defined(__GNUC__) && !defined(__clang__) && !defined(__SSE__)
+    unsigned int Csr = 0;
+    __asm__ __volatile__("stmxcsr %0" : "=m" (Csr) :: "memory");
+    return Csr;
+#else
     return _mm_getcsr();
+#endif
 }
 
 static BOOL Init(void)
