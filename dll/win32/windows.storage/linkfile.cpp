@@ -8,6 +8,7 @@
 #include "precomp.h"
 
 #define ACCESS_MODES (STGM_READ | STGM_WRITE | STGM_READWRITE)
+#define LINK_READ_AT_ONCE 0x10000
 
 CShellLink::CShellLink() : m_Blocks(NULL)
 {
@@ -59,6 +60,26 @@ HRESULT STDMETHODCALLTYPE CShellLink::IsDirty()
     return m_Dirty ? S_OK : S_FALSE;
 }
 
+/* Nobody can delete the file while it is open, so a link of the usual size is read at once */
+static void ReadAtOnce(CComPtr<IStream> &Stream)
+{
+    LARGE_INTEGER Start = {};
+    ULARGE_INTEGER Read = {};
+    CComPtr<IStream> Contents;
+    STATSTG Stat;
+
+    if (FAILED(Stream->Stat(&Stat, STATFLAG_NONAME)) || !Stat.cbSize.QuadPart || Stat.cbSize.QuadPart > LINK_READ_AT_ONCE)
+        return;
+    Contents.Attach(SHCreateMemStream(NULL, 0));
+    if (Contents && SUCCEEDED(Stream->CopyTo(Contents, Stat.cbSize, &Read, NULL)) &&
+        Read.QuadPart == Stat.cbSize.QuadPart && SUCCEEDED(Contents->Seek(Start, STREAM_SEEK_SET, NULL)))
+    {
+        Stream = Contents;
+        return;
+    }
+    Stream->Seek(Start, STREAM_SEEK_SET, NULL);
+}
+
 HRESULT STDMETHODCALLTYPE CShellLink::Load(LPCOLESTR FileName, DWORD Mode)
 {
     CComHeapPtr<WCHAR> Name, Previous;
@@ -78,6 +99,7 @@ HRESULT STDMETHODCALLTYPE CShellLink::Load(LPCOLESTR FileName, DWORD Mode)
     hr = SHCreateStreamOnFileW(FileName, Mode, &Stream);
     if (FAILED(hr))
         return hr;
+    ReadAtOnce(Stream);
     /* A relative path does not start at the file that was loaded before */
     Previous.Attach(m_FileName.Detach());
     hr = Load(Stream);
