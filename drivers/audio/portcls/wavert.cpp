@@ -140,6 +140,8 @@ typedef struct _PCP_NOTIFICATION
 class CPinWaveRT : public CPin
 {
 private:
+    /* The miniport may use the port stream it got with its stream without AddRef, so it goes after m_Stream */
+    CReference<IPortWaveRTStream> m_PortStream;
     CReference<IMiniportWaveRTStream> m_Stream;
     CReference<IMiniportWaveRTStreamNotification> m_Notification;
     CReference<IMiniportWaveRTInputStream> m_Input;
@@ -194,14 +196,13 @@ CPinWaveRT::Initialize(
     _In_ PMINIPORTWAVERT Miniport,
     _In_ PKSDATAFORMAT Format)
 {
-    CReference<IPortWaveRTStream> PortStream;
     NTSTATUS Status;
 
     PAGED_CODE();
-    Status = PcpReturnNew<CPortWaveRTStream, IPortWaveRTStream>(new(NonPagedPoolNx, PCP_TAG) CPortWaveRTStream(NULL), STATUS_SUCCESS, PortStream.Out());
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Status = Miniport->NewStream(m_Stream.Out(), PortStream.Get(), m_PinId, m_Capture, Format);
+    m_PortStream.Set(new(NonPagedPoolNx, PCP_TAG) CPortWaveRTStream(NULL));
+    if (!m_PortStream)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Status = Miniport->NewStream(m_Stream.Out(), m_PortStream.Get(), m_PinId, m_Capture, Format);
     if (!NT_SUCCESS(Status))
     {
         (VOID)m_Stream.Detach();
