@@ -2009,6 +2009,13 @@ private:
                 break;
             }
             case RowKind::Slider:
+                if (!row.Action.empty())
+                {
+                    RECT chevron = { right - m_Theme.Scale(32), middle - m_Theme.Scale(16), right, middle + m_Theme.Scale(16) };
+
+                    place.Actions.push_back(chevron);
+                    right -= m_Theme.Scale(40);
+                }
                 SetRect(&control, right - ControlWidth(35, m_Theme.Scale(220)), middle - m_Theme.Scale(14), right,
                         middle + m_Theme.Scale(14));
                 break;
@@ -4398,6 +4405,22 @@ private:
                 DrawAccentButton(owner, item);
                 return;
             }
+            if (owner.Kind == RowKind::Slider)
+            {
+                const Palette &colors = m_Theme.Colors();
+                Canvas canvas(item->hDC, item->rcItem);
+                RECT rc = item->rcItem;
+                int size = m_Theme.Scale(16);
+
+                canvas.Fill(rc, colors.Card);
+                canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+                if (m_Controls[index].Image)
+                    DrawIconEx(canvas.Dc(), (rc.left + rc.right - size) / 2, (rc.top + rc.bottom - size) / 2, m_Controls[index].Image,
+                               size, size, 0, NULL, DI_NORMAL);
+                if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
+                    DrawFocusRect(canvas.Dc(), &rc);
+                return;
+            }
         }
         const Palette &c = m_Theme.Colors();
         const RowControl &control = m_Controls[index];
@@ -4717,12 +4740,16 @@ private:
                 actions.insert(actions.begin(), row.Action);
             for (size_t a = 0; a < where.Actions.size() && a < actions.size(); a++)
             {
-                bool drawn = PanelGroup(m_Groups[where.Group]) || (row.Kind == RowKind::Choice && row.Style == ChoiceStyle::Gallery);
+                bool drawn = PanelGroup(m_Groups[where.Group]) || (row.Kind == RowKind::Choice && row.Style == ChoiceStyle::Gallery) ||
+                             row.Kind == RowKind::Slider;
                 HWND button = AddControl(WC_BUTTONW, actions[a].c_str(), WS_TABSTOP |
                                          (drawn ? BS_OWNERDRAW : row.Accent && a == 0 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON),
                                          (int)i, (int)a);
                 if (button && drawn)
                     SetWindowSubclass(button, RowButtonProc, 0, (DWORD_PTR)this);
+                if (button && row.Kind == RowKind::Slider)
+                    m_Controls.back().Image = CreateGlyphIcon(row.Checked ? L"chevron_up_16_regular" : L"chevron_down_16_regular",
+                                                              m_Theme.Scale(16), c.TextSecondary);
                 if (button && !row.Enabled)
                     EnableWindow(button, FALSE);
             }

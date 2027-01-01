@@ -16,6 +16,7 @@ extern void func_AppWatch(void);
 extern void func_LanguagePage(void);
 extern void func_ArrangeControl(void);
 extern void func_ArrangeLayout(void);
+extern void func_AudioAppRows(void);
 extern void func_DisplayArrangement(void);
 extern void func_EaseOfAccessLink(void);
 extern void func_PageScroll(void);
@@ -65,6 +66,7 @@ const struct test winetest_testlist[] =
     { "LanguagePage", func_LanguagePage },
     { "ArrangeControl", func_ArrangeControl },
     { "ArrangeLayout", func_ArrangeLayout },
+    { "AudioAppRows", func_AudioAppRows },
     { "DisplayArrangement", func_DisplayArrangement },
     { "EaseOfAccessLink", func_EaseOfAccessLink },
     { "PageScroll", func_PageScroll },

@@ -12,6 +12,7 @@
 #include <endpointvolume.h>
 #include <libernt/mmdevdefault.h>
 #include <libernt/audiodevrouting.h>
+#include <set>
 #include "soundformats.h"
 #include "audiorows.h"
 
@@ -581,6 +582,36 @@ AudioAppRows(std::vector<AudioAppSession> &sessions)
     return BuildAudioAppRows(sessions, render, capture, assignedRender, assignedCapture, strings);
 }
 
+/* The programs whose rows the user opened, by the name the store knows them by */
+static std::set<std::wstring> ExpandedApps;
+
+static std::wstring
+ProgramKey(const std::wstring &program)
+{
+    std::wstring key = program;
+
+    for (size_t i = 0; i < key.size(); i++)
+        key[i] = towlower(key[i]);
+    return key;
+}
+
+static void
+AddAppDevicePicker(PageBuilder &page, EDataFlow flow, const AudioAppRow &app, const std::vector<std::wstring> &ids,
+                    const std::vector<std::wstring> &options, int selected)
+{
+    page.Choice(Str(flow == eRender ? IDS_OUTPUT_DEVICE : IDS_INPUT_DEVICE), app.Name,
+                flow == eRender ? L"speaker_2_20_regular" : L"mic_20_regular", options, selected,
+                [host = page.Host, program = app.Program, flow, ids](int index)
+                {
+                    LONG error = index > 0 && index < (int)ids.size() ? MMDevAppRoutingWrite(flow, program.c_str(), ids[index].c_str()) :
+                                 MMDevAppRoutingClear(flow, program.c_str());
+
+                    if (error != ERROR_SUCCESS)
+                        ShowError(host->Window(), (DWORD)error);
+                    host->Refresh();
+                });
+}
+
 template <class Action>
 static void
 WithSession(const std::wstring &deviceId, const std::wstring &instanceId, Action action)
@@ -737,11 +768,31 @@ BuildSound(PageBuilder &page)
                                           });
             row.Live = true;
             row.Label = [](int value) { return Printf(L"%d", value); };
+            if (!rows[i].Program.empty())
+            {
+                bool expanded = ExpandedApps.count(ProgramKey(rows[i].Program)) != 0;
+
+                row.Action = Str(expanded ? IDS_HIDE_DEVICES : IDS_SHOW_DEVICES);
+                row.Checked = expanded;
+                row.Invoke = [host = page.Host, program = rows[i].Program](int)
+                {
+                    if (!ExpandedApps.erase(ProgramKey(program)))
+                        ExpandedApps.insert(ProgramKey(program));
+                    host->Refresh();
+                };
+                if (expanded)
+                {
+                    AddAppDevicePicker(page, eRender, rows[i], rows[i].OutputIds, rows[i].OutputOptions, rows[i].OutputSelected);
+                    AddAppDevicePicker(page, eCapture, rows[i], rows[i].InputIds, rows[i].InputOptions, rows[i].InputSelected);
+                }
+            }
         }
     }
     else
     {
         page.Slider(Str(IDS_APP_VOLUME), Str(IDS_APP_VOLUME_DESC), L"sound_wave_circle_20_regular", 0, 100, 0, nullptr);
+        page.Choice(Str(IDS_OUTPUT_DEVICE), Str(IDS_APP_VOLUME), L"speaker_2_20_regular", std::vector<std::wstring>(), -1, nullptr);
+        page.Choice(Str(IDS_INPUT_DEVICE), Str(IDS_APP_VOLUME), L"mic_20_regular", std::vector<std::wstring>(), -1, nullptr);
     }
 
     page.Group(Str(IDS_SYSTEM_SOUNDS));

@@ -14,6 +14,7 @@ list(APPEND SOURCE
     LanguagePage.c
     ArrangeControl.c
     ArrangeLayout.c
+    AudioAppRows.c
     DisplayArrangement.c
     EaseOfAccessLink.c
     PageScroll.c
