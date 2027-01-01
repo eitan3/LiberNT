@@ -3487,25 +3487,23 @@ GenerateDeviceID(
     CONFIGRET ret = CR_SUCCESS;
     LPWSTR pszChar;
 
-    /* Fail, if the device name contains backslashes */
-    if (wcschr(pszDeviceID, L'\\') != NULL)
-        return CR_INVALID_DEVICE_ID;
-
     for (pszChar = pszDeviceID; *pszChar != UNICODE_NULL; pszChar++)
     {
         if (*pszChar == L' ' || *pszChar == L',')
             *pszChar = L'_';
     }
 
-    /* Generated ID is: Root\<Device ID>\<Instance number> */
+    /* Generated ID is: <Enumerator>\<Device ID>\<Instance number>, ROOT for a bare device ID */
     dwInstanceNumber = 0;
     while (dwError == ERROR_SUCCESS)
     {
         if (dwInstanceNumber >= 10000)
             return CR_FAILURE;
 
-        _swprintf(szGeneratedInstance, L"ROOT\\%ls\\%04lu",
-                  pszDeviceID, dwInstanceNumber);
+        if (wcschr(pszDeviceID, L'\\') != NULL)
+            _swprintf(szGeneratedInstance, L"%ls\\%04lu", pszDeviceID, dwInstanceNumber);
+        else
+            _swprintf(szGeneratedInstance, L"ROOT\\%ls\\%04lu", pszDeviceID, dwInstanceNumber);
 
         /* Try to open the enum key of the device instance */
         dwError = RegOpenKeyEx(hEnumKey, szGeneratedInstance, 0, KEY_QUERY_VALUE, &hKey);

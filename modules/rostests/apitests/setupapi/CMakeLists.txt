@@ -44,6 +44,7 @@ list(APPEND SOURCE
     DeviceSafeRemoval.c
     DeviceSurpriseRemoval.c
     GenericButtonStart.c
+    GeneratedInstanceId.c
     HostBridgeStart.c
     InboxClasses.c
     InboxAudioIncludes.c

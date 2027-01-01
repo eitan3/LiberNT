@@ -48,6 +48,7 @@ extern void func_DeviceRemoveVeto(void);
 extern void func_DeviceSafeRemoval(void);
 extern void func_DeviceSurpriseRemoval(void);
 extern void func_GenericButtonStart(void);
+extern void func_GeneratedInstanceId(void);
 extern void func_HostBridgeStart(void);
 extern void func_InboxClasses(void);
 extern void func_InboxAudioIncludes(void);
@@ -148,6 +149,7 @@ const struct test winetest_testlist[] =
     { "DeviceSafeRemoval", func_DeviceSafeRemoval },
     { "DeviceSurpriseRemoval", func_DeviceSurpriseRemoval },
     { "GenericButtonStart", func_GenericButtonStart },
+    { "GeneratedInstanceId", func_GeneratedInstanceId },
     { "HostBridgeStart", func_HostBridgeStart },
     { "InboxClasses", func_InboxClasses },
     { "InboxAudioIncludes", func_InboxAudioIncludes },
