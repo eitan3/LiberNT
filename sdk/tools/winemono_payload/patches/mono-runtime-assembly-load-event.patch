@@ -1,0 +1,151 @@
+--- a/mono/metadata/appdomain.c
++++ b/mono/metadata/appdomain.c
+@@ -1511,6 +1511,22 @@
+ 	HANDLE_FUNCTION_RETURN ();
+ }
+ 
++typedef struct {
++	MonoDomain *domain;
++	MonoAssembly *assembly;
++} DeferredAssemblyLoadEvent;
++
++static void
++fire_deferred_assembly_load_event (gpointer data)
++{
++	ERROR_DECL (error);
++	DeferredAssemblyLoadEvent *event = (DeferredAssemblyLoadEvent *)data;
++
++	mono_domain_fire_assembly_load_event (event->domain, event->assembly, error);
++	mono_error_cleanup (error);
++	g_free (event);
++}
++
+ static void
+ mono_domain_fire_assembly_load (MonoAssemblyLoadContext *alc, MonoAssembly *assembly, gpointer user_data, MonoError *error_out)
+ {
+@@ -1532,8 +1548,15 @@
+ 	add_assemblies_to_domain (domain, assembly, NULL);
+ 	mono_domain_assemblies_unlock (domain);
+ 
+-	if (assembly->context.kind != MONO_ASMCTX_INTERNAL)
+-		mono_domain_fire_assembly_load_event (domain, assembly, error_out);
++	if (assembly->context.kind != MONO_ASMCTX_INTERNAL) {
++		DeferredAssemblyLoadEvent *event = g_new0 (DeferredAssemblyLoadEvent, 1);
++		event->domain = domain;
++		event->assembly = assembly;
++		if (!mono_loader_lock_defer (fire_deferred_assembly_load_event, event)) {
++			g_free (event);
++			mono_domain_fire_assembly_load_event (domain, assembly, error_out);
++		}
++	}
+ 
+ leave:
+ 	mono_error_cleanup (error);
+--- a/mono/metadata/class-internals.h
++++ b/mono/metadata/class-internals.h
+@@ -1125,6 +1125,9 @@
+ mono_loader_lock_track_ownership (gboolean track);
+ 
+ gboolean
++mono_loader_lock_defer (void (*func)(gpointer data), gpointer data);
++
++gboolean
+ mono_loader_lock_is_owned_by_self (void);
+ 
+ void
+--- a/mono/metadata/loader.c
++++ b/mono/metadata/loader.c
+@@ -70,6 +70,17 @@
+  */
+ static MonoNativeTlsKey loader_lock_nest_id;
+ 
++typedef struct {
++	void (*func)(gpointer data);
++	gpointer data;
++} LoaderLockDeferred;
++
++/*
++ * This TLS variable holds the list of LoaderLockDeferred to call when the current thread
++ * releases the loader lock.
++ */
++static MonoNativeTlsKey loader_lock_deferred_id;
++
+ MonoDefaults mono_defaults;
+ 
+ /* Statistics */
+@@ -92,6 +103,7 @@
+ 		mono_global_loader_cache_init ();
+ 
+ 		mono_native_tls_alloc (&loader_lock_nest_id, NULL);
++		mono_native_tls_alloc (&loader_lock_deferred_id, NULL);
+ 
+ 		mono_counters_init ();
+ 		mono_counters_register ("Inflated signatures size",
+@@ -116,6 +128,7 @@
+ 	mono_global_loader_cache_cleanup ();
+ 
+ 	mono_native_tls_free (loader_lock_nest_id);
++	mono_native_tls_free (loader_lock_deferred_id);
+ 
+ 	mono_coop_mutex_destroy (&loader_mutex);
+ 	mono_os_mutex_destroy (&global_loader_data_mutex);
+@@ -143,9 +156,7 @@
+ mono_loader_lock (void)
+ {
+ 	mono_locks_coop_acquire (&loader_mutex, LoaderLock);
+-	if (G_UNLIKELY (loader_lock_track_ownership)) {
+-		mono_native_tls_set_value (loader_lock_nest_id, GUINT_TO_POINTER (GPOINTER_TO_UINT (mono_native_tls_get_value (loader_lock_nest_id)) + 1));
+-	}
++	mono_native_tls_set_value (loader_lock_nest_id, GUINT_TO_POINTER (GPOINTER_TO_UINT (mono_native_tls_get_value (loader_lock_nest_id)) + 1));
+ }
+ 
+ /**
+@@ -154,13 +165,46 @@
+ void
+ mono_loader_unlock (void)
+ {
++	guint const nest = GPOINTER_TO_UINT (mono_native_tls_get_value (loader_lock_nest_id));
++	g_assert (nest > 0);
++	mono_native_tls_set_value (loader_lock_nest_id, GUINT_TO_POINTER (nest - 1));
+ 	mono_locks_coop_release (&loader_mutex, LoaderLock);
+-	if (G_UNLIKELY (loader_lock_track_ownership)) {
+-		mono_native_tls_set_value (loader_lock_nest_id, GUINT_TO_POINTER (GPOINTER_TO_UINT (mono_native_tls_get_value (loader_lock_nest_id)) - 1));
++	if (nest > 1)
++		return;
++
++	GSList *deferred = (GSList *)mono_native_tls_get_value (loader_lock_deferred_id);
++	if (G_LIKELY (!deferred))
++		return;
++	mono_native_tls_set_value (loader_lock_deferred_id, NULL);
++	while (deferred) {
++		LoaderLockDeferred *item = (LoaderLockDeferred *)deferred->data;
++		deferred = g_slist_delete_link (deferred, deferred);
++		item->func (item->data);
++		g_free (item);
+ 	}
+ }
+ 
+ /*
++ * mono_loader_lock_defer:
++ *
++ *   If the current thread holds the loader lock, arrange for FUNC to be called with DATA on this
++ * thread right after it releases the lock, and return TRUE. Otherwise do nothing and return FALSE.
++ * Managed code must not run with the loader lock held: it can wait for a thread that needs the lock.
++ */
++gboolean
++mono_loader_lock_defer (void (*func)(gpointer data), gpointer data)
++{
++	if (!mono_native_tls_get_value (loader_lock_nest_id))
++		return FALSE;
++
++	LoaderLockDeferred *item = g_new0 (LoaderLockDeferred, 1);
++	item->func = func;
++	item->data = data;
++	mono_native_tls_set_value (loader_lock_deferred_id, g_slist_append ((GSList *)mono_native_tls_get_value (loader_lock_deferred_id), item));
++	return TRUE;
++}
++
++/*
+  * mono_loader_lock_track_ownership:
+  *
+  *   Set whenever the runtime should track ownership of the loader lock. If set to TRUE,
