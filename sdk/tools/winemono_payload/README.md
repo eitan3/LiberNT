@@ -28,20 +28,23 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-guaranteed-cleanup.patch` | `RuntimeHelpers.ExecuteCodeWithGuaranteedCleanup` was empty, so `NamedPipeServerStream.RunAsClient` ran nothing. MSBuild could not check who connects to its second process, and every build that needs one failed. | `tests/guaranteedcleanup.cs`: 5 failures in 5 checks before, 0 after, x64 and x86. |
 | `mono-runtime-wrapper-object-aggregation.patch`, `mono-aggregation.patch` | `Marshal.CreateAggregatedObject` was not implemented, so `DTE.Solution` failed and Visual Studio could not find the project to start. The two patches need each other. | `tests/aggregate.cs`: 11 failures in 11 checks before, 0 after, x64 and x86. |
 
-`build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch` and has to come last.
+`build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It and `mono-runtime-wrapper-object-aggregation.patch` have to come last, in this order.
 
 ## Result in a LiberNT virtual machine (amd64)
 
 - The setup installs the core editor and the C++ desktop tools. This also needs the ICU and PowerShell 7 add-ons of LiberNT.
 - Visual Studio starts. A C++ file opens, and one typed line was saved to disk. The last run was about 4 minutes long.
-- Opening a C++ project crashed Visual Studio before `mono-runtime-wrapper-com-lists.patch`. The run with the patch is not finished.
+- A C++ project opens, its source file can be edited and saved, and the project builds inside Visual Studio ("Build succeeded"). The built program runs from the command line.
 
 ## Open and unproven
 
 - **Lists of COM objects.** Lists passed by reference and arrays of classes are unchanged and were not tested.
-- **IntelliSense.** The helper program VCPkgSrv.exe crashed twice in one run. The cause is unknown.
+- **IntelliSense.** The helper program VCPkgSrv.exe crashes in cpfe.dll each time a project loads, always at the same place. The cause is unknown.
 - **Windows 11.** None of the added tests was run on Windows 11 with .NET Framework.
-- Building and running a project inside Visual Studio was not reached.
+- **Starting a project.** The start button answers "The startup project cannot be launched". The cause is unknown.
+- **One crash.** Visual Studio crashed once after Ctrl+F5, when Mono released a COM object that was no longer valid. That was before `mono-runtime-wrapper-object-aggregation.patch`. It was not seen again, but the cause is unknown.
+- **Output window.** It stays empty after a build.
+- Opening a folder was not tested.
 - Mono's own test suite was not run.
 
 ## How the tested build differed
