@@ -1,0 +1,312 @@
+--- a/mono/metadata/class-init.c
++++ b/mono/metadata/class-init.c
+@@ -1985,6 +1985,9 @@
+ 				}
+ 				if (!field_class || !field_class->blittable)
+ 					blittable = FALSE;
++				else if ((field->type->attrs & FIELD_ATTRIBUTE_HAS_FIELD_MARSHAL) && mono_class_is_decimal (field_class))
++					/* Currency has another size in native code */
++					blittable = FALSE;
+ 			}
+ 		}
+ 		if (klass->enumtype)
+--- a/mono/metadata/class-internals.h
++++ b/mono/metadata/class-internals.h
+@@ -346,6 +346,7 @@
+ MONO_API int mono_class_interface_offset (MonoClass *klass, MonoClass *itf);
+ int mono_class_interface_offset_with_variance (MonoClass *klass, MonoClass *itf, gboolean *non_exact_match);
+ gboolean mono_class_has_type_equivalence (MonoClass *klass);
++gboolean mono_class_is_decimal (MonoClass *klass);
+ int mono_class_find_equivalent_interface (MonoClass *klass, MonoClass *itf);
+ MonoMethod *mono_method_get_type_equivalent_key (MonoMethod *method);
+ 
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -6091,3 +6091,62 @@
+ 	g_assert_not_reached ();
+ #endif
+ }
++
++gboolean
++mono_marshal_type_is_currency (MonoType *type, MonoMarshalSpec *spec)
++{
++	return spec && spec->native == MONO_NATIVE_CURRENCY && type->type == MONO_TYPE_VALUETYPE && mono_class_is_decimal (type->data.klass);
++}
++
++gboolean
++mono_class_is_decimal (MonoClass *klass)
++{
++	return m_class_get_image (klass) == mono_defaults.corlib && !strcmp (m_class_get_name (klass), "Decimal") && !strcmp (m_class_get_name_space (klass), "System");
++}
++
++void
++mono_marshal_decimal_to_currency (gconstpointer decimal, gint64 *currency)
++{
++	ERROR_DECL (error);
++
++#if defined (HOST_WIN32) && !defined (DISABLE_COM)
++	CY value;
++	HRESULT const hr = VarCyFromDec ((DECIMAL *)decimal, &value);
++
++	if (SUCCEEDED (hr))
++		*currency = value.int64;
++	else
++		cominterop_set_hr_error (error, hr);
++#else
++	mono_error_set_not_supported (error, "UnmanagedType.Currency");
++#endif
++	mono_error_set_pending_exception (error);
++}
++
++void
++mono_marshal_currency_to_decimal (const gint64 *currency, gpointer decimal)
++{
++	ERROR_DECL (error);
++
++#if defined (HOST_WIN32) && !defined (DISABLE_COM)
++	CY value;
++	HRESULT hr;
++
++	value.int64 = *currency;
++	hr = VarDecFromCy (value, (DECIMAL *)decimal);
++	if (FAILED (hr)) {
++		cominterop_set_hr_error (error, hr);
++	} else {
++		DECIMAL *result = (DECIMAL *)decimal;
++
++		/* .NET gives the shortest form, 1.5 and not 1.5000, except for zero */
++		while (result->Lo64 && result->scale && !result->Hi32 && !(result->Lo64 % 10)) {
++			result->Lo64 /= 10;
++			result->scale--;
++		}
++	}
++#else
++	mono_error_set_not_supported (error, "UnmanagedType.Currency");
++#endif
++	mono_error_set_pending_exception (error);
++}
+--- a/mono/metadata/jit-icall-reg.h
++++ b/mono/metadata/jit-icall-reg.h
+@@ -240,6 +240,8 @@
+ MONO_JIT_ICALL (mono_marshal_asany) \
+ MONO_JIT_ICALL (mono_marshal_check_domain_image) \
+ MONO_JIT_ICALL (mono_marshal_clear_last_error) \
++MONO_JIT_ICALL (mono_marshal_currency_to_decimal) \
++MONO_JIT_ICALL (mono_marshal_decimal_to_currency) \
+ MONO_JIT_ICALL (mono_marshal_free) \
+ MONO_JIT_ICALL (mono_marshal_free_array) \
+ MONO_JIT_ICALL (mono_marshal_free_asany) \
+--- a/mono/metadata/marshal-ilgen.c
++++ b/mono/metadata/marshal-ilgen.c
+@@ -563,6 +563,12 @@
+ 		break;
+ 	}
+ 		
++	case MONO_MARSHAL_CONV_CURRENCY_DECIMAL:
++		mono_mb_emit_ldloc (mb, 0);
++		mono_mb_emit_ldloc (mb, 1);
++		mono_mb_emit_icall (mb, mono_marshal_currency_to_decimal);
++		break;
++
+ 	case MONO_MARSHAL_CONV_HANDLEREF: {
+ 		/*
+ 		 * Passing HandleRefs in a struct that is ref()ed does not 
+@@ -1029,6 +1035,12 @@
+ 		break;
+ 	}
+ 
++	case MONO_MARSHAL_CONV_CURRENCY_DECIMAL:
++		mono_mb_emit_ldloc (mb, 0);
++		mono_mb_emit_ldloc (mb, 1);
++		mono_mb_emit_icall (mb, mono_marshal_decimal_to_currency);
++		break;
++
+ 	case MONO_MARSHAL_CONV_HANDLEREF: {
+ 		mono_mb_emit_ldloc (mb, 1);
+ 		mono_mb_emit_ldloc (mb, 0);
+@@ -1986,6 +1998,13 @@
+ #endif
+ }
+ 
++static void
++emit_currency_result_exception (MonoMethodBuilder *mb, MonoType *type, MonoMarshalSpec *spec)
++{
++	if (!type->byref && mono_marshal_type_is_currency (type, spec))
++		mono_mb_emit_exception_marshal_directive (mb, g_strdup ("Cannot marshal 'return value': Currency is not supported."));
++}
++
+ /**
+  * emit_native_wrapper_ilgen:
+  * \param image the image to use for looking up custom marshallers
+@@ -2088,6 +2107,8 @@
+ 		csig->ret = int_type;
+ 	}
+ 
++	emit_currency_result_exception (mb, sig->ret, mspecs [0]);
++
+ 	/* we first do all conversions */
+ 	tmp_locals = g_newa (int, sig->param_count);
+ 
+@@ -5133,6 +5154,71 @@
+ 	return conv_arg;
+ }
+ 
++/* A decimal with UnmanagedType.Currency is a 64-bit number of ten-thousandths in native code. */
++static int
++emit_marshal_currency (EmitMarshalContext *m, int argnum, MonoType *t, int conv_arg, MonoType **conv_arg_type, MarshalAction action)
++{
++	MonoMethodBuilder *mb = m->mb;
++	MonoType *int64_type = m_class_get_byval_arg (mono_defaults.int64_class);
++	gboolean const in = !t->byref || (t->attrs & PARAM_ATTRIBUTE_IN) || !(t->attrs & PARAM_ATTRIBUTE_OUT);
++	gboolean const out = t->byref && ((t->attrs & PARAM_ATTRIBUTE_OUT) || !(t->attrs & PARAM_ATTRIBUTE_IN));
++
++	switch (action) {
++	case MARSHAL_ACTION_CONV_IN:
++		*conv_arg_type = t->byref ? mono_get_int_type () : int64_type;
++		conv_arg = mono_mb_add_local (mb, int64_type);
++		if (in) {
++			if (t->byref)
++				mono_mb_emit_ldarg (mb, argnum);
++			else
++				mono_mb_emit_ldarg_addr (mb, argnum);
++			mono_mb_emit_ldloc_addr (mb, conv_arg);
++			mono_mb_emit_icall (mb, mono_marshal_decimal_to_currency);
++		}
++		break;
++
++	case MARSHAL_ACTION_PUSH:
++		if (t->byref)
++			mono_mb_emit_ldloc_addr (mb, conv_arg);
++		else
++			mono_mb_emit_ldloc (mb, conv_arg);
++		break;
++
++	case MARSHAL_ACTION_CONV_OUT:
++		if (out) {
++			mono_mb_emit_ldloc_addr (mb, conv_arg);
++			mono_mb_emit_ldarg (mb, argnum);
++			mono_mb_emit_icall (mb, mono_marshal_currency_to_decimal);
++		}
++		break;
++
++	case MARSHAL_ACTION_MANAGED_CONV_IN:
++		*conv_arg_type = t->byref ? mono_get_int_type () : int64_type;
++		conv_arg = mono_mb_add_local (mb, m_class_get_byval_arg (mono_class_from_mono_type_internal (t)));
++		if (in) {
++			if (t->byref)
++				mono_mb_emit_ldarg (mb, argnum);
++			else
++				mono_mb_emit_ldarg_addr (mb, argnum);
++			mono_mb_emit_ldloc_addr (mb, conv_arg);
++			mono_mb_emit_icall (mb, mono_marshal_currency_to_decimal);
++		}
++		break;
++
++	case MARSHAL_ACTION_MANAGED_CONV_OUT:
++		if (out) {
++			mono_mb_emit_ldloc_addr (mb, conv_arg);
++			mono_mb_emit_ldarg (mb, argnum);
++			mono_mb_emit_icall (mb, mono_marshal_decimal_to_currency);
++		}
++		break;
++
++	default:
++		g_assert_not_reached ();
++	}
++	return conv_arg;
++}
++
+ static int
+ emit_marshal_vtype_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
+ 					MonoMarshalSpec *spec, 
+@@ -5145,6 +5231,9 @@
+ 
+ 	klass = mono_class_from_mono_type_internal (t);
+ 
++	if (action != MARSHAL_ACTION_CONV_RESULT && action != MARSHAL_ACTION_MANAGED_CONV_RESULT && mono_marshal_type_is_currency (t, spec))
++		return emit_marshal_currency (m, argnum, t, conv_arg, conv_arg_type, action);
++
+ 	date_time_class = mono_class_get_date_time_class ();
+ 	arg_iterator_class = mono_class_get_arg_iterator_class ();
+ 
+@@ -6705,6 +6794,8 @@
+ 		clause->try_offset = mono_mb_get_label (mb);
+ 	}
+ 
++	emit_currency_result_exception (mb, sig->ret, mspecs [0]);
++
+ 	/* we first do all conversions */
+ 	tmp_locals = g_newa (int, sig->param_count);
+ 	for (i = 0; i < sig->param_count; i ++) {
+--- a/mono/metadata/marshal.c
++++ b/mono/metadata/marshal.c
+@@ -277,6 +277,8 @@
+ 		register_icall (mono_object_isinst_icall, mono_icall_sig_object_object_ptr, TRUE);
+ 		register_icall (mono_struct_delete_old, mono_icall_sig_void_ptr_ptr, FALSE);
+ 		register_icall (mono_struct_clear_variants, mono_icall_sig_void_ptr_ptr, FALSE);
++		register_icall (mono_marshal_decimal_to_currency, mono_icall_sig_void_ptr_ptr, FALSE);
++		register_icall (mono_marshal_currency_to_decimal, mono_icall_sig_void_ptr_ptr, FALSE);
+ 		register_icall (mono_delegate_begin_invoke, mono_icall_sig_object_object_ptr, FALSE);
+ 		register_icall (mono_delegate_end_invoke, mono_icall_sig_object_object_ptr, FALSE);
+ 		register_icall (mono_gc_wbarrier_generic_nostore_internal, mono_icall_sig_void_ptr, FALSE);
+@@ -6380,6 +6382,7 @@
+ 		return 4;
+ 	case MONO_NATIVE_I8:
+ 	case MONO_NATIVE_U8:
++	case MONO_NATIVE_CURRENCY:
+ 		*align = MONO_ABI_ALIGNOF (gint64);
+ 		return 8;
+ 	case MONO_NATIVE_R4:
+@@ -6441,7 +6444,6 @@
+ 		*align = TARGET_SIZEOF_VOID_P;
+ 		return TARGET_SIZEOF_VOID_P;
+ 		break;
+-	case MONO_NATIVE_CURRENCY:
+ 	case MONO_NATIVE_VBBYREFSTR:
+ 	default:
+ 		g_error ("native type %02x not implemented", native_type); 
+--- a/mono/metadata/marshal.h
++++ b/mono/metadata/marshal.h
+@@ -598,6 +598,17 @@
+ void 
+ mono_struct_delete_old (MonoClass *klass, char *ptr);
+ 
++gboolean
++mono_marshal_type_is_currency (MonoType *type, MonoMarshalSpec *spec);
++
++ICALL_EXTERN_C
++void
++mono_marshal_decimal_to_currency (gconstpointer decimal, gint64 *currency);
++
++ICALL_EXTERN_C
++void
++mono_marshal_currency_to_decimal (const gint64 *currency, gpointer decimal);
++
+ int
+ mono_emit_marshal (EmitMarshalContext *m, int argnum, MonoType *t, 
+ 	      MonoMarshalSpec *spec, int conv_arg, 
+--- a/mono/metadata/metadata.c
++++ b/mono/metadata/metadata.c
+@@ -7153,6 +7153,10 @@
+ 			*conv = MONO_MARSHAL_CONV_HANDLEREF;
+ 			return MONO_NATIVE_INT;
+ 		}
++		if (mono_marshal_type_is_currency (type, mspec)) {
++			*conv = MONO_MARSHAL_CONV_CURRENCY_DECIMAL;
++			return MONO_NATIVE_CURRENCY;
++		}
+ 		return MONO_NATIVE_STRUCT;
+ 	case MONO_TYPE_SZARRAY: 
+ 	case MONO_TYPE_ARRAY: 
+--- a/mono/metadata/metadata.h
++++ b/mono/metadata/metadata.h
+@@ -177,7 +177,8 @@
+ 	MONO_MARSHAL_CONV_UTF8STR_SB,
+ 	MONO_MARSHAL_CONV_FIXED_BUFFER,
+ 	MONO_MARSHAL_CONV_ANSIBSTR_STR,
+-	MONO_MARSHAL_CONV_TBSTR_STR
++	MONO_MARSHAL_CONV_TBSTR_STR,
++	MONO_MARSHAL_CONV_CURRENCY_DECIMAL
+ } MonoMarshalConv;
+ 
+ #define MONO_MARSHAL_CONV_INVALID ((MonoMarshalConv)-1)
