@@ -82,6 +82,11 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    ImpersonationPrivilege.c
+    CreatorSacl.c
+    JobAffinity.c
+    JobLimits.c
+    TraceControl.c
     KernelDebuggerSwitch.c
     ExFatRename.c
     CutCachedFile.c
@@ -109,8 +114,10 @@ list(APPEND SOURCE
     LdrArguments.c
     LdrLoadedModules.c
     LdrLongNames.c
+    LdrOptionValues.c
     LdrModuleLockFileOpen.c
     LdrQueryProcessModuleInformation.c
+    LdrTlsSlots.c
     LdrTlsVector.c
     LoaderLockTerminatedThread.c
     ResourceFile.c
