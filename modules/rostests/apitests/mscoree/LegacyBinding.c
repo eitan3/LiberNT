@@ -120,6 +120,75 @@ static void TestCorBind(HMODULE Mscoree, ICLRRuntimeInfo *Info, int Function, LP
     ok(Flags == STARTUP_CONCURRENT_GC, "function %d, version %S: got the startup flags %08lx\n", Function, Version ? Version : L"-", Flags);
 }
 
+static void TestCorBindBinds(HMODULE Mscoree, ICLRMetaHost *MetaHost, ICLRRuntimeInfo *Info, int Function, DWORD StartupFlags)
+{
+    PFN_CorBindToRuntimeEx pCorBindToRuntimeEx = (PFN_CorBindToRuntimeEx)GetProcAddress(Mscoree, "CorBindToRuntimeEx");
+    PFN_CorBindToRuntimeHost pCorBindToRuntimeHost = (PFN_CorBindToRuntimeHost)GetProcAddress(Mscoree, "CorBindToRuntimeHost");
+    PFN_GetCORVersion pGetCORVersion = (PFN_GetCORVersion)GetProcAddress(Mscoree, "GetCORVersion");
+    ICLRRuntimeInfo *Bound = NULL;
+    ICLRRuntimeHost *Host = NULL;
+    WCHAR Buffer[MAX_PATH] = L"";
+    DWORD Flags = 0xdeadbeef, Length;
+    HRESULT hr;
+    int i;
+
+    if (Function == 0)
+        hr = pCorBindToRuntimeEx(v4, NULL, StartupFlags, &CLSID_CLRRuntimeHost, &IID_ICLRRuntimeHost, (void **)&Host);
+    else
+        hr = pCorBindToRuntimeHost(v4, NULL, NULL, NULL, StartupFlags, &CLSID_CLRRuntimeHost, &IID_ICLRRuntimeHost, (void **)&Host);
+    ok_hex(hr, S_OK);
+    ok(Host != NULL, "function %d: got no host\n", Function);
+
+    hr = ICLRMetaHost_QueryLegacyV2RuntimeBinding(MetaHost, &IID_ICLRRuntimeInfo, (void **)&Bound);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr) && Bound)
+    {
+        Length = RTL_NUMBER_OF(Buffer);
+        hr = ICLRRuntimeInfo_GetVersionString(Bound, Buffer, &Length);
+        ok_hex(hr, S_OK);
+        ICLRRuntimeInfo_Release(Bound);
+    }
+    ok(!lstrcmpW(Buffer, v4), "function %d: got the version %S\n", Function, Buffer);
+    Buffer[0] = UNICODE_NULL;
+
+    for (i = 0; i < RTL_NUMBER_OF(Versions); i++)
+    {
+        Host = NULL;
+        hr = pCorBindToRuntimeEx(Versions[i], NULL, STARTUP_CONCURRENT_GC, &CLSID_CLRRuntimeHost, &IID_ICLRRuntimeHost, (void **)&Host);
+        ok(hr == S_FALSE, "function %d, version %S: got %08lx\n", Function, Versions[i] ? Versions[i] : L"-", hr);
+        ok(Host != NULL, "function %d, version %S: got no host\n", Function, Versions[i] ? Versions[i] : L"-");
+    }
+
+    hr = ICLRRuntimeInfo_GetDefaultStartupFlags(Info, &Flags, NULL, NULL);
+    ok_hex(hr, S_OK);
+    ok(Flags == StartupFlags, "function %d: got the startup flags %08lx, not %08lx\n", Function, Flags, StartupFlags);
+
+    hr = pGetCORVersion(Buffer, RTL_NUMBER_OF(Buffer), &Length);
+    ok_hex(hr, S_OK);
+    ok(!lstrcmpW(Buffer, v4), "got the version %S\n", Buffer);
+
+    hr = ICLRRuntimeInfo_BindAsLegacyV2Runtime(Info);
+    ok_hex(hr, S_OK);
+}
+
+static void TestNotBinding(HMODULE Mscoree, ICLRMetaHost *MetaHost, ICLRRuntimeInfo *Info)
+{
+    PFN_LoadLibraryShim pLoadLibraryShim = (PFN_LoadLibraryShim)GetProcAddress(Mscoree, "LoadLibraryShim");
+    ICLRRuntimeInfo *Bound = (ICLRRuntimeInfo *)0xdeadbeef;
+    ICLRRuntimeHost *Host = NULL;
+    HMODULE Module;
+    HRESULT hr;
+
+    hr = pLoadLibraryShim(L"fusion.dll", v4, NULL, &Module);
+    ok_hex(hr, S_OK);
+    hr = ICLRRuntimeInfo_GetInterface(Info, &CLSID_CLRRuntimeHost, &IID_ICLRRuntimeHost, (void **)&Host);
+    ok_hex(hr, S_OK);
+
+    hr = ICLRMetaHost_QueryLegacyV2RuntimeBinding(MetaHost, &IID_ICLRRuntimeInfo, (void **)&Bound);
+    ok_hex(hr, S_FALSE);
+    ok(Bound == NULL, "got %p without a binding\n", Bound);
+}
+
 static void RunCase(int Case)
 {
     PFN_CLRCreateInstance pCLRCreateInstance;
@@ -146,8 +215,14 @@ static void RunCase(int Case)
         TestCorBind(Mscoree, Info, 0, Versions[Case - 3]);
     else if (Case < 11)
         TestCorBind(Mscoree, Info, 1, Versions[Case - 7]);
-    else
+    else if (Case == 11)
         TestCorBind(Mscoree, Info, 2, NULL);
+    else if (Case < 14)
+        TestCorBindBinds(Mscoree, MetaHost, Info, Case - 12, 0);
+    else if (Case < 16)
+        TestCorBindBinds(Mscoree, MetaHost, Info, Case - 14, STARTUP_SERVER_GC);
+    else
+        TestNotBinding(Mscoree, MetaHost, Info);
 }
 
 START_TEST(LegacyBinding)
@@ -183,7 +258,7 @@ START_TEST(LegacyBinding)
     ICLRRuntimeInfo_Release(Info);
 
     /* The binding stays until the process ends, so each case needs a process of its own. */
-    for (Case = 0; Case < 12; Case++)
+    for (Case = 0; Case < 17; Case++)
     {
         STARTUPINFOA StartupInfo = { sizeof(StartupInfo) };
         PROCESS_INFORMATION ProcessInfo;

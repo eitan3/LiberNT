@@ -210,6 +210,15 @@ static HRESULT get_legacy_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR
     return get_runtime_info(exefile, version, config_file, config_stream, startup_flags, runtimeinfo_flags, TRUE, result);
 }
 
+#ifdef __LIBERNT__
+/* TODO: Bind version 2 as well, a program that asks for it first and for version 4 later still gets both */
+static void bind_legacy_runtime(ICLRRuntimeInfo *info)
+{
+    if (CONTAINING_RECORD(info, CLRRuntimeInfo, ICLRRuntimeInfo_iface)->major >= 4)
+        ICLRRuntimeInfo_BindAsLegacyV2Runtime(info);
+}
+#endif
+
 HRESULT WINAPI CorBindToRuntimeHost(LPCWSTR pwszVersion, LPCWSTR pwszBuildFlavor,
                                     LPCWSTR pwszHostConfigFile, VOID *pReserved,
                                     DWORD startupFlags, REFCLSID rclsid,
@@ -234,6 +243,8 @@ HRESULT WINAPI CorBindToRuntimeHost(LPCWSTR pwszVersion, LPCWSTR pwszBuildFlavor
             ret = set_startup_flags(info, startupFlags, TRUE, pwszHostConfigFile);
         if (SUCCEEDED(ret))
             ret = ICLRRuntimeInfo_GetInterface(info, rclsid, riid, ppv);
+        if (ret == S_OK && !bound)
+            bind_legacy_runtime(info);
 #else
         ret = ICLRRuntimeInfo_GetInterface(info, rclsid, riid, ppv);
 #endif
@@ -606,6 +617,8 @@ HRESULT WINAPI CorBindToRuntimeEx(LPWSTR szVersion, LPWSTR szBuildFlavor, DWORD 
             ret = set_startup_flags(info, nflags, FALSE, NULL);
         if (SUCCEEDED(ret))
             ret = ICLRRuntimeInfo_GetInterface(info, rslsid, riid, ppv);
+        if (ret == S_OK && !bound)
+            bind_legacy_runtime(info);
 #else
         ret = ICLRRuntimeInfo_GetInterface(info, rslsid, riid, ppv);
 #endif
