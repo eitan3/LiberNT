@@ -1,0 +1,205 @@
+--- a/mono/metadata/marshal.c
++++ b/mono/metadata/marshal.c
+@@ -1701,8 +1701,6 @@
+ gboolean
+ mono_marshal_need_free (MonoType *t, MonoMethodPInvoke *piinfo, MonoMarshalSpec *spec)
+ {
+-	MonoMarshalNative encoding;
+-
+ 	switch (t->type) {
+ 	case MONO_TYPE_VALUETYPE:
+ 		/* FIXME: Optimize this */
+@@ -1716,8 +1714,7 @@
+ 		}
+ 		return FALSE;
+ 	case MONO_TYPE_STRING:
+-		encoding = mono_marshal_get_string_encoding (piinfo, spec);
+-		return (encoding == MONO_NATIVE_LPWSTR) ? FALSE : TRUE;
++		return TRUE;
+ 	default:
+ 		return FALSE;
+ 	}
+@@ -5802,6 +5799,12 @@
+ 	MonoMarshalType *info;
+ 	int i;
+ 
++	if (m_class_is_blittable (klass))
++		return;
++
++	if (m_class_get_parent (klass))
++		mono_struct_delete_fields (m_class_get_parent (klass), ptr);
++
+ 	info = mono_marshal_load_type_info (klass);
+ 
+ 	for (i = 0; i < info->num_fields; i++) {
+@@ -5819,20 +5822,21 @@
+ 
+ 		switch (conv) {
+ 		case MONO_MARSHAL_CONV_NONE:
+-			if (MONO_TYPE_ISSTRUCT (ftype)) {
+-				mono_struct_delete_fields (ftype->data.klass, cpos);
+-				continue;
++		case MONO_MARSHAL_CONV_OBJECT_STRUCT:
++			if (MONO_TYPE_ISSTRUCT (ftype) || conv == MONO_MARSHAL_CONV_OBJECT_STRUCT)
++				mono_struct_delete_fields (mono_class_from_mono_type_internal (ftype), cpos);
++			break;
++		case MONO_MARSHAL_CONV_ARRAY_BYVALARRAY: {
++			MonoClass *eklass = m_class_get_element_class (mono_class_from_mono_type_internal (ftype));
++			if (info->fields [i].mspec && MONO_TYPE_ISSTRUCT (m_class_get_byval_arg (eklass)) && !m_class_is_blittable (eklass)) {
++				int const esize = mono_class_native_size (eklass, NULL);
++				for (int j = 0; j < info->fields [i].mspec->data.array_data.num_elem; j++)
++					mono_struct_delete_fields (eklass, cpos + j * esize);
+ 			}
+ 			break;
++		}
+ 		case MONO_MARSHAL_CONV_STR_LPWSTR:
+-			/* We assume this field points inside a MonoString */
+-			break;
+ 		case MONO_MARSHAL_CONV_STR_LPTSTR:
+-#ifdef TARGET_WIN32
+-			/* We assume this field points inside a MonoString 
+-			 * on Win32 */
+-			break;
+-#endif
+ 		case MONO_MARSHAL_CONV_STR_LPSTR:
+ 		case MONO_MARSHAL_CONV_STR_UTF8STR:
+ 			mono_marshal_free (*(gpointer *)cpos);
+--- a/mono/metadata/marshal-ilgen.c
++++ b/mono/metadata/marshal-ilgen.c
+@@ -791,6 +791,15 @@
+ 	return MONO_JIT_ICALL_ZeroIsReserved;
+ }
+ 
++/* The native side can keep or free this string, so it must not point into the managed one. */
++static MonoJitICallId
++conv_to_owned_string_icall (MonoMarshalConv conv, int *ind_store_type)
++{
++	MonoJitICallId const id = conv_to_icall (conv, ind_store_type);
++
++	return id == MONO_JIT_ICALL_mono_marshal_string_to_utf16 ? MONO_JIT_ICALL_mono_marshal_string_to_utf16_copy : id;
++}
++
+ static void
+ emit_object_to_ptr_conv (MonoMethodBuilder *mb, MonoType *type, MonoMarshalConv conv, MonoMarshalSpec *mspec)
+ {
+@@ -818,20 +827,10 @@
+ 	case MONO_MARSHAL_CONV_STR_BSTR:
+ 	case MONO_MARSHAL_CONV_STR_ANSIBSTR:
+ 	case MONO_MARSHAL_CONV_STR_TBSTR: {
+-		int pos;
+-
+-		/* free space if free == true */
+-		mono_mb_emit_ldloc (mb, 2);
+-		pos = mono_mb_emit_short_branch (mb, CEE_BRFALSE_S);
+-		mono_mb_emit_ldloc (mb, 1);
+-		mono_mb_emit_byte (mb, CEE_LDIND_I);
+-		mono_mb_emit_icall (mb, g_free); // aka monoeg_g_free
+-		mono_mb_patch_short_branch (mb, pos);
+-
+ 		mono_mb_emit_ldloc (mb, 1);
+ 		mono_mb_emit_ldloc (mb, 0);
+ 		mono_mb_emit_byte (mb, CEE_LDIND_REF);
+-		mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
++		mono_mb_emit_icall_id (mb, conv_to_owned_string_icall (conv, &stind_op));
+ 		mono_mb_emit_byte (mb, stind_op);
+ 		break;
+ 	}
+@@ -2670,7 +2669,7 @@
+ 				mono_mb_emit_ldloc (mb, src_var);
+ 				mono_mb_emit_ldloc (mb, index_var);
+ 				mono_mb_emit_byte (mb, CEE_LDELEM_REF);
+-				mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
++				mono_mb_emit_icall_id (mb, conv_to_owned_string_icall (conv, &stind_op));
+ 				mono_mb_emit_byte (mb, stind_op);
+ 			} else if (array_elements_are_variant_bool (eklass, spec)) {
+ 				mono_mb_emit_ldloc (mb, dest_ptr);
+@@ -3274,7 +3273,7 @@
+ 
+ 			mono_mb_emit_byte (mb, CEE_LDELEM_REF);
+ 
+-			mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
++			mono_mb_emit_icall_id (mb, conv_to_owned_string_icall (conv, &stind_op));
+ 			mono_mb_emit_byte (mb, stind_op);
+ 		}
+ 		else if (eklass == mono_class_get_date_time_class ()) {
+@@ -3406,7 +3405,7 @@
+ 
+ 			mono_mb_emit_byte (mb, CEE_LDELEM_REF);
+ 
+-			mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
++			mono_mb_emit_icall_id (mb, conv_to_owned_string_icall (conv, &stind_op));
+ 			mono_mb_emit_byte (mb, stind_op);
+ 		}
+ 		else {
+@@ -5498,7 +5497,7 @@
+ 			char *msg = g_strdup_printf ("string marshalling conversion %d not implemented", encoding);
+ 			mono_mb_emit_exception_marshal_directive (mb, msg);
+ 		} else {
+-			mono_mb_emit_icall_id (mb, conv_to_icall (conv, NULL));
++			mono_mb_emit_icall_id (mb, t->byref ? conv_to_owned_string_icall (conv, NULL) : conv_to_icall (conv, NULL));
+ 
+ 			mono_mb_emit_stloc (mb, conv_arg);
+ 		}
+@@ -5544,10 +5543,9 @@
+ 			mono_mb_emit_ldloc (mb, conv_arg);
+ 			mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
+ 			mono_mb_emit_byte (mb, stind_op);
+-			need_free = TRUE;
+ 		}
+ 
+-		if (need_free) {
++		if (need_free || t->byref) {
+ 			mono_mb_emit_ldloc (mb, conv_arg);
+ 			emit_string_free_icall (mb, conv);
+ 		}
+@@ -5609,18 +5607,14 @@
+ 				int stind_op;
+ 				mono_mb_emit_ldarg (mb, argnum);
+ 				mono_mb_emit_ldloc (mb, conv_arg);
+-				mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
++				mono_mb_emit_icall_id (mb, conv_to_owned_string_icall (conv, &stind_op));
+ 				mono_mb_emit_byte (mb, stind_op);
+ 			}
+ 		}
+ 		break;
+ 
+ 	case MARSHAL_ACTION_MANAGED_CONV_RESULT:
+-		if (conv_to_icall (conv, NULL) == MONO_JIT_ICALL_mono_marshal_string_to_utf16)
+-			/* We need to make a copy so the caller is able to free it */
+-			mono_mb_emit_icall (mb, mono_marshal_string_to_utf16_copy);
+-		else
+-			mono_mb_emit_icall_id (mb, conv_to_icall (conv, NULL));
++		mono_mb_emit_icall_id (mb, conv_to_owned_string_icall (conv, NULL));
+ 		mono_mb_emit_stloc (mb, 3);
+ 		break;
+ 
+@@ -6971,6 +6965,11 @@
+ 		mono_mb_emit_byte (mb, CEE_LDARG_1);
+ 		mono_mb_emit_stloc (mb, 1);
+ 
++		mono_mb_emit_ldloc (mb, 2);
++		int const pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
++		emit_struct_free (mb, klass, 1);
++		mono_mb_patch_branch (mb, pos);
++
+ 		emit_struct_conv (mb, klass, FALSE);
+ 	}
+ 
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -4705,15 +4705,6 @@
+ 		mono_mb_emit_icall (mb, mono_marshal_safearray_to_array);
+ 		mono_mb_emit_byte (mb, CEE_STIND_REF);
+ 	} else {
+-		int pos;
+-
+-		mono_mb_emit_ldloc (mb, 2);
+-		pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
+-		mono_mb_emit_ldloc (mb, 1);
+-		mono_mb_emit_byte (mb, CEE_LDIND_I);
+-		mono_mb_emit_icall (mb, mono_marshal_safearray_destroy);
+-		mono_mb_patch_branch (mb, pos);
+-
+ 		mono_mb_emit_ldloc (mb, 1);
+ 		mono_mb_emit_ldloc (mb, 0);
+ 		mono_mb_emit_byte (mb, CEE_LDIND_REF);

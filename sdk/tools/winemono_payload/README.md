@@ -37,6 +37,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-rcw-identity.patch`, `mono-rcw-identity.patch` | One COM object could get two .NET wrappers: the clean-up of an old wrapper removed the table entry of a newer one, and two threads could make a wrapper at the same time. Visual Studio did not recognise its own project then, and the start button worked only once. | `tests/rcwidentity.cs`, 10 checks with the results of Windows 11: 3 failures before, 0 after, x64 and x86. |
 | `mono-runtime-wrapper-equivalent-interface.patch` | Native code that got a .NET object through an embedded copy of an interface called functions that the COM table did not have, because the table was built from the copy and the copy leaves out unused methods. The table now comes from the interface that the class implements. Visual Studio crashed inside a COM call when a debug run started, and the editor tab was lost. | `tests/typeequivalence-*.cs`, six more checks with the results of Windows 11: 6 failures before, 0 after, x64 and x86. |
 | `mono-runtime-wrapper-struct-variant-owner.patch` | Mono freed a VARIANT inside a structure, class or array while it read it, also when it belonged to the native caller, who then freed it again. VARIANTs that Mono made itself were not freed. Visual Studio closed when a debug run started. | `tests/variantfield.cs`, 30 checks with the results of Windows 11: 15 failures before, 0 after, x64 and x86. |
+| `mono-runtime-wrapper-text-copies.patch` | For `out` and `ref` strings, string fields and string arrays native code got a pointer into the managed string instead of a copy that it may change, keep or free. Visual Studio closed at the first typed letter. | `tests/stringowner.cs`, 31 checks with the results of Windows 11: before, 2 failures and then the program ends with a damaged heap; 0 failures after, x64 and x86. |
 
 `build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come last, in this order.
 
@@ -55,6 +56,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 - **One crash.** Visual Studio crashed once after Ctrl+F5, when Mono released a COM object that was no longer valid. That was before `mono-runtime-wrapper-object-aggregation.patch`. It was not seen again, but the cause is unknown.
 - Opening a folder was not tested.
 - **Delegates.** `[In]` and `[Out]` on a `ref` parameter of a delegate are taken from the called method. Windows 11 takes them from the delegate.
+- **Replaced strings.** When managed code replaces a string that a native caller passed in a structure, class or array, the old one is not freed.
 - Mono's own test suite was not run.
 
 ## How the tested build differed
@@ -91,6 +93,7 @@ csc -platform:x64 -r:System.Core.dll guaranteedcleanup.cs
 csc -platform:x64 aggregate.cs
 csc -platform:x64 rcwidentity.cs
 csc -platform:x64 variantfield.cs
+csc -platform:x64 stringowner.cs
 ```
 
 Use `-platform:x86` for the 32-bit runs. Each program prints its number of failures and returns it.
