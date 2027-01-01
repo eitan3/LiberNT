@@ -35,6 +35,7 @@ class COpenWithMenu :
         UINT m_idCmdFirst, m_idCmdLast;
         WCHAR m_wszPath[MAX_PATH];
         HMENU m_hSubMenu;
+        BOOL m_HasTypeVerb;
         COpenWithList *m_pAppList;
 
         HBITMAP IconToBitmap(HICON hIcon);

@@ -1235,6 +1235,7 @@ COpenWithMenu::COpenWithMenu()
 {
     m_idCmdFirst = 0;
     m_idCmdLast = 0;
+    m_HasTypeVerb = FALSE;
     m_pAppList = new COpenWithList;
 }
 
@@ -1349,6 +1350,29 @@ VOID COpenWithMenu::AddApp(PVOID pApp)
         m_idCmdLast++;
 }
 
+/* The menu asks its handlers before it adds the verbs of the classes, so it has no default item yet.
+ * A verb for every file does not open the type. */
+static BOOL HasTypeVerb(PCUITEMID_CHILD Item)
+{
+    CRegKeyHandleArray Keys;
+    WCHAR Name[2];
+
+    AddFileTypeKeysToArray(Item, TRUE, Keys, Keys);
+    for (UINT i = 0; i < Keys.cKeys; i++)
+    {
+        DWORD Size = _countof(Name);
+        CRegKey Shell;
+        LSTATUS Error;
+
+        if (Shell.Open(Keys.hKeys[i], L"shell", KEY_READ))
+            continue;
+        Error = RegEnumKeyExW(Shell, 0, Name, &Size, NULL, NULL, NULL, NULL);
+        if (!Error || Error == ERROR_MORE_DATA)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static const CMVERBMAP g_VerbMap[] =
 {
     { "openas", 0 },
@@ -1364,10 +1388,10 @@ HRESULT WINAPI COpenWithMenu::QueryContextMenu(
 {
     TRACE("hMenu %p indexMenu %u idFirst %u idLast %u uFlags %u\n", hMenu, indexMenu, idCmdFirst, idCmdLast, uFlags);
 
-    INT DefaultPos = GetMenuDefaultItem(hMenu, TRUE, 0);
+    const BOOL IsDefault = !m_HasTypeVerb && GetMenuDefaultItem(hMenu, TRUE, 0) == (UINT)-1;
 
     WCHAR wszName[100];
-    UINT NameId = (DefaultPos == -1 ? IDS_OPEN : IDS_OPEN_WITH);
+    UINT NameId = (IsDefault ? IDS_OPEN : IDS_OPEN_WITH);
     if (!LoadStringW(shell32_hInstance, NameId, wszName, _countof(wszName)))
     {
         ERR("Failed to load string\n");
@@ -1379,7 +1403,7 @@ HRESULT WINAPI COpenWithMenu::QueryContextMenu(
     m_hSubMenu = NULL;
 
     /* We can only be a submenu if we are not the default */
-    if (DefaultPos != -1)
+    if (!IsDefault)
     {
         /* Load applications list */
         m_pAppList->Load();
@@ -1419,7 +1443,7 @@ HRESULT WINAPI COpenWithMenu::QueryContextMenu(
     mii.fType = MFT_STRING;
     mii.dwTypeData = (LPWSTR)wszName;
     mii.fState = MFS_ENABLED;
-    if (DefaultPos == -1)
+    if (IsDefault)
     {
         mii.fState |= MFS_DEFAULT;
         indexMenu = 0;
@@ -1540,6 +1564,7 @@ COpenWithMenu::Initialize(PCIDLIST_ABSOLUTE pidlFolder,
     }
 
     TRACE("szPath %s\n", debugstr_w(m_wszPath));
+    m_HasTypeVerb = HasTypeVerb(pidlChild);
 
     LPCWSTR pwszExt = PathFindExtensionW(m_wszPath);
     if (PathIsExeW(pwszExt) || !_wcsicmp(pwszExt, L".lnk"))

@@ -65,24 +65,30 @@ static void AddSystemKeys(PCWSTR Extension, HKEY *Keys, UINT *Count)
     RegCloseKey(Systems);
 }
 
+/* The keys of the type of a file, without those that count for every file */
+void AddFileTypeKeysToArray(PCUITEMID_CHILD Item, BOOL IsOnlyItem, HKEY *array, UINT *cKeys)
+{
+    WCHAR Name[MAX_PATH];
+    PCWSTR Extension = _ILSimpleGetTextW(Item, Name, _countof(Name)) < _countof(Name) ? PathFindExtensionW(Name) : L"";
+
+    if (!*Extension || !AddProgramKey(Extension, array, cKeys))
+    {
+        AddClassKeyToArray(Extension, array, cKeys);
+        if (IsOnlyItem)
+            AddClassKeyToArray(L"Unknown", array, cKeys);
+    }
+    if (*Extension)
+        AddSystemKeys(Extension, array, cKeys);
+}
+
 /* learn.microsoft.com/windows/win32/shell/fa-associationarray has the order for files */
 void AddFSClassKeysToArray(UINT cidl, PCUITEMID_CHILD_ARRAY apidl, HKEY *array, UINT *cKeys)
 {
     PCUITEMID_CHILD Item = apidl[0];
-    WCHAR Name[MAX_PATH];
-    PCWSTR Extension;
 
     if (_ILIsValue(Item))
     {
-        Extension = _ILSimpleGetTextW(Item, Name, _countof(Name)) < _countof(Name) ? PathFindExtensionW(Name) : L"";
-        if (!*Extension || !AddProgramKey(Extension, array, cKeys))
-        {
-            AddClassKeyToArray(Extension, array, cKeys);
-            if (cidl == 1)
-                AddClassKeyToArray(L"Unknown", array, cKeys);
-        }
-        if (*Extension)
-            AddSystemKeys(Extension, array, cKeys);
+        AddFileTypeKeysToArray(Item, cidl == 1, array, cKeys);
         AddClassKeyToArray(L"*", array, cKeys);
         AddClassKeyToArray(L"AllFilesystemObjects", array, cKeys);
     }
