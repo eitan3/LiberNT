@@ -1,0 +1,29 @@
+--- a/mcs/class/corlib/Mono.Interop/ComInteropProxy.cs
++++ b/mcs/class/corlib/Mono.Interop/ComInteropProxy.cs
+@@ -100,7 +100,14 @@
+ 			FindProxy (ppv, ref obj);
+ 			if (obj == null) {
+ 				try {
+-					return new ComInteropProxy (ppv);
++					var proxy = new ComInteropProxy (ppv);
++					FindProxy (ppv, ref obj);
++					if (obj == null || obj == proxy)
++						return proxy;
++					// another thread was faster
++					proxy.com_object.ReleaseInterfaces ();
++					System.Threading.Interlocked.Increment (ref obj.ref_count);
++					return obj;
+ 				} finally {
+ 					Marshal.Release (ppv);
+ 				}
+--- a/mcs/class/corlib/System/__ComObject.cs
++++ b/mcs/class/corlib/System/__ComObject.cs
+@@ -90,7 +90,7 @@
+ 		}
+ 
+ 		[MethodImplAttribute (MethodImplOptions.InternalCall)]
+-		private extern void ReleaseInterfaces ();
++		internal extern void ReleaseInterfaces ();
+ 
+ 		~__ComObject ()
+ 		{	

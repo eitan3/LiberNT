@@ -34,6 +34,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-wrapper-value-array.patch` | A `bool[]` or `char[]` that native code passes to .NET threw an exception. The status bar of Visual Studio does this once a second. | `tests/primitivearrays.cs`, 30 checks with the results of Windows 11: 30 failures before, 0 after, x64 and x86. |
 | `mono-runtime-wrapper-without-assert.patch` | Three signatures that Mono cannot marshal ended the whole program. They now throw `MarshalDirectiveException`: a method for native code that returns an array other than `string[]`, an `[Out]` SAFEARRAY that is not `ref` or `out`, and a custom marshaler on a number. | `tests/unsupported.cs`, 6 checks with the results of Windows 11: 5 failures before, 0 after, x64 and x86. Three known differences are marked `todo`: Windows 11 accepts the `[Out]` SAFEARRAY, and it gives a `decimal` marked as `Currency` in a structure 8 bytes. |
 | `mono-thread-eager-cleanup.patch` | `Thread.DisableComObjectEagerCleanup` threw an exception in Visual Studio's clean-up of COM objects. Mono never cleans up early when a thread ends, so there is nothing to switch off. | `tests/threadcleanup.cs`, 4 checks: 4 failures before, 0 after, x64 and x86. |
+| `mono-runtime-rcw-identity.patch`, `mono-rcw-identity.patch` | One COM object could get two .NET wrappers: the clean-up of an old wrapper removed the table entry of a newer one, and two threads could make a wrapper at the same time. Visual Studio did not recognise its own project then, and the start button worked only once. | `tests/rcwidentity.cs`, 10 checks with the results of Windows 11: 3 failures before, 0 after, x64 and x86. |
 
 `build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come last, in this order.
 
@@ -47,8 +48,9 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 
 - **Lists of COM objects.** Lists passed by reference and arrays of classes are unchanged and were not tested.
 - **IntelliSense.** The helper program VCPkgSrv.exe crashes in cpfe.dll each time a project loads, always at the same place. The cause is unknown.
-- **Windows 11.** None of the added tests was run on Windows 11 with .NET Framework.
-- **Starting a project.** The start button answers "The startup project cannot be launched". The cause is unknown.
+- **Windows 11.** Only the tests that the table names "with the results of Windows 11" were compared with .NET Framework there.
+- **Debugging.** When a debug run starts, native code in Visual Studio sometimes calls a function that a .NET object's COM table does not have. Visual Studio goes on, but the editor tab is lost after the run. The interface is not identified yet.
+- **Native errors.** Mono does not turn a C++ exception or `RaiseException` into `SEHException`. No `catch` or `finally` runs and the program ends.
 - **One crash.** Visual Studio crashed once after Ctrl+F5, when Mono released a COM object that was no longer valid. That was before `mono-runtime-wrapper-object-aggregation.patch`. It was not seen again, but the cause is unknown.
 - **Output window.** It stays empty after a build.
 - Opening a folder was not tested.
@@ -86,6 +88,7 @@ csc -platform:x64 rcwreleased.cs
 csc -platform:x64 consolehandles.cs
 csc -platform:x64 -r:System.Core.dll guaranteedcleanup.cs
 csc -platform:x64 aggregate.cs
+csc -platform:x64 rcwidentity.cs
 ```
 
 Use `-platform:x86` for the 32-bit runs. Each program prints its number of failures and returns it.

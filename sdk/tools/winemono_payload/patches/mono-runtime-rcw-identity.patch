@@ -1,0 +1,57 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -2407,10 +2407,14 @@
+ 		return;
+ 
+ 	mono_cominterop_lock ();
+-	MonoGCHandle gchandle = (MonoGCHandle)g_hash_table_lookup (rcw_hash, MONO_HANDLE_GETVAL (obj, iunknown));
++	MonoGCHandle gchandle = rcw_hash ? (MonoGCHandle)g_hash_table_lookup (rcw_hash, MONO_HANDLE_GETVAL (obj, iunknown)) : NULL;
+ 	if (gchandle) {
+-		mono_gchandle_free_internal (gchandle);
+-		g_hash_table_remove (rcw_hash, MONO_HANDLE_GETVAL (obj, iunknown));
++		/* the entry can already belong to a newer wrapper of the same COM object */
++		MonoComInteropProxy* const proxy = (MonoComInteropProxy*)mono_gchandle_get_target_internal (gchandle);
++		if (!proxy || proxy->com_object == MONO_HANDLE_RAW (obj)) {
++			mono_gchandle_free_internal (gchandle);
++			g_hash_table_remove (rcw_hash, MONO_HANDLE_GETVAL (obj, iunknown));
++		}
+ 	}
+ 
+ 	GHashTable *itf_hash = MONO_HANDLE_GETVAL (obj, itf_hash);
+@@ -2502,7 +2506,14 @@
+ 	mono_cominterop_lock ();
+ 	if (!rcw_hash)
+ 		rcw_hash = g_hash_table_new (mono_aligned_addr_hash, NULL);
+-	g_hash_table_insert (rcw_hash, pUnk, gchandle);
++	MonoGCHandle const old = (MonoGCHandle)g_hash_table_lookup (rcw_hash, pUnk);
++	if (old && mono_gchandle_get_target_internal (old)) {
++		mono_gchandle_free_internal (gchandle);
++	} else {
++		if (old)
++			mono_gchandle_free_internal (old);
++		g_hash_table_insert (rcw_hash, pUnk, gchandle);
++	}
+ 	mono_cominterop_unlock ();
+ #else
+ 	g_assert_not_reached ();
+@@ -2521,9 +2532,10 @@
+ 	mono_cominterop_lock ();
+ 	if (rcw_hash)
+ 		gchandle = (MonoGCHandle)g_hash_table_lookup (rcw_hash, pUnk);
+-	mono_cominterop_unlock ();
+-	if (!gchandle)
++	if (!gchandle) {
++		mono_cominterop_unlock ();
+ 		return;
++	}
+ 
+ 	MonoComInteropProxy *proxy = (MonoComInteropProxy*)mono_gchandle_get_target_internal (gchandle);
+ 	// proxy_handle is assumed to be on the stack, so no barrier is needed.
+@@ -2533,6 +2545,7 @@
+ 		mono_gchandle_free_internal (gchandle);
+ 		g_hash_table_remove (rcw_hash, pUnk);
+ 	}
++	mono_cominterop_unlock ();
+ 
+ #else
+ 	g_assert_not_reached ();
