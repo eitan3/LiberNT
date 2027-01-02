@@ -13,29 +13,7 @@ DBG_DEFAULT_CHANNEL(UserMsg);
 
 #define PM_BADMSGFLAGS ~((QS_RAWINPUT << 16)|PM_QS_SENDMESSAGE|PM_QS_PAINT|PM_QS_POSTMESSAGE|PM_QS_INPUT|PM_NOYIELD|PM_REMOVE)
 
-/* Strings that are OK to pass between user and kernel mode.
- * There may be other strings needed that can easily be added here. */
-WCHAR StrUserKernel[3][20] = {{L"intl"}, {L"Environment"}, {L"Policy"}};
-
 /* FUNCTIONS *****************************************************************/
-
-/* PosInArray checks for strings that can pass between user and kernel mode.
- * See: https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-settingchange
- * It mentions 'Environment', 'intl', and 'Policy'.
- * These strings are enumerated in the StrUserKernel definition.
- * Returns: A positive integer indicating its position in the array if the
- * string is found, or returns a minus one (-1) if the string is not found. */
-static INT PosInArray(_In_ PCWSTR String)
-{
-    INT i;
-
-    for (i = 0; i < ARRAYSIZE(StrUserKernel); ++i)
-    {
-        if (wcsncmp(String, StrUserKernel[i], _countof(StrUserKernel[0])) == 0)
-            return i;
-    }
-    return -1;
-}
 
 NTSTATUS FASTCALL
 IntInitMessageImpl(VOID)
@@ -68,7 +46,7 @@ static const unsigned int message_pointer_flags[] =
     /* 0x60 - 0x7f */
     SET(WM_STYLECHANGING) | SET(WM_STYLECHANGED),
     /* 0x80 - 0x9f */
-    SET(WM_NCCREATE) | SET(WM_NCCALCSIZE) | SET(WM_GETDLGCODE),
+    SET(WM_NCCREATE) | SET(WM_NCCALCSIZE) | SET(WM_GETDLGCODE) | SET(WM_KLUDGEMINRECT),
     /* 0xa0 - 0xbf */
     SET(EM_GETSEL) | SET(EM_GETRECT) | SET(EM_SETRECT) | SET(EM_SETRECTNP),
     /* 0xc0 - 0xdf */
@@ -111,7 +89,7 @@ static const unsigned int message_pointer_flags[] =
     /* 0x2c0 - 0x2df */
     0,
     /* 0x2e0 - 0x2ff */
-    0,
+    SET(WM_DPICHANGED),
     /* 0x300 - 0x31f */
     SET(WM_ASKCBFORMATNAME),
     /* 0x320 - 0x33f */
@@ -310,8 +288,8 @@ MsgMemorySize(PMSGMEMORY MsgMemoryEntry, WPARAM wParam, LPARAM lParam)
             case WM_POWERBROADCAST:
                 if (wParam == PBT_POWERSETTINGCHANGE)
                 {
-                    POWERBROADCAST_SETTING *Setting = (POWERBROADCAST_SETTING *)lParam;
-                    Size = FIELD_OFFSET(POWERBROADCAST_SETTING, Data) + Setting->DataLength;
+                    DWORD DataLength = ((POWERBROADCAST_SETTING *)lParam)->DataLength;
+                    Size = FIELD_OFFSET(POWERBROADCAST_SETTING, Data) + (SIZE_T)min(DataLength, MAXLONG);
                 }
                 break;
 
@@ -836,6 +814,32 @@ IntCaptureCreateStruct(MSG *KernelModeMsg, MSG *UserModeMsg, PUINT CapturedSize)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS
+IntFixCapturedSize(PMSGMEMORY MsgMemoryEntry, PVOID Data, UINT Size)
+{
+    switch (MsgMemoryEntry->Message)
+    {
+        case EM_GETLINE:
+            ASSERT(Size >= sizeof(WORD));
+            *(PWORD)Data = (WORD)min(*(PWORD)Data, Size / sizeof(WCHAR));
+            break;
+        case WM_DEVICECHANGE:
+            if (Size < sizeof(DEV_BROADCAST_HDR))
+                return STATUS_INVALID_PARAMETER;
+            ((DEV_BROADCAST_HDR *)Data)->dbch_size = Size;
+            break;
+        case WM_POWERBROADCAST:
+            ASSERT(Size >= FIELD_OFFSET(POWERBROADCAST_SETTING, Data));
+            ((POWERBROADCAST_SETTING *)Data)->DataLength = Size - FIELD_OFFSET(POWERBROADCAST_SETTING, Data);
+            break;
+        default:
+            if (MsgMemoryEntry->Size == MMS_SIZE_LPARAMSZ)
+                ((PWCHAR)Data)[Size / sizeof(WCHAR) - 1] = UNICODE_NULL;
+            break;
+    }
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS FASTCALL
 CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEntry, PUINT CapturedSize)
 {
@@ -905,6 +909,21 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
                 }
                 return Status;
             }
+            if (KernelModeMsg->message == WM_NCCALCSIZE && KernelModeMsg->wParam)
+            {
+                NCCALCSIZE_PARAMS *CapturedParams = KernelMem;
+                PWINDOWPOS CapturedPos = (PWINDOWPOS)(CapturedParams + 1);
+
+                ASSERT(Size == sizeof(*CapturedParams) + sizeof(*CapturedPos));
+                RtlZeroMemory(CapturedPos, sizeof(*CapturedPos));
+                Status = MmCopyFromCaller(CapturedParams, (PVOID)UserModeMsg->lParam, sizeof(*CapturedParams));
+                if (NT_SUCCESS(Status) && CapturedParams->lppos)
+                    Status = MmCopyFromCaller(CapturedPos, CapturedParams->lppos, sizeof(*CapturedPos));
+                if (!NT_SUCCESS(Status))
+                    goto CopyFailed;
+                CapturedParams->lppos = CapturedPos;
+                return STATUS_SUCCESS;
+            }
             if (KernelModeMsg->message == WM_MDICREATE)
             {
                 MDICREATESTRUCTW Mdi;
@@ -948,6 +967,7 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
                         goto CopyFailed;
                     CapturedMdi->szClass = (LPCWSTR)Data;
                     Data += ClassBytes;
+                    ((PWCHAR)Data)[-1] = UNICODE_NULL;
                 }
                 if (TitleBytes)
                 {
@@ -957,39 +977,15 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
                     if (!NT_SUCCESS(Status))
                         goto CopyFailed;
                     CapturedMdi->szTitle = (LPCWSTR)Data;
+                    Data += TitleBytes;
+                    ((PWCHAR)Data)[-1] = UNICODE_NULL;
                 }
                 return STATUS_SUCCESS;
             }
 
-            /* Don't do extra testing for 1 word messages. For examples see
-             * https://wiki.winehq.org/List_Of_Windows_Messages and
-             * we are just handling WM_WININICHANGE here. */
-            if (Size > 1 && UserModeMsg->lParam &&
-                KernelModeMsg->message == WM_WININICHANGE)
-            {
-                WCHAR lParamMsg[_countof(StrUserKernel[0]) + 1] = { 0 };
-                _SEH2_TRY
-                {
-                    RtlCopyMemory(lParamMsg, (WCHAR*)UserModeMsg->lParam, sizeof(lParamMsg));
-                }
-                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                {
-                    _SEH2_YIELD(return STATUS_ACCESS_VIOLATION);
-                }
-                _SEH2_END;
-
-                /* Make sure that we have a UNICODE_NULL within lParamMsg */
-                lParamMsg[ARRAYSIZE(lParamMsg) - 1] = UNICODE_NULL;
-
-                if (!UserModeMsg->wParam && PosInArray(lParamMsg) >= 0)
-                {
-                    TRACE("Copy String '%S' from usermode buffer\n", lParamMsg);
-                    wcscpy(KernelMem, lParamMsg);
-                    return STATUS_SUCCESS;
-                }
-            }
-
             Status = MmCopyFromCaller(KernelMem, (PVOID)UserModeMsg->lParam, Size);
+            if (NT_SUCCESS(Status))
+                Status = IntFixCapturedSize(MsgMemoryEntry, KernelMem, Size);
             if (!NT_SUCCESS(Status))
             {
 CopyFailed:
@@ -1068,6 +1064,20 @@ IntListReplySize(PWSTR Reply, BOOL HasStrings, BOOL OtherThread, BOOL Ansi, LRES
     return min(wcsnlen(Reply, 1024) + 1, 1024) * sizeof(WCHAR);
 }
 
+static NTSTATUS
+IntReturnNcCalcSize(NCCALCSIZE_PARAMS *UserParams, NCCALCSIZE_PARAMS *Params)
+{
+    PWINDOWPOS UserPos;
+    NTSTATUS Status;
+
+    Status = MmCopyToCaller(UserParams->rgrc, Params->rgrc, sizeof(Params->rgrc));
+    if (NT_SUCCESS(Status))
+        Status = MmCopyFromCaller(&UserPos, &UserParams->lppos, sizeof(UserPos));
+    if (NT_SUCCESS(Status) && UserPos)
+        Status = MmCopyToCaller(UserPos, Params->lppos, sizeof(*UserPos));
+    return Status;
+}
+
 static NTSTATUS FASTCALL
 CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T ReplySize)
 {
@@ -1102,7 +1112,11 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T
             }
             ASSERT(CopySize <= CapturedSize);
 
-            Status = MmCopyToCaller((PVOID) UserModeMsg->lParam, (PVOID) KernelModeMsg->lParam, CopySize);
+            if (UserModeMsg->message == WM_NCCALCSIZE && UserModeMsg->wParam)
+                Status = IntReturnNcCalcSize((NCCALCSIZE_PARAMS *)UserModeMsg->lParam,
+                                             (NCCALCSIZE_PARAMS *)KernelModeMsg->lParam);
+            else
+                Status = MmCopyToCaller((PVOID) UserModeMsg->lParam, (PVOID) KernelModeMsg->lParam, CopySize);
             if (! NT_SUCCESS(Status))
             {
                 ERR("Failed to copy message from kernel: invalid usermode lParam buffer\n");
@@ -1474,6 +1488,7 @@ IntDispatchMessage(PMSG pMsg)
     PTHREADINFO pti;
     PWND Window = NULL;
     BOOL DoCallBack = TRUE;
+    USER_REFERENCE_ENTRY Ref;
 
     if (pMsg->hwnd)
     {
@@ -1521,6 +1536,8 @@ IntDispatchMessage(PMSG pMsg)
     }
     // Need a window!
     if ( !Window ) return 0;
+
+    UserRefObjectCo(Window, &Ref);
 
     if (pMsg->message == WM_PAINT) Window->state |= WNDS_PAINTNOTPROCESSED;
 
@@ -1579,6 +1596,7 @@ IntDispatchMessage(PMSG pMsg)
         IntPaintWindow( Window );
     }
 
+    UserDerefObjectCo(Window);
     return retval;
 }
 
@@ -2621,6 +2639,8 @@ co_IntSendMessageWithCallBack(HWND hWnd,
     if(!(Message = AllocateUserMessage(FALSE)))
     {
         ERR("Failed to allocate message\n");
+        if (lParamPacked != lParam)
+            ExFreePool((PVOID)lParamPacked);
         goto Cleanup; // Return FALSE
     }
 
@@ -2637,7 +2657,7 @@ co_IntSendMessageWithCallBack(HWND hWnd,
     Message->CompletionCallback = CompletionCallback;
     Message->CompletionCallbackContext = CompletionCallbackContext;
     Message->HookMessage = MSQ_NORMAL;
-    Message->HasPackedLParam = (lParamBufferSize > 0);
+    Message->HasPackedLParam = (lParamPacked != lParam);
     Message->QS_Flags = QS_SENDMESSAGE;
     Message->flags = SMF_RECEIVERFREE;
 
@@ -2829,7 +2849,7 @@ co_IntDoSendMessage( HWND hWnd,
        Status = CopyMsgToKernelMem(&KernelModeMsg, &UserModeMsg, MsgMemoryEntry, &CapturedSize);
        if (!NT_SUCCESS(Status))
        {
-          EngSetLastError(ERROR_INVALID_PARAMETER);
+          EngSetLastError(Msg == WM_NCCALCSIZE ? ERROR_NOACCESS : ERROR_INVALID_PARAMETER);
           return (dsm ? 0 : -1);
        }
     }
@@ -3140,6 +3160,20 @@ IntUipiFindFilter(PPROCESSINFO ppi, HWND hwnd, UINT Msg)
             return Filter;
     }
     return NULL;
+}
+
+BOOL FASTCALL
+IntUipiCheckChange(PPROCESSINFO ppiTarget, PWND Window)
+{
+    PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
+
+    if (!ppi || ppi == ppiTarget ||
+        IntGetProcessIntegrity(ppi->peProcess) >= IntUipiGetTargetIntegrity(ppiTarget, Window))
+    {
+        return TRUE;
+    }
+    EngSetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
 }
 
 BOOL FASTCALL
@@ -3920,7 +3954,6 @@ co_IntCallDefWindowProc(PWND Window, UINT Msg, WPARAM wParam, LPARAM lParam, BOO
     USER_DPI_MESSAGE Conv;
     USER_DPI_MESSAGE_DATA Captured;
     LPARAM UserParam = lParam;
-    WINDOWPOS *UserPos = NULL;
     SIZE_T Size;
     LRESULT Result;
 
@@ -3935,13 +3968,6 @@ co_IntCallDefWindowProc(PWND Window, UINT Msg, WPARAM wParam, LPARAM lParam, BOO
         _SEH2_TRY
         {
             RtlCopyMemory(&Captured, (PVOID)lParam, Size);
-            if (Msg == WM_NCCALCSIZE && wParam && Captured.NcCalc.Params.lppos != NULL)
-            {
-                UserPos = Captured.NcCalc.Params.lppos;
-                ProbeForWrite(UserPos, sizeof(WINDOWPOS), 1);
-                Captured.NcCalc.Pos = *UserPos;
-                Captured.NcCalc.Params.lppos = &Captured.NcCalc.Pos;
-            }
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -3958,13 +3984,9 @@ co_IntCallDefWindowProc(PWND Window, UINT Msg, WPARAM wParam, LPARAM lParam, BOO
 
     if (Size != 0)
     {
-        if (UserPos != NULL)
-            Captured.NcCalc.Params.lppos = UserPos;
         _SEH2_TRY
         {
             RtlCopyMemory((PVOID)UserParam, &Captured, Size);
-            if (UserPos != NULL)
-                *UserPos = Captured.NcCalc.Pos;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -4020,6 +4042,14 @@ NtUserMessageCall( HWND hWnd,
         }
         if (!IntUipiCheckWindow(hWnd, Msg))
         {
+            UserLeave();
+            return FALSE;
+        }
+        break;
+    case FNID_BROADCASTSYSTEMMESSAGE:
+        if (Msg & ~WM_MAXIMUM)
+        {
+            EngSetLastError(ERROR_INVALID_PARAMETER);
             UserLeave();
             return FALSE;
         }
@@ -4102,6 +4132,10 @@ NtUserMessageCall( HWND hWnd,
         /* Validate input */
         Window = UserGetWindowObject(hWnd);
         if (!Window)
+        {
+            break;
+        }
+        if (!IntUipiCheckWindow(hWnd, Msg))
         {
             break;
         }

@@ -458,7 +458,7 @@ extern ULONG KeTimeIncrement;
 
 extern ULONG KeTimeAdjustment;
 
-extern BOOLEAN KiTimeAdjustmentEnabled;
+extern BOOLEAN KiTimeAdjustmentDisabled;
 
 extern BOOLEAN KiRelaxedTiming;
 
@@ -1010,7 +1010,7 @@ VOID
 NTAPI
 KiQueryTimeAdjustment(
     _Out_ PULONG Adjustment,
-    _Out_ PBOOLEAN Enabled);
+    _Out_ PBOOLEAN Disabled);
 
 VOID
 NTAPI
@@ -1033,7 +1033,7 @@ VOID
 NTAPI
 KiSetTimeAdjustment(
     ULONG Adjustment,
-    BOOLEAN Enabled);
+    BOOLEAN Disabled);
 
 VOID
 NTAPI
@@ -1302,6 +1302,28 @@ KiRaiseException(
     _In_ PKEXCEPTION_FRAME ExceptionFrame,
     _In_ PKTRAP_FRAME TrapFrame,
     _In_ BOOLEAN SearchFrames);
+
+NTSTATUS
+NTAPI
+KiContinueService(
+    _In_ PCONTEXT Context,
+    _In_ BOOLEAN TestAlert,
+    _In_opt_ PKEXCEPTION_FRAME ExceptionFrame);
+
+NTSTATUS
+NTAPI
+KiContinueExService(
+    _In_ PCONTEXT Context,
+    _In_opt_ PKCONTINUE_ARGUMENT ContinueArgument,
+    _In_opt_ PKEXCEPTION_FRAME ExceptionFrame);
+
+NTSTATUS
+NTAPI
+KiRaiseExceptionService(
+    _In_ PEXCEPTION_RECORD ExceptionRecord,
+    _In_ PCONTEXT Context,
+    _In_ BOOLEAN SearchFrames,
+    _In_opt_ PKEXCEPTION_FRAME ExceptionFrame);
 
 BOOLEAN
 NTAPI
@@ -1669,6 +1691,12 @@ NTAPI
 KeSetGroupAffinityThread(
     _Inout_ PKTHREAD Thread,
     _In_ USHORT Group,
+    _In_ KAFFINITY Affinity);
+
+BOOLEAN
+NTAPI
+KeSetLegacyAffinityThread(
+    _Inout_ PKTHREAD Thread,
     _In_ KAFFINITY Affinity);
 
 NTSTATUS

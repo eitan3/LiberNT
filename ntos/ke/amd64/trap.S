@@ -10,6 +10,9 @@
 #include <ksamd64.inc>
 #include <trapamd64.inc>
 
+EXTERN KiContinueService:PROC
+EXTERN KiContinueExService:PROC
+EXTERN KiRaiseExceptionService:PROC
 EXTERN KiDispatchException:PROC
 EXTERN KiCallInterruptServiceRoutine:PROC
 EXTERN KeBugCheckWithTf:PROC
@@ -1160,7 +1163,6 @@ GLOBAL_LABEL KiSystemServiceExit
     jz NoUserApcPending
 
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rax], rax
-    mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rbp], rbp
     mov rax, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rsp]
     mov [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_R8], rax
     mov rax, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rip]
@@ -1187,6 +1189,8 @@ NoUserApcPending:
 
     cli
 
+    /* NtSetContextThread changes rbp in the trap frame */
+    mov rbp, [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_Rbp]
     ldmxcsr [rsp + MAX_SYSCALL_PARAM_SIZE + KTRAP_FRAME_MxCsr]
 
     mov rcx, gs:[PcCurrentThread]
@@ -1318,9 +1322,41 @@ KiPicoSystemCallEntry:
 
 .ENDP
 
+/* The services that replace the registers of the thread. Their exception frame is the outermost kernel frame, so that
+   unwinding to user mode reads and writes the same nonvolatiles that KiExceptionExit loads */
+PUBLIC NtContinue
+.PROC NtContinue
+    GENERATE_EXCEPTION_FRAME
+    mov r8, rsp
+    call KiContinueService
+    RESTORE_EXCEPTION_STATE
+    ret
+.ENDP
+
+PUBLIC NtContinueEx
+.PROC NtContinueEx
+    GENERATE_EXCEPTION_FRAME
+    mov r8, rsp
+    call KiContinueExService
+    RESTORE_EXCEPTION_STATE
+    ret
+.ENDP
+
+PUBLIC NtRaiseException
+.PROC NtRaiseException
+    GENERATE_EXCEPTION_FRAME
+    mov r9, rsp
+    call KiRaiseExceptionService
+    RESTORE_EXCEPTION_STATE
+    ret
+.ENDP
+
 /* DECLSPEC_NORETURN KiExceptionExit(PKTRAP_FRAME rcx, PKEXCEPTION_FRAME rdx) */
 PUBLIC KiExceptionExit
 KiExceptionExit:
+
+    /* No APC may change the frame after its registers are loaded */
+    cli
 
     movaps xmm6, [rdx + ExXmm6]
     movaps xmm7, [rdx + ExXmm7]
@@ -1341,11 +1377,13 @@ KiExceptionExit:
     mov r15, [rdx + ExR15]
 
     mov rsp, rcx
+    sti
 
 PUBLIC KiServiceExit3
 .PROC KiServiceExit3
     .PUSHFRAME
     .ALLOCSTACK (KTRAP_FRAME_LENGTH - MachineFrameLength)
+    .SAVEREG rbp, KTRAP_FRAME_Rbp
     .ENDPROLOG
 
     mov rbp, rsp

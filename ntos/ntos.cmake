@@ -361,6 +361,7 @@ list(APPEND SOURCE
     ${LIBERNT_SOURCE_DIR}/ntos/ps/property.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/tls.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psaccessors.c
+    ${LIBERNT_SOURCE_DIR}/ntos/ps/psaffinity.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psavailcpus.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/pssilo.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/pscallback.c
@@ -556,6 +557,7 @@ elseif(ARCH STREQUAL "arm64")
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/cpuaudit.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/early_uart.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/earlyscreen.c
+        ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/emulsuspend.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/hypervisor.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/exceptinit.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/exp.c
@@ -699,6 +701,11 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
         ${LIBERNT_SOURCE_DIR}/ntos/ke/nxpolicy.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/procinfo.c
         ${LIBERNT_SOURCE_DIR}/ntos/kd64/i386/kdx86common.c)
+endif()
+
+# amd64 enters these services through ke/amd64/trap.S, which saves the nonvolatile registers
+if(NOT ARCH STREQUAL "amd64")
+    list(APPEND SOURCE ${LIBERNT_SOURCE_DIR}/ntos/ke/exceptentry.c)
 endif()
 
 if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "arm")

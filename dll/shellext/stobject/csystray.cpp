@@ -145,8 +145,7 @@ HRESULT CSysTray::InitIcons()
         if (this->dwServicesEnabled & g_IconHandlers[i].dwServiceFlag)
         {
             HRESULT hr = g_IconHandlers[i].pfnInit(this);
-            if (FAILED(hr))
-                return hr;
+            FAILED_UNEXPECTEDLY(hr);
         }
     }
     for (UINT i = 0; i < _countof(g_StandaloneHandlers); ++i)

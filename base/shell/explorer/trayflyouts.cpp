@@ -7618,6 +7618,7 @@ VOID TrayMixer_Open(const RECT *prcAnchor)
 #include <cfgmgr32.h>
 #include <bthioctl.h>
 #include "../../../drivers/bluetooth/include/radiostate.h"
+#include "netrefresh.h"
 
 typedef DWORD (WINAPI *PFN_WLANOPENHANDLE)(DWORD, PVOID, PDWORD, PHANDLE);
 typedef DWORD (WINAPI *PFN_WLANCLOSEHANDLE)(HANDLE, PVOID);
@@ -7697,7 +7698,7 @@ struct TFYNETREFRESH
 
 static TFYNETCACHE g_NetCache;
 static SRWLOCK g_NetCacheLock = SRWLOCK_INIT;
-static volatile LONG g_NetRefreshActive = 0;
+static volatile LONG g_NetRefreshState = NetRefreshIdle;
 static volatile LONG g_NetRadioState = TRUE;
 static PVOID volatile g_NetRefreshWindow = NULL;
 
@@ -7961,22 +7962,28 @@ TfyNetworkRefreshThread(LPVOID lpParameter)
 {
     TFYNETREFRESH *pRefresh = (TFYNETREFRESH *)lpParameter;
     TFYNETCACHE Cache;
+    BOOL bScan = pRefresh->bScan;
+    BOOL bAgain;
     HWND hWnd;
 
-    ZeroMemory(&Cache, sizeof(Cache));
-    TfyCollectAdapterRows(&Cache);
-    TfyCollectWlanRows(&Cache, pRefresh->bScan);
-    Cache.bValid = TRUE;
+    do
+    {
+        ZeroMemory(&Cache, sizeof(Cache));
+        TfyCollectAdapterRows(&Cache);
+        TfyCollectWlanRows(&Cache, bScan);
+        Cache.bValid = TRUE;
 
-    AcquireSRWLockExclusive(&g_NetCacheLock);
-    g_NetCache = Cache;
-    ReleaseSRWLockExclusive(&g_NetCacheLock);
-    InterlockedExchange(&g_NetRadioState, Cache.bWifiOn);
+        AcquireSRWLockExclusive(&g_NetCacheLock);
+        g_NetCache = Cache;
+        ReleaseSRWLockExclusive(&g_NetCacheLock);
+        InterlockedExchange(&g_NetRadioState, Cache.bWifiOn);
 
-    hWnd = (HWND)InterlockedCompareExchangePointer(&g_NetRefreshWindow, NULL, NULL);
-    InterlockedExchange(&g_NetRefreshActive, 0);
-    if (hWnd)
-        PostMessageW(hWnd, TFY_WM_NETREFRESH, pRefresh->bScan, 0);
+        hWnd = (HWND)InterlockedCompareExchangePointer(&g_NetRefreshWindow, NULL, NULL);
+        bAgain = NetRefreshFinish(&g_NetRefreshState);
+        if (hWnd)
+            PostMessageW(hWnd, TFY_WM_NETREFRESH, bScan, 0);
+        bScan = FALSE;
+    } while (bAgain);
     HeapFree(hProcessHeap, 0, pRefresh);
     return 0;
 }
@@ -7988,12 +7995,12 @@ TfyQueueNetworkRefresh(HWND hWnd, BOOL bScan)
     HANDLE hThread;
 
     InterlockedExchangePointer(&g_NetRefreshWindow, hWnd);
-    if (InterlockedCompareExchange(&g_NetRefreshActive, 1, 0) != 0)
+    if (!NetRefreshRequest(&g_NetRefreshState, bScan))
         return FALSE;
     pRefresh = (TFYNETREFRESH *)HeapAlloc(hProcessHeap, 0, sizeof(*pRefresh));
     if (!pRefresh)
     {
-        InterlockedExchange(&g_NetRefreshActive, 0);
+        InterlockedExchange(&g_NetRefreshState, NetRefreshIdle);
         return FALSE;
     }
     pRefresh->bScan = bScan;
@@ -8001,7 +8008,7 @@ TfyQueueNetworkRefresh(HWND hWnd, BOOL bScan)
     if (!hThread)
     {
         HeapFree(hProcessHeap, 0, pRefresh);
-        InterlockedExchange(&g_NetRefreshActive, 0);
+        InterlockedExchange(&g_NetRefreshState, NetRefreshIdle);
         return FALSE;
     }
     CloseHandle(hThread);

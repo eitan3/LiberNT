@@ -210,8 +210,9 @@ cmake_dependent_option(MESA_LLVMPIPE_FROM_SOURCE
                        "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR ARCH STREQUAL i386 OR ARCH STREQUAL riscv64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
 set(ENABLE_MESA_LLVMPIPE ${MESA_LLVMPIPE_FROM_SOURCE})
 
-option(ENABLE_LNTWEB "Whether to build lntweb.dll, the HTML, CSS and JavaScript view of the web browser
-(litehtml and QuickJS). Clang builds only; CI turns it on for its clang release builds." OFF)
+cmake_dependent_option(ENABLE_LNTWEB
+                       "Whether to build lntweb.dll, the HTML, CSS and JavaScript view that mshtml needs (litehtml and QuickJS)." ON
+                       "NOT MSVC" OFF)
 
 # TODO: build the Linux GPU renderer for riscv64
 cmake_dependent_option(ENABLE_LXGPU

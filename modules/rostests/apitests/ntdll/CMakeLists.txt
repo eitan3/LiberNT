@@ -82,6 +82,11 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    ImpersonationPrivilege.c
+    CreatorSacl.c
+    JobAffinity.c
+    JobLimits.c
+    TraceControl.c
     KernelDebuggerSwitch.c
     ExFatRename.c
     CutCachedFile.c
@@ -109,8 +114,10 @@ list(APPEND SOURCE
     LdrArguments.c
     LdrLoadedModules.c
     LdrLongNames.c
+    LdrOptionValues.c
     LdrModuleLockFileOpen.c
     LdrQueryProcessModuleInformation.c
+    LdrTlsSlots.c
     LdrTlsVector.c
     LoaderLockTerminatedThread.c
     ResourceFile.c
@@ -454,6 +461,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     list(APPEND SOURCE
         NtContinue.c
         RtlInitializeContext.c
+        ThreadContextRegisters.c
         UserModeException.c)
 endif()
 
@@ -462,15 +470,18 @@ if(ARCH STREQUAL "i386")
         ../crt/i386/setjmp_helper.s
         i386/NtContinue.S
         i386/NtCreateThread.S
+        i386/ThreadContextRegisters.S
     )
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindEpilog.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallDirectCall.c SyscallStub.c x87Exception.c)
+    list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c PartialContext.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindEpilog.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallDirectCall.c SyscallStub.c x87Exception.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/amd64/setjmp_helper.s
         amd64/ExceptionXState.S
         amd64/LdrScp.S
         amd64/NtContinue.S
         amd64/NtCreateThread.S
+        amd64/PartialContext.S
+        amd64/ThreadContextRegisters.S
         amd64/DirectCall.S
         amd64/NullGsSelector.S
         amd64/x87Exception.S
