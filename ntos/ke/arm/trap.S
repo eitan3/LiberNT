@@ -537,4 +537,5 @@ KiCallbackReturn:
     add sp, sp, #KI_EF_SIZE
     vpop {d8-d15}
     mov r0, r1
+    cpsie i
     bx lr

@@ -312,3 +312,27 @@ host_c_test(NAME ke.cmbatt_trip_point SOURCE t_cmbatt_trip_point.c COMPONENT cmb
 host_c_test(NAME ke.stack_expansion_wait SOURCE t_stack_expansion_wait.c COMPONENT ntoskrnl TIMEOUT 60)
 
 host_c_test(NAME ex.user_locale SOURCE t_ex_user_locale.c COMPONENT ntoskrnl)
+
+host_c_test(NAME ke.callback_return_window SOURCE t_callback_return_window.c COMPONENT ntoskrnl)
+
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    enable_language(ASM)
+    set(KE_CALLBACK_RETURN_DIR ${CMAKE_CURRENT_BINARY_DIR}/amd64-callback-return)
+    file(MAKE_DIRECTORY ${KE_CALLBACK_RETURN_DIR})
+    add_custom_command(OUTPUT ${KE_CALLBACK_RETURN_DIR}/amd64_callback_return.inc
+                              ${KE_CALLBACK_RETURN_DIR}/amd64_restore_exception_state.inc
+        COMMAND ${CMAKE_COMMAND} "-DSOURCE=${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/amd64/usercall_asm.S"
+                "-DOUTPUT=${KE_CALLBACK_RETURN_DIR}/amd64_callback_return.inc"
+                "-DBLOCKS=PUBLIC KiCallbackReturn;.ENDP" -P ${CMAKE_CURRENT_SOURCE_DIR}/extract.cmake
+        COMMAND ${CMAKE_COMMAND} "-DSOURCE=${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/asm/kxamd64.inc"
+                "-DOUTPUT=${KE_CALLBACK_RETURN_DIR}/amd64_restore_exception_state.inc"
+                "-DBLOCKS=MACRO(RESTORE_EXCEPTION_STATE);ENDM" -P ${CMAKE_CURRENT_SOURCE_DIR}/extract.cmake
+        DEPENDS ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/amd64/usercall_asm.S ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/asm/kxamd64.inc
+                ${CMAKE_CURRENT_SOURCE_DIR}/extract.cmake
+        VERBATIM)
+    add_library(ke_amd64_callback_return_asm OBJECT amd64_callback_return.S
+        ${KE_CALLBACK_RETURN_DIR}/amd64_callback_return.inc ${KE_CALLBACK_RETURN_DIR}/amd64_restore_exception_state.inc)
+    target_include_directories(ke_amd64_callback_return_asm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${KE_CALLBACK_RETURN_DIR})
+    host_c_test(NAME ke.amd64_callback_return SOURCE t_amd64_callback_return.c COMPONENT ntoskrnl ARCH amd64
+        DEFINES _GNU_SOURCE SOURCES $<TARGET_OBJECTS:ke_amd64_callback_return_asm>)
+endif()

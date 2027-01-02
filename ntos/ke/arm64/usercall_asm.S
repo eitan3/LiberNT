@@ -184,5 +184,6 @@ KiCallbackReturn:
     add     sp, sp, #0x110
 
     mov     x0, x9
+    msr     daifclr, #0x3
     ret
     .seh_endproc

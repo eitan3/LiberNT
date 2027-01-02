@@ -472,6 +472,8 @@ KiCaptureUserLegacyFloatingState(
 {
     XSAVE_FORMAT Area;
 
+    /* fxsave may leave reserved fields and the error pointers as they are, and the caller hands them to user mode */
+    RtlZeroMemory(&Area, sizeof(Area));
     _fxsave64(&Area);
     FltSave->ControlWord = Area.ControlWord;
     FltSave->StatusWord = Area.StatusWord;
