@@ -225,6 +225,7 @@ list(APPEND SOURCE
     LookupIconIdFromDirectoryEx.c
     LowColorModes.c
     LowLevelHooks.c
+    MainDisplay.c
     MainDisplaySettings.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c
@@ -345,6 +346,7 @@ list(APPEND SOURCE
     SetWindowPosZOrder.c
     ShellDisplayChange.c
     WindowDisplayAffinity.c
+    WindowDisplayMove.c
     WindowRegionFrame.c
     ShellWindowQueries.c
     ShellWindowZOrder.c
