@@ -76,3 +76,7 @@ add_test(NAME buildsys.utf8_manifest_read
             -DCC=${CMAKE_C_COMPILER}
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/utf8-manifest-read
             -P ${CMAKE_CURRENT_SOURCE_DIR}/utf8_manifest_read.cmake)
+
+add_test(NAME buildsys.option_defaults
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/defaults -DROOT=${LIBERNT_HOST_SOURCE_ROOT}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/option-defaults -P ${CMAKE_CURRENT_SOURCE_DIR}/option_defaults.cmake)
