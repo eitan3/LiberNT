@@ -119,7 +119,7 @@
 @ stdcall CreateWindowIndirect(ptr)
 @ stdcall CreateWindowStationA(str long long ptr)
 @ stdcall CreateWindowStationW(wstr long long ptr)
-@ stdcall CsrBroadcastSystemMessageExW(ptr ptr ptr ptr ptr ptr)
+@ stdcall CsrBroadcastSystemMessageExW(long ptr long long long ptr)
 @ stdcall CtxInitUser32()
 @ stdcall DdeAbandonTransaction(long long long)
 @ stdcall DdeAccessData(long ptr)
