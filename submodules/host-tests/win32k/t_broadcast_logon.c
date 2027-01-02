@@ -7,6 +7,7 @@
 
 #include "subsystems/win/win32k/user32/message.c"
 #include <hostwine.h>
+#include <dbt.h>
 
 LONG WINAPI CsrBroadcastSystemMessageExW(DWORD Flags, LPDWORD Recipients, UINT Message, WPARAM wParam, LPARAM lParam, PBSMINFO Info);
 
@@ -27,6 +28,18 @@ static const struct { DWORD Process; LUID Logon; BOOL Opens, HasToken, Tells; } 
 
 static ULONG Got[ARRAYSIZE(Windows)];
 static LONG Handles;
+static ULONG Waited;
+static DWORD LastError;
+
+void WINAPI SetLastError(DWORD Error)
+{
+    LastError = Error;
+}
+
+DWORD WINAPI GetLastError(void)
+{
+    return LastError;
+}
 
 BOOL WINAPI EnumWindows(WNDENUMPROC Function, LPARAM Param)
 {
@@ -97,31 +110,95 @@ BOOL WINAPI CloseHandle(HANDLE Handle)
     return TRUE;
 }
 
+BOOL WINAPI EnumWindowStationsW(WINSTAENUMPROCW Function, LPARAM Param)
+{
+    return Function((LPWSTR)L"WinSta0", Param);
+}
+
+HWINSTA WINAPI OpenWindowStationW(LPCWSTR Name, BOOL Inherit, ACCESS_MASK Access)
+{
+    HOST_CHECK(!Inherit && (Access & WINSTA_ENUMDESKTOPS));
+    Handles++;
+    return (HWINSTA)0x3000;
+}
+
+BOOL WINAPI EnumDesktopsW(HWINSTA Station, DESKTOPENUMPROCW Function, LPARAM Param)
+{
+    HOST_CHECK(Station == (HWINSTA)0x3000);
+    return Function((LPWSTR)L"Default", Param);
+}
+
+HDESK open_winstation_desktop(HWINSTA Station, LPCWSTR Name, DWORD Flags, BOOL Inherit, ACCESS_MASK Access)
+{
+    HOST_CHECK(Station == (HWINSTA)0x3000 && !Inherit);
+    Handles++;
+    return (HDESK)(ULONG_PTR)(0x10000000 | Access);
+}
+
+/* The windows of a desktop are listed through a handle that may read its objects */
+BOOL WINAPI EnumDesktopWindows(HDESK Desktop, WNDENUMPROC Function, LPARAM Param)
+{
+    return ((ULONG_PTR)Desktop & DESKTOP_READOBJECTS) && EnumWindows(Function, Param);
+}
+
+BOOL WINAPI NtUserCloseDesktop(HDESK Desktop)
+{
+    Handles--;
+    return TRUE;
+}
+
+BOOL WINAPI NtUserCloseWindowStation(HWINSTA Station)
+{
+    Handles--;
+    return TRUE;
+}
+
+/* A device message that carries a pointer is taken only from a sender that waits */
 LRESULT WINAPI NtUserMessageCall(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam, void *Result, DWORD Type, BOOL Ansi)
 {
-    HOST_CHECK(Message == MARK);
+    HOST_CHECK(Message == MARK || Message == WM_DEVICECHANGE);
+    if (Message == WM_DEVICECHANGE && (wParam & 0x8000) && Type != NtUserSendMessageTimeout)
+    {
+        HOST_CHECK(Type == NtUserSendNotifyMessage);
+        SetLastError(ERROR_MESSAGE_SYNC_ONLY);
+        return FALSE;
+    }
+    Waited += Type == NtUserSendMessageTimeout;
     Got[(ULONG_PTR)Window - 1]++;
     return TRUE;
 }
 
-static void Broadcast(BOOL Csr, DWORD Flags, PBSMINFO Info, ULONG Expected)
+static void BroadcastTo(BOOL Csr, DWORD Recipients, UINT Message, WPARAM wParam, DWORD Flags, PBSMINFO Info, ULONG Expected)
 {
-    DWORD Recipients = BSM_APPLICATIONS;
     ULONG Index;
     LONG Result;
 
     memset(Got, 0, sizeof(Got));
+    Waited = 0;
     if (Csr)
-        Result = CsrBroadcastSystemMessageExW(Flags, &Recipients, MARK, 0, 0, Info);
+        Result = CsrBroadcastSystemMessageExW(Flags, &Recipients, Message, wParam, 0, Info);
     else
-        Result = BroadcastSystemMessageExW(Flags, &Recipients, MARK, 0, 0, Info);
+        Result = BroadcastSystemMessageExW(Flags, &Recipients, Message, wParam, 0, Info);
     HOST_CHECK_MSG(Result == 1, "csr %d, flags 0x%lx: %ld", Csr, (unsigned long)Flags, (long)Result);
     for (Index = 0; Index < ARRAYSIZE(Windows); Index++)
     {
-        HOST_CHECK_MSG(Got[Index] == ((Expected >> Index) & 1), "csr %d, flags 0x%lx: window %lu got %lu messages", Csr,
-                       (unsigned long)Flags, (unsigned long)Index, (unsigned long)Got[Index]);
+        HOST_CHECK_MSG(Got[Index] == ((Expected >> Index) & 1), "csr %d, to 0x%lx, message 0x%x, flags 0x%lx: window %lu got %lu messages", Csr,
+                       (unsigned long)Recipients, Message, (unsigned long)Flags, (unsigned long)Index, (unsigned long)Got[Index]);
     }
     HOST_CHECK(Handles == 0);
+}
+
+static void Broadcast(BOOL Csr, DWORD Flags, PBSMINFO Info, ULONG Expected)
+{
+    BroadcastTo(Csr, BSM_APPLICATIONS, MARK, 0, Flags, Info, Expected);
+    HOST_CHECK(Waited == 0);
+    BroadcastTo(Csr, BSM_APPLICATIONS | BSM_ALLDESKTOPS, MARK, 0, Flags, Info, Expected);
+    HOST_CHECK(Waited == 0);
+    BroadcastTo(Csr, BSM_APPLICATIONS | BSM_ALLDESKTOPS, WM_DEVICECHANGE, DBT_DEVNODES_CHANGED, Flags, Info, Expected);
+    HOST_CHECK(Waited == 0);
+    BroadcastTo(Csr, BSM_APPLICATIONS | BSM_ALLDESKTOPS, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, Flags, Info, Expected);
+    BroadcastTo(Csr, BSM_APPLICATIONS | BSM_ALLDESKTOPS, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, Flags | BSF_SENDNOTIFYMESSAGE, Info, 0);
+    HOST_CHECK(Waited == 0);
 }
 
 int main(void)
