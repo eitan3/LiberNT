@@ -99,6 +99,7 @@ extern void func_ExceptionTrapFlag(void);
 extern void func_FastFail(void);
 extern void func_FatXSupport(void);
 extern void func_FileSystemRecognizers(void);
+extern void func_FunctionTableLock(void);
 extern void func_ImageFileCache(void);
 extern void func_ImageRelocation(void);
 extern void func_IoCounters(void);
@@ -582,6 +583,7 @@ const struct test winetest_testlist[] =
     { "FastFail",                       func_FastFail },
     { "FatXSupport",                    func_FatXSupport },
     { "FileSystemRecognizers",          func_FileSystemRecognizers },
+    { "FunctionTableLock",              func_FunctionTableLock },
     { "ImageFileCache",                 func_ImageFileCache },
     { "ImageRelocation",                func_ImageRelocation },
     { "IoCounters",                     func_IoCounters },
