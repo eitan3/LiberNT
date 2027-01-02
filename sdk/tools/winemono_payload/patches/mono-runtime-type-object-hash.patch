@@ -1,0 +1,44 @@
+--- a/mono/metadata/memory-manager.c
++++ b/mono/metadata/memory-manager.c
+@@ -3,6 +3,32 @@
+ #include <mono/metadata/reflection-cache.h>
+ #include <mono/metadata/mono-hash-internals.h>
+ 
++/*
++ * mono_metadata_type_hash uses only the name of a class, and thousands of classes are named "<>c".
++ * Image and token are set before anyone can find a class, never change, and are the same for a
++ * generic type and its instances. Classes of dynamic images can still change, so they keep the name only.
++ */
++static guint
++memory_manager_type_hash (MonoType *type)
++{
++	guint hash = mono_metadata_type_hash (type);
++
++	if (type->type == MONO_TYPE_CLASS || type->type == MONO_TYPE_VALUETYPE) {
++		MonoClass *klass = type->data.klass;
++		if (m_class_get_type_token (klass) && !image_is_dynamic (m_class_get_image (klass))) {
++			hash = ((hash << 5) - hash) ^ m_class_get_type_token (klass);
++			hash = ((hash << 5) - hash) ^ (guint)((gsize)m_class_get_image (klass) >> 4);
++		}
++	}
++
++	/* the table probes the next slot, so close values have to be spread */
++	hash ^= hash >> 16;
++	hash *= 0x85ebca6b;
++	hash ^= hash >> 13;
++	hash *= 0xc2b2ae35;
++	return hash ^ (hash >> 16);
++}
++
+ static void
+ memory_manager_init (MonoMemoryManager *memory_manager, MonoDomain *domain, gboolean collectible)
+ {
+@@ -17,7 +43,7 @@
+ 	memory_manager->class_vtable_array = g_ptr_array_new ();
+ 
+ 	// TODO: make these not linked to the domain for debugging
+-	memory_manager->type_hash = mono_g_hash_table_new_type_internal ((GHashFunc)mono_metadata_type_hash, (GCompareFunc)mono_metadata_type_equal, MONO_HASH_VALUE_GC, MONO_ROOT_SOURCE_DOMAIN, domain, "Domain Reflection Type Table");
++	memory_manager->type_hash = mono_g_hash_table_new_type_internal ((GHashFunc)memory_manager_type_hash, (GCompareFunc)mono_metadata_type_equal, MONO_HASH_VALUE_GC, MONO_ROOT_SOURCE_DOMAIN, domain, "Domain Reflection Type Table");
+ 	memory_manager->refobject_hash = mono_conc_g_hash_table_new_type (mono_reflected_hash, mono_reflected_equal, MONO_HASH_VALUE_GC, MONO_ROOT_SOURCE_DOMAIN, domain, "Domain Reflection Object Table");
+ 	memory_manager->type_init_exception_hash = mono_g_hash_table_new_type_internal (mono_aligned_addr_hash, NULL, MONO_HASH_VALUE_GC, MONO_ROOT_SOURCE_DOMAIN, domain, "Domain Type Initialization Exception Table");
+ }
