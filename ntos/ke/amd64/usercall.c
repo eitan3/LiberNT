@@ -74,13 +74,16 @@ KiUserModeCallout(
     _Out_ PKCALLOUT_FRAME CalloutFrame)
 {
     PKTHREAD Thread = KeGetCurrentThread();
-    ULONG_PTR NewInitialStack = (ULONG_PTR)ALIGN_DOWN_POINTER_BY(CalloutFrame, 16);
     PKTRAP_FRAME CallerFrame = Thread->TrapFrame;
     KTRAP_FRAME CallbackFrame;
+    ULONG_PTR NewInitialStack = (ULONG_PTR)(&CallbackFrame + 1);
     PKIPCR Pcr;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT((Thread->ApcStateIndex == OriginalApcEnvironment) && (Thread->CombinedApcDisable == 0));
+    ASSERT((NewInitialStack & 15) == 0);
+    ASSERT(NewInitialStack <= (ULONG_PTR)CalloutFrame);
+    ASSERT(KiUserTrap(CallerFrame));
 
     /* The callback runs on what is left of this stack, so it needs a full kernel stack's worth */
     if ((NewInitialStack - KERNEL_STACK_SIZE) < Thread->StackLimit)
@@ -96,6 +99,7 @@ KiUserModeCallout(
     CalloutFrame->TrapFrame = (ULONG_PTR)CallerFrame;
     Thread->CallbackStack = CalloutFrame;
 
+    /* Interrupts stay off until the callback runs or KiUserCallbackExit delivers a user APC on the callback's frame */
     _disable();
 
     Thread->InitialStack = (PVOID)NewInitialStack;
@@ -105,8 +109,15 @@ KiUserModeCallout(
     Pcr->TssBase->Rsp0 = NewInitialStack;
     Pcr->Prcb.RspBase = NewInitialStack;
     CallbackFrame.Rip = (ULONG_PTR)KeUserCallbackDispatcher;
+    CallbackFrame.TrapFrame = 0;
+    CallbackFrame.SegDs = KGDT64_R3_DATA | RPL_MASK;
+    CallbackFrame.SegEs = KGDT64_R3_DATA | RPL_MASK;
+    CallbackFrame.SegFs = KGDT64_R3_CMTEB | RPL_MASK;
 
-    _enable();
+    /* The callback is the outermost user level of its own kernel stack: its frame is the one at the top, which no thread field names */
+    Thread->TrapFrame = NULL;
+    ASSERT(KiUserTrap(&CallbackFrame));
+    ASSERT(KeGetTrapFrame(Thread) == &CallbackFrame);
 
     KiUserCallbackExit(&CallbackFrame);
 }

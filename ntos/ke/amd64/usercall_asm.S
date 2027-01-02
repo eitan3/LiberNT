@@ -9,7 +9,7 @@
 #include <ksamd64.inc>
 #include <trapamd64.inc>
 
-EXTERN KiInitiateUserApc:PROC
+EXTERN KiServiceExit3:PROC
 EXTERN KeUserCallbackDispatcher:QWORD
 
 EXTERN KiUserModeCallout:PROC
@@ -34,7 +34,8 @@ PUBLIC KiCallUserMode
 
 .ENDP
 
- /* KiUserCallbackExit(PKTRAP_FRAME rcx): back to user mode with only rsp, rbp and rip restored, the rest zeroed */
+ /* KiUserCallbackExit(PKTRAP_FRAME rcx): back to user mode with only rsp, rbp and rip restored, the rest zeroed. Called
+    with interrupts off: nothing can unwind this stack until KiServiceExit3 */
  PUBLIC KiUserCallbackExit
 KiUserCallbackExit:
 
@@ -62,7 +63,8 @@ KiUserCallbackExit:
     pxor xmm15, xmm15
 
     mov rdx, gs:[PcCurrentThread]
-    HANDLE_USER_APCS rdx, rsp
+    cmp byte ptr [rdx + ThApcState + AsUserApcPending], 0
+    jnz KiUserCallbackExitWithApc
 
     xor rax, rax
     xor rdx, rdx
@@ -75,12 +77,6 @@ KiUserCallbackExit:
     pxor xmm3, xmm3
     pxor xmm4, xmm4
     pxor xmm5, xmm5
-
-    cli
-
-    /* The callback is the outermost user level of its own kernel stack; NtCallbackReturn restores the caller's frame */
-    mov rdx, gs:[PcCurrentThread]
-    mov qword ptr [rdx + ThTrapFrame], 0
 
     RESTORE_USER_DEBUG_REGISTERS rsp
 
@@ -102,6 +98,10 @@ UserCallbackInstrumentationDone:
     swapgs
 
     sysretq
+
+KiUserCallbackExitWithApc:
+    /* The APC changes where the thread goes on, so the whole frame is restored */
+    jmp KiServiceExit3
 
 PUBLIC KiCallbackReturn
 .PROC KiCallbackReturn

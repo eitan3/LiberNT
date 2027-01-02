@@ -120,6 +120,7 @@ KMT_TESTFUNC Test_KsBda;
 KMT_TESTFUNC Test_KsPinInstances;
 KMT_TESTFUNC Test_KsPinKeepsFilter;
 KMT_TESTFUNC Test_XpdmVersion;
+KMT_TESTFUNC Test_KeUserCallbackApc;
 KMT_TESTFUNC Test_KeWaitTerminate;
 KMT_TESTFUNC Test_PoIrp;
 KMT_TESTFUNC Test_PoBatteryState;
@@ -291,6 +292,7 @@ const KMT_TEST TestList[] =
     { "KsPinInstances",               Test_KsPinInstances },
     { "KsPinKeepsFilter",             Test_KsPinKeepsFilter },
     { "XpdmVersion",                  Test_XpdmVersion },
+    { "KeUserCallbackApc",            Test_KeUserCallbackApc },
     { "KeWaitTerminate",              Test_KeWaitTerminate },
     { "PoIrp",                        Test_PoIrp },
     { "RtlAvlTree",                   Test_RtlAvlTree },
