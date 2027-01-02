@@ -114,6 +114,7 @@ PUBLIC KiCallbackReturn
 
     RESTORE_EXCEPTION_STATE
 
+    sti
     ret
 
 .ENDP

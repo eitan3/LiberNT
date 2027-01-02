@@ -53,6 +53,7 @@ PUBLIC @KiCallbackReturn@8
     pop ebx
     pop ebp
 
+    sti
     ret 8
 
 PUBLIC _KeSwitchKernelStack@8

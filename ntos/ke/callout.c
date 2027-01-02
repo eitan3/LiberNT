@@ -114,11 +114,10 @@ NtCallbackReturn(
 
     CallerFrame = (PKTRAP_FRAME)CalloutFrame->TrapFrame;
 
-    /* The kernel stack and trap frame switch back together, with nothing able to observe them halfway */
+    /* The kernel stack and trap frame switch back together: KiCallbackReturn enables interrupts on the caller's stack */
     _disable();
     KiLeaveCallout(Thread, CalloutFrame, CallerFrame, CallbackStatus);
     Thread->TrapFrame = CallerFrame;
-    _enable();
 
     KiCallbackReturn(KI_CALLOUT_RETURN_STACK(CalloutFrame), CallbackStatus);
 }
