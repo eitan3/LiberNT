@@ -21,10 +21,12 @@ typedef struct MonoIUnknown MonoIUnknown; typedef struct MonoClass MonoClass; ty
 #define STDCALL
 #define MONO_REQ_GC_UNSAFE_MODE
 #define GINT_TO_POINTER(x) ((void *)(intptr_t)(x))
+#define NULL_HANDLE NULL
 #define MONO_HANDLE_IS_NULL(x) (!(x) || !*(x))
 #define g_new0(type, n) ((type *)calloc (n, sizeof (type)))
 
 static int failures, depth, errors;
+static int read_first; /* where the other thread comes in: after or before the handle is followed */
 static void (*other_thread)(void), (*waiting)(void);
 #define g_assert(x) do { if (!(x)) { printf ("     assertion: %s\n", #x); errors++; } } while (0)
 
@@ -49,10 +51,22 @@ static void mono_cominterop_unlock (void)
 static gint32 mono_atomic_inc_i32 (gint32 *p) { return ++*p; }
 static gint32 mono_atomic_cas_i32 (gint32 *p, gint32 v, gint32 old) { gint32 now = *p; if (now == old) *p = v; return now; }
 static MonoGCHandle new_handle (MonoObjectHandle o, int weak) { MonoGCHandle h = calloc (1, sizeof (*h)); h->target = *o; h->weak = weak; return h; }
-static MonoObjectHandle mono_gchandle_get_target_handle (MonoGCHandle h) { if (h->freed) errors++; race (); return &h->target; }
+static MonoObjectHandle mono_gchandle_get_target_handle (MonoGCHandle h)
+{
+	MonoObjectHandle result = calloc (1, sizeof (*result));
+	if (read_first)
+		*result = h->target;
+	race ();
+	if (!read_first) {
+		errors += h->freed;
+		*result = h->target;
+	}
+	return result;
+}
 static MonoGCHandle mono_gchandle_from_handle (MonoObjectHandle o, gboolean pinned) { return new_handle (o, 0); }
 static MonoGCHandle mono_gchandle_new_weakref_from_handle (MonoObjectHandle o) { race (); return new_handle (o, 1); }
-static void mono_gchandle_free_internal (MonoGCHandle h) { if (h->freed) errors++; h->freed = 1; }
+static void mono_gchandle_free_internal (MonoGCHandle h) { if (h->freed) errors++; h->freed = 1; h->target = NULL; }
+static MonoObject *mono_gchandle_get_target_internal (MonoGCHandle h) { race (); if (h->freed) errors++; return h->target; }
 static gboolean mono_gchandle_target_equal (MonoGCHandle h, MonoObjectHandle o) { return h->target == *o; }
 static MonoClass *mono_handle_class (MonoObjectHandle o) { return NULL; }
 static int mono_handle_hash (MonoObjectHandle o) { return 1; }
@@ -76,6 +90,7 @@ static MonoCCWInterface entry;
 
 static void addref (void) { cominterop_ccw_addref_impl (&entry); }
 static void release (void) { cominterop_ccw_release_impl (&entry); }
+static void exchange (void) { release (); addref (); }
 static void find (void) { second = find_ccw (&object_pointer); }
 
 static void check (const char *name, int ok)
@@ -96,6 +111,7 @@ static void start (int count)
 
 int main (void)
 {
+	read_first = 1;
 	start (1);
 	other_thread = addref;
 	release ();
@@ -117,6 +133,24 @@ int main (void)
 	check ("two threads get the same wrapper for one object", ccw && ccw == second);
 	check ("the wrapper is found again", ccw == find_ccw (&object_pointer));
 
-	printf ("6 checks, %d failures\n", failures);
+	read_first = 0;
+	ccw_interface_hash = calloc (1, sizeof (GHashTable));
+	start (1);
+	ccw_interface_hash->value = ccw;
+	other_thread = exchange;
+	check ("a call finds the object while the handle is exchanged", cominterop_get_ccw_object (&entry, FALSE) == &object);
+	check ("the exchange happened", !other_thread && !waiting && ccw->ref_count == 1 && !ccw->gc_handle->freed);
+	other_thread = exchange;
+	check ("a checked pointer finds the object", cominterop_get_ccw_object (&entry, TRUE) == &object);
+	other_thread = exchange;
+	check ("GetObjectForIUnknown finds the object", *cominterop_get_ccw_handle (&entry, TRUE) == &object);
+	other_thread = exchange;
+	check ("QueryInterface finds the object", *query_target (&entry) == &object);
+	other_thread = exchange;
+	check ("IDispatch::Invoke finds the object", invoke_target (&entry) == &object);
+	ccw_interface_hash->value = NULL;
+	check ("a foreign pointer has no object", cominterop_get_ccw_object (&entry, TRUE) == NULL && cominterop_get_ccw_handle (&entry, TRUE) == NULL_HANDLE);
+
+	printf ("13 checks, %d failures\n", failures);
 	return failures;
 }

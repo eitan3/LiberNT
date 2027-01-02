@@ -1,0 +1,112 @@
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -1910,6 +1910,7 @@
+ #define MONO_S_OK 0x00000000L
+ #define MONO_E_NOINTERFACE 0x80004002L
+ #define MONO_E_NOTIMPL 0x80004001L
++#define MONO_E_POINTER 0x80004003L
+ #define MONO_E_FAIL 0x80004005L
+ #define MONO_E_OUTOFMEMORY             0x8007000eL
+ #define MONO_E_INVALIDARG              0x80070057L
+@@ -2657,30 +2658,38 @@
+ static MonoGCHandle
+ cominterop_get_ccw_gchandle (MonoCCWInterface* ccw_entry, gboolean verify)
+ {
+-	/* no CCW's exist yet */
+-	if (!ccw_interface_hash)
+-		return 0;
+-
+-	mono_cominterop_lock ();
++	/* AddRef and Release exchange and free the handle: the caller holds the lock while it uses it */
+ 	MonoCCW * const ccw = verify ? (MonoCCW *)g_hash_table_lookup (ccw_interface_hash, ccw_entry) : ccw_entry->ccw;
+ 	g_assert (verify || ccw);
+-	MonoGCHandle const gc_handle = ccw ? ccw->gc_handle : 0;
+-	mono_cominterop_unlock ();
+-	return gc_handle;
++	return ccw ? ccw->gc_handle : 0;
+ }
+ 
+ static MonoObjectHandle
+ cominterop_get_ccw_handle (MonoCCWInterface* ccw_entry, gboolean verify)
+ {
++	/* no CCW's exist yet */
++	if (!ccw_interface_hash)
++		return NULL_HANDLE;
++
++	mono_cominterop_lock ();
+ 	MonoGCHandle const gchandle = cominterop_get_ccw_gchandle (ccw_entry, verify);
+-	return gchandle ? mono_gchandle_get_target_handle (gchandle) : NULL_HANDLE;
++	MonoObjectHandle const object = gchandle ? mono_gchandle_get_target_handle (gchandle) : NULL_HANDLE;
++	mono_cominterop_unlock ();
++	return object;
+ }
+ 
+ static MonoObject*
+ cominterop_get_ccw_object (MonoCCWInterface* ccw_entry, gboolean verify)
+ {
++	/* no CCW's exist yet */
++	if (!ccw_interface_hash)
++		return NULL;
++
++	mono_cominterop_lock ();
+ 	MonoGCHandle const gchandle = cominterop_get_ccw_gchandle (ccw_entry, verify);
+-	return gchandle ? mono_gchandle_get_target_internal (gchandle) : NULL;
++	MonoObject* const object = gchandle ? mono_gchandle_get_target_internal (gchandle) : NULL;
++	mono_cominterop_unlock ();
++	return object;
+ }
+ 
+ static MonoDomain*
+@@ -2699,6 +2708,9 @@
+ 	MonoObject *object;
+ 
+ 	object = cominterop_get_ccw_object (ccw_entry, FALSE);
++	/* the wrapper reports the collected object itself */
++	if (!object)
++		return;
+ 
+ 	if (mono_object_class (object) == mono_defaults.appdomain_class)
+ 		obj_domain = cominterop_get_domain_for_appdomain ((MonoAppDomain *)object);
+@@ -3539,6 +3551,10 @@
+ 	mono_mb_emit_ldarg (mb, 0);
+ 	mono_mb_emit_icon (mb, FALSE);
+ 	mono_mb_emit_icall (mb, cominterop_get_ccw_object);
++	mono_mb_emit_byte (mb, CEE_DUP);
++	int const pos_object = mono_mb_emit_branch (mb, CEE_BRTRUE);
++	mono_mb_emit_exception (mb, "NullReferenceException", NULL);
++	mono_mb_patch_branch (mb, pos_object);
+ 
+ 	for (i = 0; i < sig->param_count; i++)
+ 		mono_mb_emit_ldarg (mb, i+1);
+@@ -3746,13 +3762,13 @@
+ 	int i;
+ 	MonoCCW* ccw = ccwe->ccw;
+ 	MonoClass* klass_iter = NULL;
+-	MonoObjectHandle object = mono_gchandle_get_target_handle (ccw->gc_handle);
+-	
+-	g_assert (!MONO_HANDLE_IS_NULL (object));
+-	MonoClass* const klass = mono_handle_class (object);
++	MonoObjectHandle object = cominterop_get_ccw_handle (ccwe, FALSE);
+ 
+ 	if (ppv)
+ 		*ppv = NULL;
++	if (MONO_HANDLE_IS_NULL (object))
++		return MONO_E_POINTER;
++	MonoClass* const klass = mono_handle_class (object);
+ 
+ 	if (!mono_domain_get ())
+ 		mono_thread_attach_external_native_thread (mono_get_root_domain (), FALSE);
+@@ -4192,7 +4208,12 @@
+ 
+ 	if (ret == MONO_S_OK) {
+ 		ERROR_DECL (error);
+-		MonoObject* object = mono_gchandle_get_target_internal (ccwe->ccw->gc_handle);
++		MonoObject* object = cominterop_get_ccw_object (ccwe, FALSE);
++		if (!object) {
++			if (argmap != argmap_stack_buf)
++				g_free (argmap);
++			return MONO_E_POINTER;
++		}
+ 		MonoDomain* obj_domain, *prev_domain = mono_domain_get ();
+ 		MonoObject* res = NULL, *exc = NULL;
+ 
