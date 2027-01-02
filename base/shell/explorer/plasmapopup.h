@@ -716,6 +716,9 @@ public:
     virtual VOID Refresh()
     {
     }
+    virtual VOID WlanDone(LONG nJob, BOOL bDone)
+    {
+    }
     virtual BOOL Command(WPARAM wParam, LPARAM lParam)
     {
         return FALSE;

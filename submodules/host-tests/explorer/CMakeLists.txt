@@ -34,6 +34,7 @@ host_c_test(NAME shell32.format_enum SOURCE t_format_enum.cpp ${shell})
 host_c_test(NAME shell32.findcomputer_activation SOURCE t_shellfind.cpp ${shell})
 
 host_c_test(NAME explorer.net_refresh SOURCE t_netrefresh.c COMPONENT explorer)
+host_c_test(NAME explorer.wlan_worker SOURCE t_wlan_worker.cpp COMPONENT explorer ${atl})
 host_c_test(NAME explorer.volume_capture SOURCE t_volume_capture.cpp COMPONENT explorer ${atl})
 
 add_executable(systemsettings_network_rows t_network_rows.cpp)
