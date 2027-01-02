@@ -42,6 +42,18 @@ C_ASSERT(FIELD_OFFSET(DYNAMIC_FUNCTION_TABLE, EntryCount) == 0x54);
 C_ASSERT(FIELD_OFFSET(DYNAMIC_FUNCTION_TABLE, TreeNodeMin) == 0x58);
 C_ASSERT(sizeof(DYNAMIC_FUNCTION_TABLE) == 0x88);
 
+/*
+ * What follows a table in memory. A lookup waits while a growable table is added or removed, so neither may take
+ * longer with more tables: a thread that is suspended in between blocks every thread that unwinds generated code.
+ */
+typedef struct _INDEXED_FUNCTION_TABLE
+{
+    DYNAMIC_FUNCTION_TABLE Table;
+    RTL_BALANCED_NODE RangeNode;
+} INDEXED_FUNCTION_TABLE, *PINDEXED_FUNCTION_TABLE;
+
+C_ASSERT(FIELD_OFFSET(INDEXED_FUNCTION_TABLE, Table) == 0);
+
 /* Callbacks have trees of their own, and a lookup asks them first */
 typedef struct _FUNCTION_TABLE_TREES
 {
@@ -51,9 +63,11 @@ typedef struct _FUNCTION_TABLE_TREES
 
 static LIST_ENTRY FunctionTables = { &FunctionTables, &FunctionTables };
 static FUNCTION_TABLE_TREES StaticTables, CallbackTables;
+static RTL_AVL_TREE GrowableTables;
 static RTL_SRWLOCK FunctionTablesLock = RTL_SRWLOCK_INIT;
 
 #define TableFromEntry(Entry) CONTAINING_RECORD(Entry, DYNAMIC_FUNCTION_TABLE, ListEntry)
+#define IndexedTable(Table) CONTAINING_RECORD(Table, INDEXED_FUNCTION_TABLE, Table)
 
 static
 PDYNAMIC_FUNCTION_TABLE
@@ -64,13 +78,15 @@ AllocateFunctionTable(
     _In_ ULONG64 BaseAddress,
     _In_ SIZE_T ExtraBytes)
 {
+    PINDEXED_FUNCTION_TABLE Indexed;
     PDYNAMIC_FUNCTION_TABLE Table;
 
-    Table = FUNCTION_TABLE_ALLOCATE(sizeof(*Table) + ExtraBytes);
-    if (Table == NULL)
+    Indexed = FUNCTION_TABLE_ALLOCATE(sizeof(*Indexed) + ExtraBytes);
+    if (Indexed == NULL)
         return NULL;
 
-    RtlZeroMemory(Table, sizeof(*Table));
+    RtlZeroMemory(Indexed, sizeof(*Indexed));
+    Table = &Indexed->Table;
     Table->Type = Type;
     Table->FunctionTable = FunctionTable;
     Table->EntryCount = EntryCount;
@@ -119,6 +135,34 @@ InsertTreeNode(
     RtlAvlInsertNodeEx(Tree, Parent, Right, Node);
 }
 
+/* The ranges of growable tables never overlap, so at most one path leads to a range. Parent and Right say where it belongs. */
+static
+PDYNAMIC_FUNCTION_TABLE
+FindGrowableTable(
+    _In_ ULONG64 RangeBase,
+    _In_ ULONG64 RangeEnd,
+    _Out_ PRTL_BALANCED_NODE *Parent,
+    _Out_ PBOOLEAN Right)
+{
+    PRTL_BALANCED_NODE Node = GrowableTables.Root;
+    PDYNAMIC_FUNCTION_TABLE Table;
+
+    ASSERT(RangeBase < RangeEnd);
+    *Parent = NULL;
+    *Right = FALSE;
+    while (Node != NULL)
+    {
+        Table = &CONTAINING_RECORD(Node, INDEXED_FUNCTION_TABLE, RangeNode)->Table;
+        ASSERT(Table->Type == RF_KERNEL_DYNAMIC);
+        if (Table->MinimumAddress < RangeEnd && Table->MaximumAddress > RangeBase)
+            return Table;
+        *Parent = Node;
+        *Right = RangeBase >= Table->MaximumAddress;
+        Node = Node->Children[*Right];
+    }
+    return NULL;
+}
+
 static
 VOID
 LinkFunctionTable(
@@ -143,6 +187,8 @@ UnlinkFunctionTable(
     RemoveEntryList(&Table->ListEntry);
     RtlAvlRemoveNode(&Trees->Min, &Table->TreeNodeMin);
     RtlAvlRemoveNode(&Trees->Max, &Table->TreeNodeMax);
+    if (Table->Type == RF_KERNEL_DYNAMIC)
+        RtlAvlRemoveNode(&GrowableTables, &IndexedTable(Table)->RangeNode);
 }
 
 static
@@ -350,7 +396,7 @@ FUNCTION_TABLE_API(InstallFunctionTableCallback)(
     Table->Context = Context;
     if (NameBytes != 0)
     {
-        Table->OutOfProcessCallbackDll = (PWSTR)(Table + 1);
+        Table->OutOfProcessCallbackDll = (PWSTR)(IndexedTable(Table) + 1);
         RtlCopyMemory(Table->OutOfProcessCallbackDll, OutOfProcessCallbackDll, NameBytes);
     }
     InsertFunctionTable(Table);
@@ -393,9 +439,9 @@ FUNCTION_TABLE_API(AddGrowableFunctionTable)(
     _In_ ULONG_PTR RangeBase,
     _In_ ULONG_PTR RangeEnd)
 {
-    PDYNAMIC_FUNCTION_TABLE Table, Other;
-    BOOLEAN Conflict = FALSE;
-    PLIST_ENTRY Entry;
+    PDYNAMIC_FUNCTION_TABLE Table;
+    PRTL_BALANCED_NODE Parent;
+    BOOLEAN Conflict, Right;
 
     if (EntryCount > MaximumEntryCount || RangeBase >= RangeEnd)
         __fastfail(FAST_FAIL_INVALID_ARG);
@@ -407,15 +453,12 @@ FUNCTION_TABLE_API(AddGrowableFunctionTable)(
     Table->MaximumAddress = RangeEnd;
 
     RtlAcquireSRWLockExclusive(&FunctionTablesLock);
-    for (Entry = FunctionTables.Flink; Entry != &FunctionTables && !Conflict; Entry = Entry->Flink)
-    {
-        Other = TableFromEntry(Entry);
-        Conflict = Other->Type == RF_KERNEL_DYNAMIC &&
-                   Other->MinimumAddress < RangeEnd &&
-                   Other->MaximumAddress > RangeBase;
-    }
+    Conflict = FindGrowableTable(RangeBase, RangeEnd, &Parent, &Right) != NULL;
     if (!Conflict)
+    {
         LinkFunctionTable(Table);
+        RtlAvlInsertNodeEx(&GrowableTables, Parent, Right, &IndexedTable(Table)->RangeNode);
+    }
     RtlReleaseSRWLockExclusive(&FunctionTablesLock);
 
     if (Conflict)
@@ -455,23 +498,20 @@ FUNCTION_TABLE_API(DeleteGrowableFunctionTable)(
     _In_ PVOID DynamicTable)
 {
     PDYNAMIC_FUNCTION_TABLE Table = DynamicTable;
-    PLIST_ENTRY Entry;
+    PRTL_BALANCED_NODE Parent;
+    BOOLEAN Right, Found;
 
     if (Table->Type != RF_KERNEL_DYNAMIC)
         RtlRaiseStatus(STATUS_INVALID_PARAMETER);
 
     RtlAcquireSRWLockExclusive(&FunctionTablesLock);
-    for (Entry = FunctionTables.Flink; Entry != &FunctionTables; Entry = Entry->Flink)
-    {
-        if (Entry == &Table->ListEntry)
-        {
-            UnlinkFunctionTable(Table);
-            break;
-        }
-    }
+    Found = Table->MinimumAddress < Table->MaximumAddress &&
+            FindGrowableTable(Table->MinimumAddress, Table->MaximumAddress, &Parent, &Right) == Table;
+    if (Found)
+        UnlinkFunctionTable(Table);
     RtlReleaseSRWLockExclusive(&FunctionTablesLock);
 
-    if (Entry == &FunctionTables)
+    if (!Found)
         RtlRaiseStatus(STATUS_BAD_FUNCTION_TABLE);
     FUNCTION_TABLE_FREE(Table);
 }

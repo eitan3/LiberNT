@@ -136,6 +136,7 @@ list(APPEND SOURCE
     memset.c
     FatXSupport.c
     FileSystemRecognizers.c
+    FunctionTableLock.c
     ImageFileCache.c
     ImageRelocation.c
     IoCounters.c
