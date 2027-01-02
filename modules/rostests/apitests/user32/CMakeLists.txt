@@ -344,6 +344,7 @@ list(APPEND SOURCE
     SetWindowPosZOrder.c
     ShellDisplayChange.c
     WindowDisplayAffinity.c
+    WindowDisplayMove.c
     WindowRegionFrame.c
     ShellWindowQueries.c
     ShellWindowZOrder.c
