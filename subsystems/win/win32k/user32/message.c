@@ -1160,7 +1160,12 @@ fail:
     else
     {
         TRACE("Telling window %p using SendNotifyMessage\n", hw);
-        SendNotifyMessageW( hw, parm->msg, parm->wp, parm->lp );
+        if (!SendNotifyMessageW( hw, parm->msg, parm->wp, parm->lp ) && GetLastError() == ERROR_MESSAGE_SYNC_ONLY &&
+            !(parm->flags & BSF_SENDNOTIFYMESSAGE))
+        {
+            SendMessageTimeoutW( hw, parm->msg, parm->wp, parm->lp,
+                                 SMTO_ABORTIFHUNG | (parm->flags & BSF_NOTIMEOUTIFNOTHUNG ? SMTO_NOTIMEOUTIFNOTHUNG : 0), 2000, &retval );
+        }
     }
 
     return TRUE;
@@ -1174,7 +1179,7 @@ static BOOL CALLBACK bcast_desktop( LPWSTR desktop, LPARAM lp )
 
     TRACE("desktop: %s\n", debugstr_w( desktop ));
 
-    hdesktop = open_winstation_desktop( parm->winsta, desktop, 0, FALSE, DESKTOP_ENUMERATE|DESKTOP_WRITEOBJECTS|STANDARD_RIGHTS_WRITE );
+    hdesktop = open_winstation_desktop( parm->winsta, desktop, 0, FALSE, DESKTOP_ENUMERATE|DESKTOP_READOBJECTS|DESKTOP_WRITEOBJECTS|STANDARD_RIGHTS_WRITE );
     if (!hdesktop)
     {
         FIXME("Could not open desktop %s\n", debugstr_w(desktop));
