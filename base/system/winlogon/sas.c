@@ -2230,13 +2230,6 @@ InitializeSAS(
         goto cleanup;
     }
 
-    /* Register SAS window to receive SAS notifications */
-    if (!SetLogonNotifyWindow(Session->SASWindow))
-    {
-        ERR("WL: Failed to register SAS window\n");
-        goto cleanup;
-    }
-
     if (!SetDefaultLanguage(NULL))
         return FALSE;
 

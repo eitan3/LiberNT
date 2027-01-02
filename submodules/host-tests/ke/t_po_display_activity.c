@@ -25,7 +25,6 @@ static VOID HostPrinted(VOID);
 
 typedef enum { NoActivity, DisplayRequired, UserInput, DriverRequired, KeptOn, OffThenDriver, OffThenKeptOn, OffThenInput } ACTIVITY;
 
-PKWIN32_POWEREVENT_CALLOUT PopEventCallout;
 static ACTIVITY WhileJudging;
 static ACTIVITY AfterIdleOut;
 static ACTIVITY WhileHeld;
@@ -44,10 +43,8 @@ static VOID Begin(VOID);
 static VOID CheckAt(ULONG Seconds, ULONG Expected, PCSTR What);
 
 PVOID NTAPI RtlPcToFileHeader(PVOID PcValue, PVOID *BaseOfImage) { Reports++; *BaseOfImage = NULL; return NULL; }
-BOOLEAN NTAPI PopEnterConsoleSession(PVOID *Session, PKAPC_STATE ApcState) { return FALSE; }
-VOID NTAPI PopLeaveConsoleSession(PVOID Session, PKAPC_STATE ApcState) { }
+BOOLEAN NTAPI PsWin32CalloutsEstablished(VOID) { return FALSE; }
 BOOLEAN NTAPI PopLockConsoleOnWake(VOID) { return FALSE; }
-VOID PopSleepCallWin32(POWERSTATETASK Task, POWER_ACTION SystemAction, SYSTEM_POWER_STATE SystemState, ULONG Flags) { }
 
 static ULONG Walks;
 PEPROCESS NTAPI PsGetNextProcess(PEPROCESS OldProcess) { Walks++; return NULL; }
