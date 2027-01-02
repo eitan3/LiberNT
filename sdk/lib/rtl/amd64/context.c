@@ -59,10 +59,13 @@ RtlInitializeContext(
 
 /* REGISTERS THAT A CALLER LEFT ON THE STACK **********************************/
 
+/* A thread may run on a second kernel stack above the one that holds the target; the guard page between them is at least this large */
+#define TARGET_FRAME_REACH PAGE_SIZE
+
 /*
- * Unwinds up to and including the first frame at or above TargetFrame: the first
- * frame of a thread is higher than the one of a system call. Pointers receives
- * where each register was saved last.
+ * Unwinds up to and including the first frame at or just above TargetFrame: the
+ * first frame of a thread is higher than the one of a system call. Pointers
+ * receives where each register was saved last.
  */
 static
 VOID
@@ -72,14 +75,14 @@ RtlpUnwindToFrame(
     _Out_ PKNONVOLATILE_CONTEXT_POINTERS Pointers)
 {
     PRUNTIME_FUNCTION Entry;
-    ULONG64 ImageBase, EstablisherFrame, Previous;
+    ULONG64 ImageBase, EstablisherFrame;
     PVOID HandlerData;
+    BOOLEAN Reached;
 
     RtlZeroMemory(Pointers, sizeof(*Pointers));
     do
     {
         ImageBase = 0;
-        Previous = Context->Rsp;
         Entry = RtlLookupFunctionEntry(Context->Rip, &ImageBase, NULL);
         if (Entry == NULL)
         {
@@ -98,8 +101,9 @@ RtlpUnwindToFrame(
                              &EstablisherFrame,
                              Pointers);
         }
-        ASSERT(EstablisherFrame >= TargetFrame || Context->Rsp > Previous);
-    } while (EstablisherFrame < TargetFrame);
+        Reached = (EstablisherFrame >= TargetFrame) && (EstablisherFrame - TargetFrame < TARGET_FRAME_REACH);
+        ASSERT(Reached || (LONG64)Context->Rip < 0);
+    } while (!Reached);
 }
 
 VOID

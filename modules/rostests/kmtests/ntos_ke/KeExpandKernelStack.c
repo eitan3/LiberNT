@@ -185,6 +185,78 @@ TestZeroSize(VOID)
     ok_eq_uint(Callout.Irql, DISPATCH_LEVEL);
 }
 
+NTKERNELAPI NTSTATUS NTAPI PsGetContextThread(PETHREAD Thread, PCONTEXT Context, KPROCESSOR_MODE Mode);
+
+typedef struct _CONTEXT_CALLOUT
+{
+    PCONTEXT Outer;
+    PCONTEXT Inner;
+    ULONG_PTR OuterHigh;
+    ULONG Level;
+    ULONG Above;
+    ULONG Below;
+} CONTEXT_CALLOUT, *PCONTEXT_CALLOUT;
+
+static
+VOID
+NTAPI
+ReadContextOnNewStack(
+    _In_ PVOID Parameter)
+{
+    PCONTEXT_CALLOUT Callout = Parameter;
+    ULONG_PTR Low, High;
+    NTSTATUS Status;
+
+    IoGetStackLimits(&Low, &High);
+    if (Low >= Callout->OuterHigh)
+        Callout->Above++;
+    else
+        Callout->Below++;
+
+    RtlZeroMemory(Callout->Inner, sizeof(CONTEXT));
+    Callout->Inner->ContextFlags = CONTEXT_FULL;
+    Status = PsGetContextThread(PsGetCurrentThread(), Callout->Inner, UserMode);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(RtlCompareMemory(Callout->Inner, Callout->Outer, sizeof(CONTEXT)) == sizeof(CONTEXT),
+       "Level %lu: the registers of the user mode differ from byte %Iu on\n",
+       Callout->Level, RtlCompareMemory(Callout->Inner, Callout->Outer, sizeof(CONTEXT)));
+
+    if (++Callout->Level == CALLOUT_DEPTH) return;
+    Status = KeExpandKernelStackAndCallout(ReadContextOnNewStack, Callout, IoGetRemainingStackSize() + 1);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+}
+
+static
+VOID
+TestUserContext(VOID)
+{
+    SIZE_T Size = 2 * sizeof(CONTEXT);
+    CONTEXT_CALLOUT Callout;
+    PVOID Base = NULL;
+    ULONG_PTR Low;
+    NTSTATUS Status;
+
+    Status = ZwAllocateVirtualMemory(ZwCurrentProcess(), &Base, 0, &Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status)) return;
+
+    RtlZeroMemory(&Callout, sizeof(Callout));
+    Callout.Outer = Base;
+    Callout.Inner = Callout.Outer + 1;
+    Callout.Outer->ContextFlags = CONTEXT_FULL;
+    Status = PsGetContextThread(PsGetCurrentThread(), Callout.Outer, UserMode);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    IoGetStackLimits(&Low, &Callout.OuterHigh);
+
+    Status = KeExpandKernelStackAndCallout(ReadContextOnNewStack, &Callout, IoGetRemainingStackSize() + 1);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Callout.Level, (ULONG)CALLOUT_DEPTH);
+    trace("%lu stacks above the first one, %lu below it\n", Callout.Above, Callout.Below);
+
+    Size = 0;
+    ZwFreeVirtualMemory(ZwCurrentProcess(), &Base, &Size, MEM_RELEASE);
+}
+
 START_TEST(KeExpandKernelStack)
 {
     SIZE_T Size = CALLOUT_DEPTH * PAGE_SIZE;
@@ -196,6 +268,7 @@ START_TEST(KeExpandKernelStack)
     TestSizeLimit();
     TestDispatchLevel();
     TestZeroSize();
+    TestUserContext();
 
     Status = ZwAllocateVirtualMemory(ZwCurrentProcess(), &Base, 0, &Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     ok_eq_hex(Status, STATUS_SUCCESS);
