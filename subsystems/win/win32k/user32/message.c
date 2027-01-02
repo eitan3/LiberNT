@@ -1073,7 +1073,43 @@ typedef struct BroadcastParm
     LPARAM lp;
     BOOL success;
     HWINSTA winsta;
+    const LUID *logon;
+    DWORD process;
+    BOOL in_logon;
 } BroadcastParm;
+
+/* A process whose logon cannot be read gets no message that is for one logon */
+static BOOL is_process_in_logon( DWORD process, const LUID *logon )
+{
+    TOKEN_STATISTICS stats;
+    HANDLE handle, token;
+    DWORD length;
+    BOOL ret = FALSE;
+
+    if (!(handle = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process ))) return FALSE;
+    if (OpenProcessToken( handle, TOKEN_QUERY, &token ))
+    {
+        ret = GetTokenInformation( token, TokenStatistics, &stats, sizeof(stats), &length ) &&
+              RtlEqualLuid( &stats.AuthenticationId, logon );
+        CloseHandle( token );
+    }
+    CloseHandle( handle );
+    return ret;
+}
+
+static BOOL bcast_reaches_window( BroadcastParm *parm, HWND hw )
+{
+    DWORD process = 0;
+
+    if (!(parm->flags & BSF_LUID)) return TRUE;
+    if (!parm->logon || !GetWindowThreadProcessId( hw, &process )) return FALSE;
+    if (process != parm->process)
+    {
+        parm->in_logon = is_process_in_logon( process, parm->logon );
+        parm->process = process;
+    }
+    return parm->in_logon;
+}
 
 static BOOL CALLBACK bcast_childwindow( HWND hw, LPARAM lp )
 {
@@ -1086,6 +1122,7 @@ static BOOL CALLBACK bcast_childwindow( HWND hw, LPARAM lp )
         TRACE("Not telling myself %p\n", hw);
         return TRUE;
     }
+    if (!bcast_reaches_window( parm, hw )) return TRUE;
 
     /* I don't know 100% for sure if this is what Windows does, but it fits the tests */
     if (parm->flags & BSF_QUERY)
@@ -1225,6 +1262,9 @@ LONG WINAPI BroadcastSystemMessageExW( DWORD flags, LPDWORD recipients, UINT msg
     parm.wp = wp;
     parm.lp = lp;
     parm.success = TRUE;
+    parm.logon = pinfo ? &pinfo->luid : NULL;
+    parm.process = 0;
+    parm.in_logon = FALSE;
 
     if (*recipients & BSM_ALLDESKTOPS || *recipients == BSM_ALLCOMPONENTS)
         ret = EnumWindowStationsW(bcast_winsta, (LONG_PTR)&parm);
@@ -1238,6 +1278,15 @@ LONG WINAPI BroadcastSystemMessageExW( DWORD flags, LPDWORD recipients, UINT msg
 
     return ret;
 }
+
+/***********************************************************************
+ *              CsrBroadcastSystemMessageExW (USER32.@)
+ */
+LONG WINAPI CsrBroadcastSystemMessageExW( DWORD flags, LPDWORD recipients, UINT msg, WPARAM wp, LPARAM lp, PBSMINFO pinfo )
+{
+    return BroadcastSystemMessageExW( flags, recipients, msg, wp, lp, pinfo );
+}
+
 
 /***********************************************************************
  *		SetMessageQueue (USER32.@)

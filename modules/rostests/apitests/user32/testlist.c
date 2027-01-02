@@ -123,6 +123,7 @@ extern void func_DpiVirtualization(void);
 extern void func_DrawCaptionFont(void);
 extern void func_DrawIconEx(void);
 extern void func_DrawText(void);
+extern void func_DriveLetterBroadcast(void);
 extern void func_desktop(void);
 extern void func_EditCompositionForm(void);
 extern void func_EmptyClipboard(void);
@@ -529,6 +530,7 @@ const struct test winetest_testlist[] =
     { "DrawCaptionFont", func_DrawCaptionFont },
     { "DrawIconEx", func_DrawIconEx },
     { "DrawText", func_DrawText },
+    { "DriveLetterBroadcast", func_DriveLetterBroadcast },
     { "desktop", func_desktop },
     { "EditCompositionForm", func_EditCompositionForm },
     { "EmptyClipboard", func_EmptyClipboard },

@@ -121,6 +121,7 @@ list(APPEND SOURCE
     DrawCaptionFont.c
     DrawIconEx.c
     DrawText.c
+    DriveLetterBroadcast.c
     desktop.c
     EditCompositionForm.c
     EmptyClipboard.c
