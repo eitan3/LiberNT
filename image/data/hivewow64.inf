@@ -395,7 +395,6 @@ HKLM,"SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce",,0x00000012
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\SharedDlls",,0x00000012
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\Shell Extensions",,0x00000012
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad",,0x00000012
-HKLM,"SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad","Network.ConnectionTray",0x00000000,"{7007ACCF-3202-11D1-AAD2-00805FC1270E}"
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\Command Processor","CompletionChar",0x00010001,0x40
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\Command Processor","DefaultColor",0x00010001,0
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\Command Processor","EnableExtensions",0x00010001,1
