@@ -46,6 +46,7 @@ extern void func_SocketTransfers(void);
 extern void func_BindSharing(void);
 extern void func_ReuseDelivery(void);
 extern void func_SelectManySockets(void);
+extern void func_SelectWritable(void);
 extern void func_SendAfterReset(void);
 extern void func_SendBuffers(void);
 extern void func_addresslistsort(void);
@@ -66,6 +67,7 @@ extern void func_getnameinfo(void);
 extern void func_getservbyname(void);
 extern void func_getservbyport(void);
 extern void func_ioctlsocket(void);
+extern void func_LargeSend(void);
 extern void func_memory(void);
 extern void func_nonblocking(void);
 extern void func_nostartup(void);
@@ -146,6 +148,7 @@ const struct test winetest_testlist[] =
     { "BindSharing", func_BindSharing },
     { "ReuseDelivery", func_ReuseDelivery },
     { "SelectManySockets", func_SelectManySockets },
+    { "SelectWritable", func_SelectWritable },
     { "SendAfterReset", func_SendAfterReset },
     { "SendBuffers", func_SendBuffers },
     { "addresslistsort", func_addresslistsort },
@@ -166,6 +169,7 @@ const struct test winetest_testlist[] =
     { "getservbyname", func_getservbyname },
     { "getservbyport", func_getservbyport },
     { "ioctlsocket", func_ioctlsocket },
+    { "LargeSend", func_LargeSend },
     { "memory", func_memory },
     { "nonblocking", func_nonblocking },
     { "nostartup", func_nostartup },
