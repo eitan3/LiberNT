@@ -113,6 +113,7 @@ public:
     WCHAR m_szQuery[128];
     WCHAR m_szExpanded[128];
     WCHAR m_szConnecting[128];
+    LONG m_nConnectJob;
 
     CPlasmaNetworks() :
         m_cRows(0), m_cAll(0), m_cTraffic(0), m_bWifiOn(FALSE), m_bAirplane(FALSE), m_nWlan(0), m_hwndSearch(NULL),
@@ -130,6 +131,7 @@ public:
         SetRectEmpty(&m_rcSearch);
         SetRectEmpty(&m_rcQr);
         m_szQuery[0] = m_szExpanded[0] = m_szConnecting[0] = 0;
+        m_nConnectJob = 0;
     }
 
     ~CPlasmaNetworks()
@@ -174,6 +176,7 @@ public:
         m_HotKind = m_PressKind = PWH_NONE;
         m_HotIndex = m_PressIndex = -1;
         m_szQuery[0] = m_szExpanded[0] = m_szConnecting[0] = 0;
+        m_nConnectJob = 0;
         m_cTraffic = 0;
         if (m_hbrView)
             DeleteObject(m_hbrView);
@@ -678,12 +681,25 @@ public:
 
     VOID Connect(UINT i, PCWSTR Key)
     {
-        if (TrayNetwork_Connect(&m_Rows[i].Net, Key) == ERROR_SUCCESS)
+        m_nConnectJob = TrayNetwork_Connect(m_Host->AppletWindow(), &m_Rows[i].Net, Key);
+        if (m_nConnectJob)
             StringCchCopyW(m_szConnecting, _countof(m_szConnecting), m_Rows[i].Net.szName);
         Collapse();
         Load();
         m_Host->AppletChanged(TRUE);
         TrayNetwork_Refresh(m_Host->AppletWindow(), FALSE);
+    }
+
+    VOID WlanDone(LONG nJob, BOOL bDone) override
+    {
+        if (!m_nConnectJob || nJob != m_nConnectJob)
+            return;
+        m_nConnectJob = 0;
+        if (bDone)
+            return;
+        m_szConnecting[0] = 0;
+        Load();
+        m_Host->AppletChanged(TRUE);
     }
 
     VOID Activate(UINT i)

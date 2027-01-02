@@ -20,6 +20,7 @@ HWND TrayMedia_FindSession(BOOL *pbPlaying);
 VOID TrayNetwork_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
 
 #define TRAY_WM_NETREFRESH (WM_APP + 42)
+#define TRAY_WM_WLANDONE (WM_APP + 48)
 
 typedef struct _TRAY_NET_ROW
 {
@@ -40,7 +41,7 @@ UINT TrayNetwork_GetRows(OUT TRAY_NET_ROW *pRows, IN UINT cMax, OUT BOOL *pbWifi
 BOOL TrayNetwork_Refresh(IN HWND hwndNotify, IN BOOL bScan);
 BOOL TrayNetwork_NeedsKey(IN const TRAY_NET_ROW *pRow);
 BOOL TrayNetwork_IsEnterprise(IN const TRAY_NET_ROW *pRow);
-DWORD TrayNetwork_Connect(IN const TRAY_NET_ROW *pRow, IN LPCWSTR pszKey);
+LONG TrayNetwork_Connect(IN HWND hwndNotify, IN const TRAY_NET_ROW *pRow, IN LPCWSTR pszKey);
 DWORD TrayNetwork_Disconnect(IN const TRAY_NET_ROW *pRow);
 VOID TrayNetwork_SetWifi(IN BOOL bOn);
 BOOL TrayNetwork_GetAirplane(VOID);

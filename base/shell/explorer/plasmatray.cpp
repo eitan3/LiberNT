@@ -812,6 +812,13 @@ public:
         return 0;
     }
 
+    LRESULT OnWlanDone(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if (Applet())
+            Applet()->WlanDone((LONG)wParam, lParam == 0);
+        return 0;
+    }
+
     LRESULT OnKeyDown(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         INT Next = m_Current;
@@ -1019,6 +1026,7 @@ public:
         MESSAGE_HANDLER(PT_WM_REFRESH, OnRefresh)
         MESSAGE_HANDLER(TRAY_WM_DEVICESCHANGED, OnRefresh)
         MESSAGE_HANDLER(TRAY_WM_NETREFRESH, OnRefresh)
+        MESSAGE_HANDLER(TRAY_WM_WLANDONE, OnWlanDone)
         MESSAGE_HANDLER(WM_COMMAND, OnCommand)
         MESSAGE_HANDLER(WM_CTLCOLOREDIT, OnCtlColorEdit)
         MESSAGE_HANDLER(WM_POWERBROADCAST, OnPowerBroadcast)
