@@ -47,6 +47,7 @@ This is an experiment. It is not a finished port, and Visual Studio does not ful
 | `mono-runtime-error-number-kept.patch`, `mono-last-error-result.patch` | Compiling a method or loading a library changed the last error number that the program sees. `Marshal.GetHRForLastWin32Error` was not implemented. This replaces the patch that cleared the number before each call, which Windows 11 does not do. | `tests/errornumber.cs`, 28 checks with the results of Windows 11: 5 failures before, 0 failures after, x64 and x86. |
 | `mono-runtime-written-once-per-method.patch` | Mono compiled the code through which native callers reach a .NET object again for each object. 1,000 objects of one class took more than 3 seconds and 4 to 7 MB. The code is now made once for each method. Visual Studio needed minutes to open a folder. | `tests/ccwcode.cs`, 63 checks with the results of Windows 11, also with several threads and application domains: 3 failures before, 0 after, x64 and x86. 1,000 objects take about 0.12 seconds. |
 | `mono-runtime-written-values-equivalent.patch` | Structures, enumerations and delegates of an interop library were not equal to their embedded copies. Calls failed with a `MissingMethodException`, casts and unboxing with an `InvalidCastException`. Visual Studio showed no files in an opened folder. | `tests/equivalentvalues-*.cs`, 60 checks with the results of Windows 11: 44 failures before, 0 after, x64 and x86. |
+| `mono-runtime-environment-empty-values.patch` | `Environment.GetEnvironmentVariables` could return null for a variable with an empty value. The Terminal part of Visual Studio stops on that null value. | `tests/emptyvariable.cs`, 16 checks; 3 failures before, 0 after; Windows 11: 0 |
 
 `build_runtime.sh` applies all `mono-runtime-*.patch` files in alphabetical order. The type equivalence of `mono-runtime-type-equivalence.patch` has to come before `mono-runtime-type-interop-casts.patch`. `mono-runtime-wrapper-com-lists.patch` changes code of `mono-runtime-managed-interface-array.patch`. It, `mono-runtime-wrapper-object-aggregation.patch`, `mono-runtime-wrapper-safearray-field.patch` and `mono-runtime-wrapper-safearray-null-entries.patch` have to come after it, in this order. `mono-runtime-written-by-callbacks.patch` and `mono-runtime-written-currency.patch` change code of several `wrapper` patches and come after all of them. The patches that start with `mono-runtime-written-` after them build on both.
 
@@ -119,6 +120,7 @@ csc -platform:x64 typeequivalence-unload.cs
 csc -target:library errornumber-library.cs
 csc -platform:x64 -r:errornumber-library.dll errornumber.cs
 csc -platform:x64 -r:System.Core.dll ccwcode.cs
+csc -platform:x64 emptyvariable.cs
 csc -target:library -out:tv.dll equivalentvalues-interop.cs
 csc -target:library -define:CHANGED -out:changed\tv.dll equivalentvalues-interop.cs
 csc -target:library -r:tv.dll -out:tvlib.dll equivalentvalues-provider.cs

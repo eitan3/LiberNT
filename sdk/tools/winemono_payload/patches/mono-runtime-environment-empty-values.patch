@@ -1,0 +1,11 @@
+--- a/mono/eglib/gmisc-win32.c
++++ b/mono/eglib/gmisc-win32.c
+@@ -52,6 +52,8 @@
+ 	var = u8to16(variable); 
+ 	// FIXME This should loop in case another thread is growing the data.
+ 	buffer = g_new (gunichar2, buffer_size);
++	/* an empty value returns 0 as well, and leaves the last error alone */
++	SetLastError (ERROR_SUCCESS);
+ 	retval = GetEnvironmentVariableW (var, buffer, buffer_size);
+ 	if (retval != 0) {
+ 		if (retval > buffer_size) {
